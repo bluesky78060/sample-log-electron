@@ -62,6 +62,22 @@ describe('generateFarmerId — 난수 주입 결정성', () => {
         expect(() => F.generateFarmerId({ randomBytes: () => null })).toThrow()
     })
 
+    it.each([
+        ['NaN', Array(10).fill(NaN)],
+        ['빈 슬롯', Array(10)],
+        ['음수', [0, 0, 0, 0, 0, 0, 0, 0, 0, -1]],
+        ['256', [256, 0, 0, 0, 0, 0, 0, 0, 0, 0]],
+        ['소수', [0, 0, 0, 0, 1.5, 0, 0, 0, 0, 0]],
+        ['문자열', ['1', 0, 0, 0, 0, 0, 0, 0, 0, 0]]
+    ])('난수원이 0~255 정수가 아닌 값(%s)을 주면 RangeError — 정상 형식 ID로 바꾸지 않는다', (_d, arr) => {
+        expect(() => F.generateFarmerId({ randomBytes: () => arr })).toThrow(RangeError)
+    })
+
+    it('0바이트만 주는 난수원은 정상 입력이다', () => {
+        expect(F.generateFarmerId({ randomBytes: (n) => new Uint8Array(n) })).toBe('FM-00000-00000')
+        expect(F.generateFarmerId({ randomBytes: () => Array(10).fill(255) })).toBe('FM-ZZZZZ-ZZZZZ')
+    })
+
     it('Web Crypto가 없으면 Math.random으로 물러서지 않고 실패한다', () => {
         const saved = Object.getOwnPropertyDescriptor(globalThis, 'crypto')
         Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true })
@@ -121,6 +137,37 @@ describe('generateUniqueFarmerId — 충돌 시 재생성', () => {
         let calls = 0
         expect(() => F.generateUniqueFarmerId(() => { calls++; return true })).toThrow()
         expect(calls).toBe(5)
+    })
+
+    it.each([
+        ['Infinity', Infinity],
+        ['0', 0],
+        ['-1', -1],
+        ['1.5', 1.5],
+        ['NaN', NaN],
+        ['안전 정수 밖', 2 ** 53],
+        ['문자열', '3'],
+        ['null', null]
+    ])('maxAttempts=%s는 돌기 전에 RangeError', (_d, bad) => {
+        let calls = 0
+        // 검사가 빠져도 테스트가 멈추지 않게 콜백이 스스로 끊는다
+        const exists = () => { if (++calls > 10) throw new Error('runaway'); return true }
+        expect(() => F.generateUniqueFarmerId(exists,
+            { maxAttempts: bad, randomBytes: (n) => new Uint8Array(n) })).toThrow(RangeError)
+        expect(calls).toBe(0)
+    })
+
+    it('maxAttempts를 생략한 옵션 객체는 기본 5회', () => {
+        let calls = 0
+        expect(() => F.generateUniqueFarmerId(() => { calls++; return true },
+            { randomBytes: (n) => new Uint8Array(n) })).toThrow(/5회/)
+        expect(calls).toBe(5)
+    })
+
+    it('maxAttempts=1이면 한 번만 시도한다', () => {
+        let calls = 0
+        expect(() => F.generateUniqueFarmerId(() => { calls++; return true }, { maxAttempts: 1 })).toThrow(/1회/)
+        expect(calls).toBe(1)
     })
 
     it('존재 검사 콜백이 없으면 TypeError', () => {
@@ -369,6 +416,24 @@ describe('classifyEntryEra — Q17 createdAt 경계 (KST 자정)', () => {
         expect(F.classifyEntryEra(F.FARMER_ID_START_MS - 1)).toBe('before')
         expect(F.classifyEntryEra(F.FARMER_ID_START_MS)).toBe('new')
         expect(F.classifyEntryEra(0)).toBe('before')
+        expect(F.classifyEntryEra(8.64e15)).toBe('new')
+        expect(F.classifyEntryEra(-8.64e15)).toBe('before')
+    })
+
+    it.each([
+        ['1e100', 1e100],
+        ['-1e100', -1e100],
+        ['8.64e15 + 1', 8640000000000001],
+        ['-8.64e15 - 1', -8640000000000001]
+    ])('Date가 표현하지 못하는 ms(%s)는 invalid', (_d, ms) => {
+        expect(F.classifyEntryEra(ms)).toBe('invalid')
+    })
+
+    it('0~99년 ISO를 1900년대로 읽지 않는다', () => {
+        expect(F.classifyEntryEra('0050-06-01T00:00:00Z')).toBe('before')
+        expect(F.classifyEntryEra('0000-02-29T00:00:00Z')).toBe('before')   // 0년은 윤년
+        expect(F.classifyEntryEra('0001-02-29T00:00:00Z')).toBe('invalid')
+        expect(F.classifyEntryEra('9999-12-31T23:59:59.999Z')).toBe('new')
     })
 
     it('앱의 new Date().toISOString() 결과와 왕복한다', () => {

@@ -46,8 +46,12 @@
         }
         let body = '';
         for (let i = 0; i < BODY_LENGTH; i++) {
+            const b = bytes[i];
+            if (!Number.isInteger(b) || b < 0 || b > 255) {
+                throw new RangeError(`FarmerId: 난수 바이트가 0~255 정수가 아닙니다 (${i}번째)`);
+            }
             // 256은 32의 배수라 하위 5비트만 써도 문자 분포가 치우치지 않는다
-            body += ALPHABET[bytes[i] & 31];
+            body += ALPHABET[b & 31];
         }
         return `${PREFIX}-${body.slice(0, 5)}-${body.slice(5)}`;
     }
@@ -56,13 +60,18 @@
      * 이미 쓰인 ID와 겹치면 다시 뽑는다.
      * @param {(id: string) => boolean} exists
      * @param {{ randomBytes?: (n: number) => ArrayLike<number>, maxAttempts?: number }} [opts]
+     *   maxAttempts: 1 이상의 안전한 정수, 생략하면 5. 그 밖의 값은 RangeError
      * @returns {string}
      */
     function generateUniqueFarmerId(exists, opts) {
         if (typeof exists !== 'function') {
             throw new TypeError('FarmerId: exists 콜백이 필요합니다');
         }
-        const maxAttempts = (opts && opts.maxAttempts) || DEFAULT_MAX_ATTEMPTS;
+        const given = opts ? opts.maxAttempts : undefined;
+        const maxAttempts = given === undefined ? DEFAULT_MAX_ATTEMPTS : given;
+        if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1) {
+            throw new RangeError(`FarmerId: maxAttempts는 1 이상의 정수여야 합니다 (${maxAttempts})`);
+        }
         for (let i = 0; i < maxAttempts; i++) {
             const id = generateFarmerId(opts);
             if (!exists(id)) return id;
@@ -137,7 +146,8 @@
      * @typedef {Object} FarmerLink
      * @property {'applicant' | 'producer'} basis
      * @property {string | null} key
-     * @property {boolean} autoReuse 정확 일치 1건일 때 직원 확인 없이 재사용해도 되는가
+     * @property {boolean} autoReuse 연결 기준상 자동 재사용 후보가 될 수 있는가. 최종 허가가 아니다 —
+     *   후보 농가와의 비교(applicantType 등, 계획서 §3.6.3)는 농가 마스터 쪽이 한다
      */
 
     /**
@@ -160,6 +170,7 @@
         return { basis: 'producer', key: producer, autoReuse: false };
     }
 
+    const MAX_EPOCH_MS = 8.64e15;
     const ISO_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|[+-]\d{2}:\d{2})$/;
 
     /** @param {string} s @returns {number} 실패 시 NaN */
@@ -170,9 +181,11 @@
         const sec = m[6] ? Number(m[6]) : 0;
         const ms = m[7] ? Number(m[7].padEnd(3, '0')) : 0;
         if (mo < 1 || mo > 12 || h > 23 || mi > 59 || sec > 59) return NaN;
+        // Date.UTC는 0~99년을 1900년대로 읽으므로 연도는 setUTCFullYear로 넣는다.
         // Date.parse는 2월 30일을 3월 2일로 넘겨 받아 준다 — 달력에 없는 날은 거른다
-        const day = new Date(Date.UTC(y, mo - 1, d));
-        if (day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d) return NaN;
+        const t = new Date(Date.UTC(2000, 0, 1, h, mi, sec, ms));
+        t.setUTCFullYear(y, mo - 1, d);
+        if (t.getUTCFullYear() !== y || t.getUTCMonth() !== mo - 1 || t.getUTCDate() !== d) return NaN;
         let offsetMin = 0;
         if (m[8] !== 'Z') {
             const sign = m[8][0] === '-' ? -1 : 1;
@@ -181,21 +194,21 @@
             if (oh > 23 || om > 59) return NaN;
             offsetMin = sign * (oh * 60 + om);
         }
-        return Date.UTC(y, mo - 1, d, h, mi, sec, ms) - offsetMin * 60000;
+        return t.getTime() - offsetMin * 60000;
     }
 
     /**
      * Q17 — 입력(저장) 시각이 경계 이후면 'new'.
      * 오프셋 없는 ISO와 날짜만 있는 값은 'invalid' — 기기 시간대에 따라 답이 달라지고,
      * 날짜만 있는 값은 판정 기준이 아닌 접수일자(`date`)를 잘못 넘긴 것일 가능성이 크다.
-     * @param {unknown} createdAt epoch ms 또는 오프셋(Z/±hh:mm)이 있는 ISO 문자열
+     * @param {unknown} createdAt epoch ms(Date가 표현하는 ±8.64e15 안) 또는 오프셋(Z/±hh:mm)이 있는 ISO 문자열
      * @returns {'new' | 'before' | 'invalid'}
      */
     function classifyEntryEra(createdAt) {
         let ms = NaN;
         if (typeof createdAt === 'number') ms = createdAt;
         else if (typeof createdAt === 'string') ms = parseIsoWithOffset(createdAt.trim());
-        if (!Number.isFinite(ms)) return 'invalid';
+        if (!Number.isFinite(ms) || Math.abs(ms) > MAX_EPOCH_MS) return 'invalid';
         return ms >= FARMER_ID_START_MS ? 'new' : 'before';
     }
 
