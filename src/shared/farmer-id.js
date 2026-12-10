@@ -17,7 +17,7 @@
     const COMPACT_PATTERN = /^FM[0-9A-HJKMNP-TV-Z]{10}$/;
     const DEFAULT_MAX_ATTEMPTS = 5;
 
-    // Q17 경계. 시간대는 KST 자정 권고이며 소유자 확인 필요(계획서 §3.6.4 (가)).
+    // Q17 경계. 시간대는 KST 자정으로 확정(소유자, 2026-12-10, 계획서 §3.6.4 (가)).
     // createdAt은 UTC 문자열이라 문자열 연도로 자르면 1월 1일 00~09시 입력분이 2026년이 된다.
     const FARMER_ID_START_ISO = '2027-01-01T00:00:00+09:00';
     const FARMER_ID_START_MS = Date.UTC(2026, 11, 31, 15, 0, 0, 0);
