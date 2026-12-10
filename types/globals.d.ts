@@ -56,6 +56,8 @@ declare global {
     var ReceptionNumber: any;
     /** 농가 ID 순수 규칙 (SAMPL-1-187) */
     var FarmerId: any;
+    /** 농가 ID 재사용 규칙 (SAMPL-1-188) */
+    var FarmerRegistry: any;
     var compostManager: any;
     var pesticideManager: any;
     var heuktoramManager: any;
@@ -88,6 +90,8 @@ declare global {
         SubLotIdentity: any;
         /** 농가 ID 순수 규칙 (SAMPL-1-187) */
         FarmerId: any;
+        /** 농가 ID 재사용 규칙 (SAMPL-1-188) */
+        FarmerRegistry: any;
         PreviewTable: any;
         waterManager: any;
         compostManager: any;
