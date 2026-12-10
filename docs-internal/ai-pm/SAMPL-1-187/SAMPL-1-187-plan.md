@@ -2,6 +2,8 @@
 
 방향: `SAMPL-1-187-direction.md`. 규칙 본문은 계획서 §3.1·§3.6.
 
+범위: 계획서 §8 1a 중 **`farmer-id.js` 부분만**. `farmer-registry.js`(§3.6.3 재사용 표 모든 행·결정적 선택·중복 후보·`applicantType` 불일치)는 이 티켓에서 하지 않는다 — 소유자 결정 뒤 별도 후속 티켓. 따라서 §8 1a 완료 기준 중 §3.6.3 표 테스트는 이 티켓으로 충족되지 않는다.
+
 ## 산출물
 
 | 파일 | 내용 |
@@ -23,3 +25,8 @@
 
 - `npm run test:unit`, `npm run typecheck`, `npm run lint`(echo 스텁), `npm run build`(docs 변경 없음 확인).
 - 변이 검증 3종: 생성 형식, 경계 상수, 정규화 단계 제거.
+- 비정상 옵션·주입 계약 시험(코드 리뷰 C1~C3 반영):
+  - `maxAttempts`가 Infinity·0·음수·소수·NaN·안전 정수 밖·문자열·null이면 시도 전에 RangeError. 생략하면 5회
+  - 난수원이 NaN·빈 슬롯·음수·256·소수·문자열을 주면 RangeError. 0바이트 난수원은 정상
+  - `createdAt` 숫자가 ±8.64e15를 넘으면 invalid. 0~99년 ISO는 1900년대로 읽지 않는다
+  - 위 검사 각각을 지운 변이가 새 시험을 실패시키는지 확인
