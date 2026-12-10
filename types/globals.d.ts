@@ -54,6 +54,8 @@ declare global {
     var ReceptionAudit: any;
     /** 접수번호 채번 순수 로직 (SAMPL-1-153) */
     var ReceptionNumber: any;
+    /** 농가 ID 순수 규칙 (SAMPL-1-187) */
+    var FarmerId: any;
     var compostManager: any;
     var pesticideManager: any;
     var heuktoramManager: any;
@@ -84,6 +86,8 @@ declare global {
         ReceptionNumber: any;
         /** 하위필지 식별 순수 로직 (SAMPL-1-159) */
         SubLotIdentity: any;
+        /** 농가 ID 순수 규칙 (SAMPL-1-187) */
+        FarmerId: any;
         PreviewTable: any;
         waterManager: any;
         compostManager: any;
