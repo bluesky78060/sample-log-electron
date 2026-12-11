@@ -116,3 +116,10 @@
 
 - 화면 연도 버킷과 `createdAt` 혼재(§3.6.4 (다))는 그대로 — 판정은 `createdAt`.
 - e2e(Playwright, `docs/` 대상)는 `docs/` 재빌드가 필요해 테스트 봇 몫이다.
+
+## 검증 (작성자 실행 — 승인 아님)
+
+- `npm run test:unit`: 27파일 1,030건 통과(새 시험: `farmer-form-link.test.js` 20건, `farmer-form-wiring.test.js` 50건, 흙토람 회귀 2건). `npx tsc -b tsconfig.json` 종료 0(`farmer-form-link.js`가 브라우저·노드 두 설정에 모두 들어감을 `--listFilesOnly`로 확인). `npm run check:docs` 누락 0건. `npm run lint`는 스텁.
+- 변이 22종 단독 치환 — 모두 새 시험이 죽음: 타입별 연결 호출 제거 10종(토양 신규·그룹·단건, 수질 신규·수정, 퇴비 신규·수정, 중금속, 잔류농약 신규·수정), 수정에 옛 레코드 미전달, 키 불변 판단 제거, 새 멤버 상태 복사 제거, 키 서명 약화, 병합 쓰기→통째 쓰기, 같은 ID 다른 내용 허용, 예외 차단 제거, 알림 조건 제거, Firestore 삭제의 `farmerId` 조건 제거, `batchSave` 삭제 제거, 기기 ID 미보관, 토양 그룹 수정 연결을 confirm 앞으로.
+- 하지 않은 것: `docs/` 재빌드·e2e(테스트 봇), 실제 브라우저 두 탭 동시 쓰기, 실제 Firestore. 흙토람 회귀 시험은 변이 검증을 하지 않았다.
+- 알려진 작은 차이: 경계 전 레코드 저장도 기기 ID(`farmerDeviceId`)는 처음 한 번 만든다 — 마스터(`farmers`)는 읽지도 쓰지도 않는다(시험).
