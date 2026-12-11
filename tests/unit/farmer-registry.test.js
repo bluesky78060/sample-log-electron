@@ -136,26 +136,69 @@ describe('§3.6.2 연결 기준에서 오는 행', () => {
     })
 })
 
-describe('applicantType — 보수적 처리 (소유자 확인 필요)', () => {
-    it('레코드 쪽을 모름(토양은 입력란 없음), 마스터는 개인 → 자동 재사용 안 함', () => {
+describe('applicantType — 한쪽만 알면 잇되 확인 필요 (소유자, 2026-12-10)', () => {
+    it('레코드 쪽을 모름(토양은 입력란 없음), 마스터는 개인 → 재사용 + 확인 필요', () => {
         const d = R.decideFarmerLink(applicantLink(), undefined, [farmer('FM-AAAAA-AAAAA')], FORM)
-        expect(d).toMatchObject({ action: 'new', reason: 'applicant-type-unknown', needsReview: true })
-        expect(d.candidates[0].applicantType).toBe('unknown')
+        expect(d).toEqual({
+            action: 'reuse', farmerId: 'FM-AAAAA-AAAAA', needsReview: true, reason: 'applicant-type-unknown',
+            candidates: [{ id: 'FM-AAAAA-AAAAA', match: 'key', applicantType: 'unknown' }], duplicates: []
+        })
     })
 
-    it('마스터 쪽을 모름, 레코드는 법인 → 자동 재사용 안 함', () => {
-        const d = R.decideFarmerLink(applicantLink(), '법인', [farmer('FM-AAAAA-AAAAA', { applicantType: '' })], FORM)
-        expect(d.reason).toBe('applicant-type-unknown')
+    it('마스터 쪽을 모름, 레코드는 법인 → 재사용 + 확인 필요(가져오기도 같음)', () => {
+        const farmers = [farmer('FM-AAAAA-AAAAA', { applicantType: '' })]
+        for (const opts of [FORM, IMPORT]) {
+            expect(R.decideFarmerLink(applicantLink(), '법인', farmers, opts)).toMatchObject({
+                action: 'reuse', farmerId: 'FM-AAAAA-AAAAA', reason: 'applicant-type-unknown', needsReview: true
+            })
+        }
     })
 
-    it('둘 다 모름(토양끼리) → 같은 것으로 보고 재사용', () => {
+    it('둘 다 모름(토양끼리) → 같은 것으로 보고 재사용, 확인 불필요', () => {
         const d = R.decideFarmerLink(applicantLink(), '', [farmer('FM-AAAAA-AAAAA', { applicantType: undefined })], FORM)
-        expect(d).toMatchObject({ action: 'reuse', farmerId: 'FM-AAAAA-AAAAA', reason: 'exact' })
+        expect(d).toMatchObject({ action: 'reuse', farmerId: 'FM-AAAAA-AAAAA', reason: 'exact', needsReview: false })
     })
 
-    it('모름과 다름이 섞이면 mismatch로 보고한다', () => {
-        const farmers = [farmer('FM-AAAAA-AAAAA', { applicantType: '법인' }), farmer('FM-BBBBB-BBBBB', { applicantType: null })]
-        expect(R.decideFarmerLink(applicantLink(), '개인', farmers, FORM).reason).toBe('applicant-type-mismatch')
+    it('둘 다 알려진 개인↔법인 불일치는 여전히 잇지 않는다', () => {
+        const d = R.decideFarmerLink(applicantLink(), '개인', [farmer('FM-AAAAA-AAAAA', { applicantType: '법인' })], FORM)
+        expect(d).toMatchObject({ action: 'new', reason: 'applicant-type-mismatch', needsReview: true, farmerId: null })
+    })
+
+    it('다름과 모름이 섞이면 모름 쪽을 잇고 확인 필요, 후보에는 전부', () => {
+        const farmers = [
+            farmer('FM-AAAAA-AAAAA', { applicantType: '법인', createdAt: D1 }),
+            farmer('FM-BBBBB-BBBBB', { applicantType: null, createdAt: D2 })
+        ]
+        const d = R.decideFarmerLink(applicantLink(), '개인', farmers, FORM)
+        expect(d).toMatchObject({ action: 'reuse', farmerId: 'FM-BBBBB-BBBBB', reason: 'applicant-type-unknown', needsReview: true })
+        expect(d.candidates.map((c) => c.applicantType)).toEqual(['different', 'unknown'])
+    })
+
+    it('구분이 같은 농가가 있으면 더 이른 모름 농가보다 그쪽을 쓴다', () => {
+        const farmers = [
+            farmer('FM-AAAAA-AAAAA', { applicantType: null, createdAt: D1 }),
+            farmer('FM-BBBBB-BBBBB', { applicantType: '개인', createdAt: D2 })
+        ]
+        for (const p of permutations(farmers)) {
+            expect(R.decideFarmerLink(applicantLink(), '개인', p, FORM)).toMatchObject({
+                action: 'reuse', farmerId: 'FM-BBBBB-BBBBB', reason: 'exact', needsReview: false, duplicates: []
+            })
+        }
+    })
+
+    it('모름 일치 2건 이상 — 폼은 가장 이른 것 + 확인 필요, 가져오기는 새 ID', () => {
+        const farmers = [
+            farmer('FM-CCCCC-CCCCC', { applicantType: null, createdAt: D2 }),
+            farmer('FM-BBBBB-BBBBB', { applicantType: null, createdAt: D1 })
+        ]
+        expect(R.decideFarmerLink(applicantLink(), '개인', farmers, FORM)).toMatchObject({
+            action: 'reuse', farmerId: 'FM-BBBBB-BBBBB', reason: 'applicant-type-unknown', needsReview: true,
+            duplicates: ['FM-BBBBB-BBBBB', 'FM-CCCCC-CCCCC']
+        })
+        expect(R.decideFarmerLink(applicantLink(), '개인', farmers, IMPORT)).toMatchObject({
+            action: 'new', farmerId: null, reason: 'exact-multiple', needsReview: true,
+            duplicates: ['FM-BBBBB-BBBBB', 'FM-CCCCC-CCCCC']
+        })
     })
 
     it('정확 일치 중 일부만 구분이 맞으면 맞는 것만 재사용, 후보에는 전부', () => {

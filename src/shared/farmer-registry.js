@@ -197,16 +197,18 @@
         if (exact.length > 0) {
             const candidates = exact.map(asCandidate);
             if (!l.autoReuse) return result('new', 'producer-name', true, candidates);
-            const usable = exact.filter((f) => typeMatch(f) === 'same');
-            if (usable.length === 0) {
-                const different = candidates.some((c) => c.applicantType === 'different');
-                return result('new', different ? 'applicant-type-mismatch' : 'applicant-type-unknown', true, candidates);
-            }
+            // 한쪽만 구분을 알면 잇되 확인 필요(소유자, 2026-12-10). 둘 다 알고 다르면 잇지 않는다.
+            // 구분까지 같은 농가가 있으면 그쪽만 쓴다 — 더 강한 근거다
+            const same = exact.filter((f) => typeMatch(f) === 'same');
+            const usable = same.length > 0 ? same : exact.filter((f) => typeMatch(f) === 'unknown');
+            if (usable.length === 0) return result('new', 'applicant-type-mismatch', true, candidates);
+            const typeUnknown = same.length === 0;
             const duplicates = usable.length > 1 ? usable.map((f) => f.id) : [];
-            if (usable.length === 1) return result('reuse', 'exact', false, candidates, usable[0].id);
+            const reuseReason = typeUnknown ? 'applicant-type-unknown' : usable.length > 1 ? 'exact-multiple' : 'exact';
+            if (usable.length === 1) return result('reuse', reuseReason, typeUnknown, candidates, usable[0].id);
             // 가져오기는 화면 선택이 없어 정확 일치 1건만 자동으로 쓴다(§3.6.3 6항)
             if (mode === 'import') return result('new', 'exact-multiple', true, candidates, null, duplicates);
-            return result('reuse', 'exact-multiple', false, candidates, usable[0].id, duplicates);
+            return result('reuse', reuseReason, typeUnknown, candidates, usable[0].id, duplicates);
         }
 
         if (l.basis === 'applicant') {

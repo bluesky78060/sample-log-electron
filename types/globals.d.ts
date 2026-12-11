@@ -58,6 +58,8 @@ declare global {
     var FarmerId: any;
     /** 농가 ID 재사용 규칙 (SAMPL-1-188) */
     var FarmerRegistry: any;
+    /** 농가 연결 서비스 + 로컬 농가 마스터 (SAMPL-1-189) */
+    var FarmerLink: any;
     var compostManager: any;
     var pesticideManager: any;
     var heuktoramManager: any;
@@ -92,6 +94,8 @@ declare global {
         FarmerId: any;
         /** 농가 ID 재사용 규칙 (SAMPL-1-188) */
         FarmerRegistry: any;
+        /** 농가 연결 서비스 + 로컬 농가 마스터 (SAMPL-1-189) */
+        FarmerLink: any;
         PreviewTable: any;
         waterManager: any;
         compostManager: any;
