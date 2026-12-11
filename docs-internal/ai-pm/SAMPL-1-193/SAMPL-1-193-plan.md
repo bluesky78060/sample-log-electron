@@ -32,14 +32,31 @@ M1은 리뷰 봇이 소유자 결정과 정합적이라 확인했다. **소유�
 
 **고른 것: (a).** 보장 범위는 「**후보를 고르기 전에 불필요한 신규 농가를 만들지 않는다**」로 한정한다. 시료 저장 실패 뒤 남는 농가·별칭은 T2가 허용한 범위와 §1.7을 따른다.
 
-### 1.2 흐름 — `FarmerFormLink.prepareForSaveInteractive(newLogs, oldLogs, ctx)` (새, async)
+### 1.2 흐름 — 준비(async)와 확정(동기)을 나눈다 (F1)
 
-1. 키 불변 수정 → T2 `prepareForSave`와 같다.
+async 함수가 마스터 확정까지 끝내고 반환하면, 호출자가 그 Promise를 기다리는 경계 자체가 양보(yield)라 확정과 시료 적용이 같은 동기 구간이 될 수 없다. 그래서 **async 부분은 마스터를 쓰지 않는다.**
+
+`FarmerFormLink.prepareInteractive(newLogs, oldLogs, ctx)` (새, async) → `null`(취소) 또는 `Prepared`:
+
+1. 키 불변 수정 → 확정 때 T2 `prepareForSave`를 부르는 `Prepared`(모달 없음).
 2. **미리보기**: `FarmerLink.linkGroup(newLogs, { ...opts, store: dryStore })`. `dryStore.read`는 실제 마스터를 읽고 `write`는 아무것도 하지 않는다.
-3. 미리보기 결과에서 **증거 스냅샷**(§1.3)을 만든다. §0 조건이 아니면 2를 버리고 T2 `prepareForSave` 그대로.
+3. 미리보기 결과에서 **증거 스냅샷**(§1.3)을 만든다. §0 조건이 아니면 확정 때 T2 `prepareForSave`를 부르는 `Prepared`.
 4. 조건이면 `FarmerCandidatePicker.pick(evidence, ctx)`(§2). reject하지 않는다.
 5. `cancelled`(「접수 화면으로 돌아가기」) → `null`. 호출자는 저장하지 않고 폼을 그대로 둔다.
-6. 호출자가 **대상 재검증**(§1.6)을 통과시킨 뒤에만 확정: `FarmerLink.linkGroup(newLogs, { ...opts, store: mergingStore, choice })` — 판정을 다시 한다. 확정과 시료 적용은 **같은 동기 구간**에서 한다(사이에 `await` 금지).
+6. 선택을 담은 `Prepared`를 돌려준다. **여기까지 마스터·시료 쓰기 0회.**
+
+```text
+Prepared.commit(hooks) — 동기. 반환 전까지 양보하지 않는다
+  hooks.validate(): { ok: true } | { ok: false, reason }   // 대상·연도·번호 재검증(§1.6, 토양 §1.6.1)
+  hooks.apply(records): { localSaved: boolean }            // ID 재조회 → 목록 적용 → 시료 로컬 쓰기(§1.7)
+  순서: validate → (실패면 무쓰기로 { aborted: reason } 반환)
+        → 확정 linkGroup(store: mergingStore, choice) 또는 T2 prepareForSave  // 마스터·별칭 쓰기는 여기서 처음
+        → apply(records) → { result, masterReceipt, localSaved } 반환
+```
+
+- 실행 주체는 폼(호출자)이다: `const prepared = await this.linkFarmerRecordsInteractive(...); if (!prepared) return; const out = prepared.commit({ validate, apply });` — `await`가 풀린 뒤 `commit` 호출까지, 그리고 `commit` 안은 모두 동기다. 다른 작업(클라우드 동기화 등)은 `await` 재개 **전**에만 끼어들 수 있고, 그 변화는 `validate`가 마스터 쓰기 전에 본다.
+- `commit` 호출 전에는 마스터를 쓰지 않는다(미리보기 dry 저장소만). `commit`은 한 번만 실행된다(두 번째 호출은 던진다).
+- 클라우드 업로드(Firestore)는 `apply`가 로컬 영수증 `true`를 얻은 뒤 시작하는 비동기 후속이다 — 무쓰기 계약은 마스터·시료 로컬 쓰기에 대한 것이다.
 
 「아무것도 쓰지 않음」의 범위: 취소·중단 때 **마스터(`farmers`)와 시료 저장소(localStorage 시료 키·Firestore)**는 바뀌지 않는다. 미리보기는 ID 난수를 소비하고 dry `write`를 호출하며(충돌 시 재시도 포함), 기기 ID 키 `farmerDeviceId`가 없으면 만들어질 수 있다 — T2에서 경계 전 저장도 그렇다(SAMPL-1-190 검증 기록).
 
@@ -97,7 +114,7 @@ snap = { year: selectedYear, mode: 'new' | 'edit' | 'group-edit',
          memberPrints: id → 옛 레코드 JSON (수정 전 원본) }
 ```
 
-**검증 시점**: (1) 모달이 끝난 뒤 확정 `linkGroup`(마스터 쓰기) 전, (2) 시료 적용 직전. 둘은 같은 동기 구간이라 (2)는 (1)과 같은 결과여야 하며, 시험이 (1)만 지우거나 (2)만 지운 변이를 따로 잡는다.
+**검증 시점**: `commit` 안 맨 앞 — 확정 `linkGroup`(마스터 쓰기) **전**에 한 번. 이후 적용까지는 같은 동기 구간이라 다시 할 변화가 없다. 적용 단계는 대상을 **ID로 다시 찾는다**(아래). 시험은 「쓰기 전에 검증했는가」와 「검증에서 적용까지 양보하지 않는가」를 본다(§5).
 
 | 검사 | 실패 시 |
 | --- | --- |
@@ -105,19 +122,37 @@ snap = { year: selectedYear, mode: 'new' | 'edit' | 'group-edit',
 | 수정 대상(`editId`)이 현재 목록에 **ID로** 있음 | 없으면 기존 `notifyEditTargetMissing`(편집 대상 사라짐 안내·편집 해제). 쓰기 없음 |
 | 대상·옛 멤버의 현재 레코드 JSON = `memberPrints` | 다르면 무쓰기 중단, 폼 보존, 「다른 곳에서 이 접수가 바뀌었습니다. 다시 저장해 주세요.」 |
 | 그룹 멤버 집합(현재 목록에서 `groupId`인 레코드 id) = `memberIds` | 늘거나 줄면 위와 같은 중단 |
-| 신규: 연도만 검사. 토양은 접수번호 **로컬** 중복 검사를 적용 직전에 다시 한다(클라우드 확인은 다시 하지 않음) | 중복이면 기존 중복 안내, 쓰기 없음 |
+| 신규: 연도만 검사. 토양은 §1.6.1 | — |
 
 - 적용은 인덱스를 캡처해 쓰지 않는다 — **적용 직전 ID로 다시 찾는다**(`findIndex(String(l.id) === id)`).
 - 자동 재시작은 하지 않는다. 다시 저장하면 삭제 `confirm`·미리보기·모달을 처음부터 다시 거친다.
 - `_submitting`과 버튼 `disabled`는 모든 종료 경로(저장·취소·중단·예외)의 `finally`에서 푼다.
+- 수정·신규 판정은 모달 뒤의 `this.editingId`가 아니라 **`snap.mode`**로 한다(중금속은 지금 `editingId`로 분기한다).
 - 이것은 T3가 만드는 긴 `await` 구간의 계약이다. T2 동기 구간의 동시성은 범위 밖.
+
+#### 1.6.1 토양 접수번호 재검사 (F2)
+
+모달을 기다리는 동안 다른 접수(다른 `groupId`)가 동기화로 들어와 같은 번호를 차지할 수 있다. 대상 스냅샷은 다른 접수를 보지 않으므로 따로 검사한다.
+
+- 토양 **신규·단건 수정·그룹 수정 모두** `validate`에서 최신 로컬 목록(`this.sampleLogs`, 현재 연도 버킷)으로 기존 `findDuplicateReceptionNumbers`를 다시 돌린다. 같은 경지구분·기준번호(일반번호, F번호·하위번호는 기준번호) 규칙과 수정 때의 제외 정책(단건은 자기 `id`, 그룹은 자기 `groupId`)은 기존 호출과 같다.
+- 충돌하면 자동 재부여하지 않는다 — 기존 충돌 안내를 띄우고 **마스터 쓰기 전에** 중단, 폼 보존.
+- 클라우드 확인은 다시 하지 않는다(이미 로컬에 도착한 충돌만 잡는다).
 
 ### 1.7 시료 저장 실패와 안내 시점 (R4)
 
 현재 `saveLogs`는 용량 초과 때 토스트 후 `undefined`로 끝나고 `persistRecords`는 결과를 돌려주지 않는다. 호출자는 확인 없이 성공 안내·폼 초기화를 한다.
 
-- `saveLogs`가 로컬 저장 성공 `true`/실패 `false`를 돌려주게 하고, `persistRecords`(공통·토양 오버라이드)가 그 값을 돌려준다. 로컬이 실패하면 클라우드 동기화를 시작하지 않는다. 기존 호출자는 반환을 무시하므로 영향 없다.
-- T3로 전환한 경로: 적용 전 목록을 보관 → `persistRecords` 결과가 `false`면 **메모리 목록을 적용 전으로 되돌리고**(재제출 때 중복 행이 생기지 않게), 폼·편집 상태를 보존하고, 성공 안내를 띄우지 않는다. 안내: 「저장 공간이 부족해 접수를 저장하지 못했습니다(기존 토스트). 고른 농가 정보는 기록됐습니다 — 공간을 정리한 뒤 다시 저장해 주세요.」(농가를 고른 경우만 뒷문장).
+- `saveLogs`·`persistRecords`는 `async`지만 본문에 `await`가 없어 지금 용량 초과가 `undefined`로 끝난다. `return this.saveLogs()` 뒤 동기 `=== false` 검사는 Promise라 실패를 놓친다. 그래서 **동기 로컬 영수증을 분리한다**: `saveLogsLocal()`(공통·토양 오버라이드) — 연도 버킷 `setItem` 직후의 성공 여부를 `true`/`false`로 돌려준다. 영수증은 `setItem` 바로 뒤에 정하고, 그 뒤의 저장 후 훅(`onAfterSave` 류)·토양 `sessionStorage` 기록 실패는 시료 저장 실패로 보지 않는다(로그만). 기존 `saveLogs`는 이것을 불러 쓰고 기존 동작(토스트 포함)을 유지한다.
+- T3 `apply`는 `saveLogsLocal()`을 동기로 부르고, `true`일 때만 클라우드 저장·삭제(기존 `persistRecords`의 클라우드 부분)를 시작한다.
+- `false`면 **메모리 목록을 적용 전으로 되돌리고**(재제출 때 중복 행이 생기지 않게), 폼·편집 상태를 보존하고, 성공 안내·폼 초기화를 하지 않는다. 토양 주소 검증 등 저장 후 작업은 `true` 뒤에만 시작한다.
+- 안내는 **한 번**, 시료 실패가 최종 안내다(같은 저장의 서비스 경고 `alias-write-failed`·T2 경고는 내지 않는다). 문구는 `commit`이 돌려준 **마스터 영수증**(메모리, `masterReceipt: { newFarmer: boolean, aliasAdded: boolean, aliasFailed: boolean }`)으로 정한다 — 선택 종류만 보고 「기록됨」을 말하지 않는다:
+
+| 영수증 | 문구(앞부분은 공통: 「저장 공간이 부족해 접수를 저장하지 못했습니다.」) |
+| --- | --- |
+| `aliasAdded` | 「고른 농가에 새 번호만 기록됐습니다 — 공간을 정리한 뒤 다시 저장하면 같은 농가로 묶입니다.」 |
+| `aliasFailed` | 「접수와 새 번호 모두 기록되지 않았습니다 — 공간을 정리한 뒤 다시 저장해 주세요(후보를 다시 고릅니다).」 |
+| 별칭 없음(생산자·구분 불일치 선택, 새 농가) | 「공간을 정리한 뒤 다시 저장해 주세요.」 (농가 기록 주장 없음) |
+
 - 남은 별칭·새 농가는 **허용**한다. 마스터를 통째로 되돌리지 않는다(그사이 다른 창이 더한 별칭까지 지울 수 있다). 별칭은 직원이 확인한 근거다.
 - 재시도: `name-only`에서 고른 경우 별칭 덕에 다음 판정이 정확 일치 재사용이 되어 모달 없이 같은 농가로 묶인다. 생산자·구분 불일치는 별칭이 생기지 않아 모달이 다시 뜬다 — 선택을 저장해 두지 않는다(같은 화면에서 다시 고른다).
 - 성공 토스트(「선택한 농가(FM-…)에 묶어 저장했습니다」 등)는 **로컬 저장 `true` 확인 뒤**에만 띄운다.
@@ -134,6 +169,7 @@ T2 `createMergingStore.write`는 같은 ID가 다른 내용이면 던진다. T3 
 | 같은 키 충돌(표기·`until` 등 다름) | **latest 항목을 그대로 둔다**(먼저 기록된 쪽). `until`은 키·판정에 쓰지 않는다 |
 | 키를 만들 수 없는 별칭 | 던진다 → §1.5 미연결 처리 |
 | `updatedAt` | ISO(오프셋 포함) 또는 epoch ms를 `FarmerId.entryTimeMs`로 읽어 큰 값. 쓸 때는 큰 쪽의 원래 값을 그대로 |
+| `updatedAt` 없음·불량(`NaN`) | 양쪽 유효 → 위 규칙. 하나만 유효 → 유효한 값. 둘 다 불가 → **latest 값을 그대로 둔다**(없으면 없음). registry 검증은 `updatedAt`을 보지 않으므로 이 규칙이 유일한 기준이다 |
 | 합친 결과 검증 | 쓰기 전 `FarmerRegistry.findDuplicateFarmers(merged)` — 실패면 던지고 저장소 무변경 |
 | 잔여 한계 | 재읽기와 `setItem` 사이의 틈은 T2와 같다(측정하지 않음). Firestore 별칭 병합은 T6 |
 
@@ -211,14 +247,14 @@ T2 `createMergingStore.write`는 같은 ID가 다른 내용이면 던진다. T3 
 | --- | --- | --- |
 | **UI 실패** — picker 모듈 미로드, 렌더·로드 예외, `pick` 내부 예외 | 확정이 `new` 미확인으로 진행 → 보통 새 ID + 확인 표시(증거 승계) | 결과가 linked·created면 「후보 화면을 열지 못해 새 농가로 저장했습니다 — 확인 필요 표시가 남습니다」. 확정이 다른 결과면 아래 해당 행 |
 | 확인 필요인데 화면 후보 0건(후보 ID가 마스터에 없음) | 모달 없이 확정 `new` 미확인 → 새 ID + 증거 승계 | 없음 |
-| **연결 서비스 실패** — `FarmerFormLink` 부재(`BaseSampleManager` 가드) | 원래 레코드(ID·표시 없음) | T2 경고(「농가 ID를 연결하지 못했습니다 — 접수는 저장됩니다…」) |
+| **연결 서비스 실패** — `FarmerFormLink` 부재(`BaseSampleManager` 가드) | 원래 레코드 그대로(신규·원래 ID가 없던 입력이면 ID·표시 없음, 기존 ID는 남는다) | T2 경고(「농가 ID를 연결하지 못했습니다 — 접수는 저장됩니다…」) |
 | `FarmerLink` 부재 / 미리보기 예외 | 미리보기 단계에서 T2 `prepareForSave`로 넘어감 → 그 결과(보통 `link-error`, 원래 레코드) | T2 경고 |
 | 확정 `linkGroup` 예외 | 원래 레코드 | T2 경고 |
 | 마스터 손상·읽기 실패(미리보기) | 미리보기 `unlinked`/`held` → 모달 없음 → T2 미연결 + 경고 | T2 경고 |
 | 마스터 손상·쓰기 실패(확정) | T1 미연결 + 증거 승계 | T2 경고 |
 | 고른 후보가 사라짐 | 새 ID + 확인 표시 | 「고른 농가를 찾지 못해 새 농가로 저장했습니다 — 확인 필요 표시가 남습니다」 |
 | 대상 재검증 실패(§1.6) | 아무것도 쓰지 않음 | §1.6 문구 |
-| 시료 로컬 저장 실패(§1.7) | 시료 없음, 마스터 변경은 남을 수 있음 | §1.7 문구 |
+| 시료 로컬 저장 실패(§1.7) | 시료 없음, 마스터 변경은 남을 수 있음 | §1.7 영수증별 문구 — 같은 저장의 다른 경고보다 우선, 1회 |
 | 앱이 모달 중 닫힘 | 마스터·시료 쓰기 없음 | — |
 | 경계 전 | 미리보기 `before` → 모달 없음, 마스터 미접근 | 없음 |
 
@@ -226,9 +262,9 @@ T2 `createMergingStore.write`는 같은 ID가 다른 내용이면 던진다. T3 
 
 ### 4.1 공통
 
-- `BaseSampleManager.linkFarmerRecordsInteractive(newLogs, oldLogs, snap)` (새, async): 미리보기·picker·**대상 재검증 콜백**·확정을 묶고, 결과 `{ records, apply }` 또는 `null`(취소·중단)을 준다. 아직 전환하지 않은 타입은 T2 `linkFarmerRecords`를 그대로 쓴다.
-- 중복 제출 가드 `_submitting`은 **메서드 본체**(`submitForm`·`updateSample`)에 둔다 — 버튼 `disabled`를 우회하는 직접 호출도 막는다. 오류 경계 `Promise.resolve(this.submitForm()).catch(...)`를 폼 `submit`(`BaseSampleManager.js` `setupFormEvents`), 직접 nav 클릭(수질 `:1366-1370`, 퇴비 `:788-793`, 중금속 `:1017-1019`), `requestSubmit` 경로(잔류농약 `:2892-2894`, 토양 `:4983`) 모두에 둔다.
-- **원칙: 초안은 목록 밖에서 만든다 → 되돌릴 수 있는 확인(`confirm`) → `await` 선택 → 재검증 → 확정 + 적용(ID 재조회) + 저장을 한 동기 구간에서.**
+- `BaseSampleManager.linkFarmerRecordsInteractive(newLogs, oldLogs)` (새, async): `prepareInteractive`를 감싸 `Prepared` 또는 `null`(취소)을 준다. 마스터를 쓰지 않는다. 폼은 `await` 뒤 곧바로 `prepared.commit({ validate, apply })`를 부른다(§1.2). 공통 `validate` 헬퍼(`validateSnapshot(snap)`)와 `apply` 헬퍼(ID 재조회·적용·`saveLogsLocal`·실패 복원)를 Base에 두고 폼은 타입별 적용만 넘긴다. 아직 전환하지 않은 타입은 T2 `linkFarmerRecords`를 그대로 쓴다.
+- 중복 제출 가드 `_submitting`은 **메서드 본체**에 둔다 — 버튼 `disabled`를 우회하는 직접 호출도 막는다. **가드 소유자는 하나**: 진입점(`submitForm`)이 가드를 잡고, 내부 호출(수질 `submitForm` → `updateSample`)은 가드를 다시 잡지 않는 내부 헬퍼(`_updateSampleInner`)를 부른다. 직접 진입(`updateSample`을 바로 부르는 경로)은 가드를 잡는 얇은 래퍼를 거친다 — 자기 가드에 막히지 않게. 오류 경계 `Promise.resolve(this.submitForm()).catch(...)`를 폼 `submit`(`BaseSampleManager.js` `setupFormEvents`), 직접 nav 클릭(수질 `:1366-1370`, 퇴비 `:788-793`, 중금속 `:1017-1019`), `requestSubmit` 경로(잔류농약 `:2892-2894`, 토양 `:4983`) 모두에 둔다.
+- **원칙: 초안은 목록 밖에서 만든다 → 되돌릴 수 있는 확인(`confirm`) → `await` 선택(마스터 무쓰기) → `commit` 안에서 동기로 [재검증 → 확정 → 적용(ID 재조회) → 로컬 쓰기].**
 
 ### 4.2 마일스톤과 경로별 수락 기준
 
@@ -237,16 +273,16 @@ T2 `createMergingStore.write`는 같은 ID가 다른 내용이면 던진다. T3 
 | M0 공용 | `farmer-link.js`(`decision`·`choice`), `farmer-form-link.js`(증거·대화형·별칭 병합·`noticeFor`), `farmer-candidate-picker.js`(새), `BaseSampleManager.js`(대화형 연결·가드·`saveLogs`/`persistRecords` 반환), `types/globals.d.ts`, 5개 `*-entry.js` import, 단위시험 | — | §5 단위시험·변이, `tsc`·`check:docs` |
 | M1 잔류농약 신규 | `pesticide-script.js` | `:904-940` 의뢰행 생성 → link → push → persist | 모달 대기 중 마스터·시료 무변경, N행 같은 ID, 취소·실패·재제출, 생산자 없음/같음/다름 |
 | M1 잔류농약 단건·그룹 수정 | 같음 | `:804-896` oldMembers·삭제 `confirm` → **filter(`:852`)** → 재생성 → link → push·persist | filter를 `await` 뒤로 옮김(초안은 목록 밖). index 기반 재사용·중간 빈 행·축소 `confirm` 취소·늘어난 행 상태 승계 유지, §1.6 재검증 |
-| M2 토양 신규 | `soil-script.js` | `:2522-2638` 접수번호 클라우드 확인 `await` → 초안 → link → push·persist | 기존 접수번호 검사 유지, 모달 뒤 로컬 번호 중복·연도 재검증, 다필지·작물 분할·하위필지 그룹 같은 상태 |
-| M2 토양 단건 수정 | 같음 | `:2425-2511` logIndex·existing → 클라우드 `await` → updatedLog → link → index 교체·persist | index를 ID로 재조회, 원본 변경·삭제 처리, `addressVerified` 삭제는 초안에만, keep/held/unlinked 상태 저장 후 재독출 |
-| M2 토양 그룹 수정 | 같음 | `:2213-2413` oldGroupLogs → 클라우드 `await` → **filter(`:2281`)·push(`:2382`)** → 삭제 `confirm`(취소 시 복원) → link → 다시 filter/push·persist | **초안을 목록 밖에서 만들고** 삭제 `confirm` 뒤 선택, 성공 때 한 번 적용. 모달 대기·취소 동안 원본·목록·저장소 불변(삭제→복원 방식으로 기다리지 않는다) |
+| M2 토양 신규 | `soil-script.js` | `:2522-2638` 접수번호 클라우드 확인 `await` → 초안 → link → push·persist | 기존 접수번호 검사 유지, `validate`에서 §1.6.1 번호 재검사·연도 재검증, 다필지·작물 분할·하위필지 그룹 같은 상태, 주소 검증은 로컬 저장 성공 뒤 |
+| M2 토양 단건 수정 | 같음 | `:2425-2511` logIndex·existing → 클라우드 `await` → updatedLog → link → index 교체·persist | index를 ID로 재조회, 원본 변경·삭제 처리, **§1.6.1 번호 재검사(자기 id 제외)**, `addressVerified` 삭제는 초안에만, keep/held/unlinked 상태 저장 후 재독출 |
+| M2 토양 그룹 수정 | 같음 | `:2213-2413` oldGroupLogs → 클라우드 `await` → **filter(`:2281`)·push(`:2382`)** → 삭제 `confirm`(취소 시 복원) → link → 다시 filter/push·persist | **초안을 목록 밖에서 만들고** 삭제 `confirm` 뒤 선택, 성공 때 한 번 적용. 모달 대기·취소 동안 원본·목록·저장소 불변(삭제→복원 방식으로 기다리지 않는다), **§1.6.1 번호 재검사(자기 groupId 제외)** |
 | M3 수질 신규 | `water-script.js` | `:340-412` 초안 → link → push·saveLogs | 다행 그룹 선택·취소·실패·이중 제출 |
-| M3 수질 단건·그룹 수정 | 같음 | `:735-838` oldMembers → **filter(`:778`)** → rebuilt → link·push → persist 삭제분 | filter 이동, 빈 장소·증감·legacy 배열 제거 유지. `submitForm:341-343`이 `updateSample()`을 **`return await`**(가드가 수정 Promise보다 먼저 풀리지 않게) |
+| M3 수질 단건·그룹 수정 | 같음 | `:735-838` oldMembers → **filter(`:778`)** → rebuilt → link·push → persist 삭제분 | filter 이동, 빈 장소·증감·legacy 배열 제거 유지. `submitForm:341-343`이 수정 Promise를 **`return await`**(가드가 먼저 풀리지 않게), 가드는 §4.1 단일 소유자 |
 | M4 퇴비 신규·수정 | `compost-script.js` | `:505-584` 신규 link·push·save / 수정 **`Object.assign` 원본(`:524-536`)** → link·교체·save | 수정은 **원본 사본**에 폼 값을 적용해 기다린다. 취소 때 원본 객체·배열·localStorage 모두 그대로 |
-| M5 중금속 신규·수정 | `heavy-metal-script.js` | `:300-375` 검증 → editIdx·existing → data → link → index 교체·push·save | 기존 입력 검증 유지, index 재조회, 대기 중 편집 상태 변경 처리, 성공·실패 안내 시점(§1.7) |
+| M5 중금속 신규·수정 | `heavy-metal-script.js` | `:300-375` 검증 → editIdx·existing → data → link → index 교체·push·save | 기존 입력 검증 유지, index 재조회, 모달 뒤 수정/신규를 **`snap.mode`**로 결정, 대기 중 편집 상태 변경 처리, 성공·실패 안내 시점(§1.7) |
 
 - 각 마일스톤은 따로 커밋하고 리뷰·테스트 봇을 거친 뒤 다음 타입으로 간다.
-- **공통 행렬**(마일스톤마다): 신규/단건/그룹(해당 타입) × 2026·경계 정확 시각·legacy `createdAt` 없음·2026/2027 혼합 그룹 × 기존 ID keep·손상 마스터 held·미연결 × picker 새 농가/선택/Esc/돌아가기/실패 × 취소 후 재제출·중복 제출 × 시료 저장 실패 × R1 경쟁(대상 삭제·앞 행 삭제·같은 ID 내용 변경·멤버 증감·연도 전환)·R2 전이(§1.4 표).
+- **공통 행렬**(마일스톤마다): 신규/단건/그룹(해당 타입) × 2026·경계 정확 시각·legacy `createdAt` 없음·2026/2027 혼합 그룹 × 기존 ID keep·손상 마스터 held·미연결 × picker 새 농가/선택/Esc/돌아가기/실패 × 취소 후 재제출·중복 제출 × 시료 저장 실패 × R1 경쟁(대상 삭제·앞 행 삭제·같은 ID 내용 변경·멤버 증감·연도 전환)·R2 전이(§1.4 표) × **picker resolve와 클라우드 동기화 resolve를 같은 작업에서 두 순서로 주입**(동기화가 먼저면 `validate`가 마스터 쓰기 전에 중단, 나중이면 적용이 끝난 뒤라 영향 없음) × 시료 저장 실패와 마스터 영수증 조합(§1.7 표).
 - 경계 전은 마스터 미접근·모달 없음·새 farmer 필드 없음이며 기존 legacy 동작을 바꾸지 않는다.
 - `docs/` 재빌드·e2e 실행은 테스트 봇 몫(실제 `network-config.js` 필요). M0부터 엔트리 import가 바뀌므로 빌드가 필요하다.
 
@@ -256,11 +292,12 @@ T2 `createMergingStore.write`는 같은 ID가 다른 내용이면 던진다. T3 
 
 - `farmer-candidate-picker.test.js`(새): `maskPhone`·`maskName`, `regionOf` §2.3 표 전부 + 숫자·`로`/`길` 미노출 속성 시험, `buildCandidateViews`(같은 basis 아닌 ID 제외, 최근 레코드, 2026 버킷 포함·`farmerId` 없는 레코드 제외, 함께 신청인 마스킹), 이스케이프(`<img src=x onerror=…>`·`"><script>`가 태그를 만들지 않음, 엔티티 이중 표시 없음), 키보드(초기 포커스·Tab 감기·Enter·Esc·바깥), 한 번만 resolve, DOM 제거, 정리 중 예외도 resolve, 내부 예외 → `failed`.
 - `farmer-link.test.js` 확장 — 저장 후 재독출(JSON 왕복)로 확인:
-  - `choice`·`decision` 없음/무시 = 기존 결과 동일(회귀).
+  - `choice` 없음 = **기존 필드·동작 불변**(회귀). `decision`은 덧붙는 선택 필드라 비교에서 뺀다.
   - §1.4 표 각 행: 과거 후보 A·현재 후보 B(화면엔 B만, A 선택 불가), 같은 사유의 과거·현재 중첩(확인은 이번 것만 지움), 마지막 후보 삭제(증거 승계), `name-only` → `applicant-type-mismatch` 전이, 새 정확 일치 생성(재사용 우선), `mergedInto`·손상 마스터, 기존 `proposedBasis`의 상태성 재계산 유지.
   - 별칭: 추가·같은 키 무변경·`updatedAt`·쓰기 예외 시 연결 유지·핵심 충돌 시 미연결. 경고에 개인정보 없음.
-- `farmer-form-link.test.js` 확장: 병합 저장소 §1.8 표(서로 다른 별칭 동시 추가 보존, 같은 키 다른 표기·`until` → latest 유지, 불량 별칭 → 던짐·무변경, 핵심 필드 차이 → 던짐, ISO·epoch `updatedAt`, 합친 결과 검증 실패 → 무변경). `prepareForSaveInteractive`: §0 조건 표, 미리보기가 마스터·시료를 쓰지 않음, 증거의 현재/과거 분리, 취소 → `null`, §3 실패 행렬(picker 부재·`FarmerLink` 부재·`FarmerFormLink` 부재·미리보기 예외·확정 예외·마스터 실패 → 반환 상태와 안내 문구 일치, 경고 1회, 개인정보 없음, 저장 계속).
-- `farmer-form-wiring.test.js` 확장(마일스톤마다): 반환 Promise를 **실제로 await**한다(지금 시험 `:94-132`는 토양 외를 기다리지 않는다). 지연 picker로 §4.2 공통 행렬의 R1 경쟁을 주입해 대상·다른 행·마스터가 바뀌지 않고 폼이 보존되는지. 저장 실패 시험은 저장을 스텁하지 않고(`:62-63` 스텁 대신) 실제 `saveLogs`에 용량 초과를 주입. 2026 경계(`2026-12-31T14:59:59.999Z` 모달 없음·필드 없음 / `15:00:00Z` 모달).
+- `farmer-form-link.test.js` 확장: 병합 저장소 §1.8 표(서로 다른 별칭 동시 추가 보존, 같은 키 다른 표기·`until` → latest 유지, 불량 별칭 → 던짐·무변경, 핵심 필드 차이 → 던짐, ISO·epoch `updatedAt`, 합친 결과 검증 실패 → 무변경). `prepareInteractive`: §0 조건 표, 미리보기가 마스터·시료를 쓰지 않음, 증거의 현재/과거 분리, 취소 → `null`, §3 실패 행렬(picker 부재·`FarmerLink` 부재·`FarmerFormLink` 부재·미리보기 예외·확정 예외·마스터 실패 → 반환 상태와 안내 문구 일치, 경고 1회, 개인정보 없음, 저장 계속).
+- `farmer-form-link.test.js` — `Prepared`: `prepareInteractive`가 반환될 때까지 마스터 쓰기 0회, `commit` 전 마스터 무변경, `validate` 실패면 마스터·시료 쓰기 0회, `commit` 두 번째 호출은 던짐, 서비스 경고와 시료 실패가 겹치면 안내 1회(시료 실패 문구).
+- `farmer-form-wiring.test.js` 확장(마일스톤마다): 반환 Promise를 **실제로 await**한다(지금 시험 `:94-132`는 토양 외를 기다리지 않는다). 지연 picker로 §4.2 공통 행렬의 R1 경쟁을 주입해 대상·다른 행·마스터가 바뀌지 않고 폼이 보존되는지. picker resolve·동기화 resolve 순서 바꿈 주입(§4.2 공통 행렬). 토양은 picker 대기 중 다른 `groupId` 행 추가·기존 행 번호 변경을 주입 — 단건/그룹, 일반번호/F번호·하위번호, 다른 경지구분은 허용(경계) — A·B·마스터에 이번 제출의 쓰기 없음. 저장 실패 시험은 저장을 스텁하지 않고(`:62-63` 스텁 대신) 실제 `saveLogsLocal`에 용량 초과를 주입하고, `alias-write-failed` × 용량 초과, 별칭 없음(생산자·구분 불일치) × 용량 초과, 별칭 성공 × 용량 초과에서 §1.7 표 문구와 폼·편집 상태 보존을 확인. 저장 후 훅·`sessionStorage` 실패는 저장 성공으로 남는지. 2026 경계(`2026-12-31T14:59:59.999Z` 모달 없음·필드 없음 / `15:00:00Z` 모달).
 
 ### e2e (Playwright, `docs/` 대상, `page.clock`으로 2027년)
 
@@ -282,7 +319,7 @@ T2 `createMergingStore.write`는 같은 ID가 다른 내용이면 던진다. T3 
 
 ### 변이 검증 (단독 치환 → 새 시험이 죽어야 한다)
 
-모달 조건에서 후보 수 검사 제거 / reuse 판정에도 모달 / 미리보기에 실제 저장소 / 취소를 새 농가로 / Esc를 확정으로 / `textContent` → `innerHTML` / 마스킹 제거 / `regionOf`를 앞 4토막 절단으로 / **현재·과거 후보 분리 제거(합집합을 picker에)** / **증거 승계 제거** / **최신 후보 검사 제거** / 별칭 미추가 / 별칭 합집합 → 덮어쓰기 / 합친 결과 검증 제거 / **인덱스 ID 재조회 제거(캡처 인덱스 사용)** / **스냅샷 검증 제거**((1)·(2) 각각) / `await`를 목록 변경 뒤로 / 중복 제출 가드 제거·`finally` 해제 제거 / 저장 실패에서 성공 토스트·폼 초기화 / 저장 실패에서 메모리 목록 미복원 / `noticeFor`가 실패 종류 무시 / 타입별 대화형 호출을 T2 호출로 되돌림.
+모달 조건에서 후보 수 검사 제거 / reuse 판정에도 모달 / 미리보기에 실제 저장소 / 취소를 새 농가로 / Esc를 확정으로 / `textContent` → `innerHTML` / 마스킹 제거 / `regionOf`를 앞 4토막 절단으로 / **현재·과거 후보 분리 제거(합집합을 picker에)** / **증거 승계 제거** / **최신 후보 검사 제거** / 별칭 미추가 / 별칭 합집합 → 덮어쓰기 / 합친 결과 검증 제거 / **인덱스 ID 재조회 제거(캡처 인덱스 사용)** / **스냅샷 검증 제거** / **검증을 확정 `linkGroup` 뒤로** / **확정과 적용 사이에 Promise 반환을 끼움(async 확정)** — 무쓰기 중단 assertion에서 죽어야 한다 / **토양 번호 재검사 제거·신규에만 남김** / **선택 종류만 보고 「기록됨」 출력** / **`saveLogsLocal` 대신 async `saveLogs` 반환을 동기 검사** / `await`를 목록 변경 뒤로 / 중복 제출 가드 제거·`finally` 해제 제거 / 저장 실패에서 성공 토스트·폼 초기화 / 저장 실패에서 메모리 목록 미복원 / `noticeFor`가 실패 종류 무시 / 타입별 대화형 호출을 T2 호출로 되돌림.
 
 명령: `npm run test:unit`, `npm run typecheck`, `npm run check:docs`, `npm run lint`(스텁).
 
@@ -290,11 +327,12 @@ T2 `createMergingStore.write`는 같은 ID가 다른 내용이면 던진다. T3 
 
 | 심각도 | 위험 | 대응 |
 | --- | --- | --- |
-| MAJOR | 모달 대기 중 목록·연도·그룹이 바뀌어 다른 행을 덮거나 삭제분을 되살림 | §1.6 스냅샷·두 번 검증·ID 재조회·무쓰기 중단, wiring 경쟁 주입·변이 |
+| MAJOR | 모달 대기 중 목록·연도·그룹이 바뀌어 다른 행을 덮거나 삭제분을 되살림 | §1.2 준비/동기 `commit` 분리, §1.6 쓰기 전 검증·ID 재조회·무쓰기 중단, wiring 경쟁·순서 주입·변이 |
+| MAJOR | 모달 대기 중 다른 접수가 같은 토양 번호를 차지 | §1.6.1 쓰기 전 번호 재검사(신규·단건·그룹) |
 | MAJOR | 과거 후보를 현재 후보로 보이거나, 후보 소실 때 확인 근거를 잃음 | §1.3 현재/과거 분리, §1.4 승계 표, 변이 |
 | MAJOR | 모달·연결 실패가 접수를 막음 | `pick`은 reject 없음, §3 행렬, 실패 e2e |
 | MINOR | 비동기 제출의 이중 저장 | 본체 가드 + `finally`, 모든 진입 경로의 오류 경계 |
-| MINOR | 별칭은 남고 시료는 저장 실패 | §1.7 — 허용·안내·재시도 경로 |
+| MINOR | 별칭은 남고 시료는 저장 실패, 또는 둘 다 실패 | §1.7 — 허용·마스터 영수증별 안내·재시도 경로 |
 | MINOR | 별칭 동시 쓰기 유실 | §1.8 합집합, 남는 틈은 T2와 같음 |
 | MINOR | 대리 접수(생산자 기준)는 올 때마다 모달 | §3.6.2 설계대로. 빈도는 운영 뒤 확인 |
 | MINOR | 동명이인의 지역·번호 뒤 4자리 노출 | 직원 전용, §2.3 행정구역만, 마스킹·DOM 제거·로그 금지 |
@@ -312,7 +350,7 @@ T2 `createMergingStore.write`는 같은 ID가 다른 내용이면 던진다. T3 
 | m3 | MINOR | 「확인함」 기록 필드 | 새 필드 없이 이번 사유만 지움, 과거 사유는 보존 |
 | m4 | MINOR | 「접수 화면으로 돌아가기」 | 유지. 마스터·시료 쓰기 없음 |
 | m5 | MINOR | 구분 불일치 후보에 묶기 허용 | 허용. 마스터 구분은 바꾸지 않는다 |
-| m6 | MINOR | 모달 대기 중 대상이 바뀌면 자동 재시작 대신 중단·재저장 안내 | §1.6 |
+| m6 | MINOR | 모달 대기 중 대상·번호가 바뀌면 자동 재시작 대신 중단·재저장 안내 | §1.6·§1.6.1 |
 
 ## 8. 이번 턴에 하지 않은 것
 
