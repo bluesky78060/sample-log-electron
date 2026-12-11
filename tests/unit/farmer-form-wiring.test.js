@@ -93,7 +93,7 @@ const T = {
     },
     water: {
         async submit(m, p) {
-            setForm(m, { ...COMMON, name: p.name, phoneNumber: p.phone, applicantType: '개인',
+            setForm(m, { ...COMMON, name: p.name, phoneNumber: p.phone, applicantType: p.type ?? '개인',
                 receptionNumber: p.no || '', sampleName: '지하수', testItems: '' })
             const rows = Array.from({ length: p.rows || 1 }, (_, i) => `장소${i + 1}`)
             m.getAllSamplingLocations = () => rows
@@ -106,7 +106,7 @@ const T = {
     },
     compost: {
         async submit(m, p) {
-            setForm(m, { ...COMMON, name: p.name, phoneNumber: p.phone, applicantType: '개인',
+            setForm(m, { ...COMMON, name: p.name, phoneNumber: p.phone, applicantType: p.type ?? '개인',
                 receptionNumber: p.no || '1', farmName: '', farmAddressFull: '', farmArea: '', farmAreaUnit: 'm2',
                 sampleType: '가축분퇴비', animalType: '소', productionDate: '', sampleCount: '1', rawMaterials: '' })
             m.submitForm()
@@ -115,7 +115,7 @@ const T = {
     heavyMetal: {
         async submit(m, p) {
             const { purpose, ...common } = COMMON
-            setForm(m, { ...common, name: p.name, phoneNumber: p.phone, applicantType: '개인',
+            setForm(m, { ...common, name: p.name, phoneNumber: p.phone, applicantType: p.type ?? '개인',
                 receptionNumber: p.no || '1', samplingLocation: '밭', cropName: '사과', samplingDate: '2027-01-04',
                 treeAge: '', sampleCount: '1' },
             '<input type="checkbox" name="analysisItems" value="Cd" checked><input type="radio" name="purpose" value="일반" checked>')
@@ -124,7 +124,7 @@ const T = {
     },
     pesticide: {
         async submit(m, p) {
-            setForm(m, { ...COMMON, name: p.name, phoneNumber: p.phone, applicantType: '개인',
+            setForm(m, { ...COMMON, name: p.name, phoneNumber: p.phone, applicantType: p.type ?? '개인',
                 receptionNumber: p.no || '1', subCategory: '-', producerName: p.producer ?? '' })
             m.getRequestItems = () => Array.from({ length: p.rows || 1 }, (_, i) =>
                 ({ index: i, producerAddress: '봉화군', cropName: `사과${i}` }))
@@ -305,6 +305,37 @@ describe('잔류농약 생산자 기준', () => {
         expect(saved.farmerId).toBe(r.farmerId)
         expect(saved.farmerReview).toEqual(r.farmerReview)
         expect(master()).toHaveLength(2)
+    })
+})
+
+describe.each(TYPES)('%s — 시험 공백 보강 (SAMPL-1-191)', (key) => {
+    // 토양 폼에는 개인/법인 필드가 없어 (a)는 나머지 4타입만 의미가 있다
+    it.skipIf(key === 'soil')('현재 동작 고정(소유자 확인 필요): 구분(개인→법인)만 바꾼 수정은 keep 판정 + 확인 표시를 받는다', async () => {
+        const [a] = await register(key)
+        const [saved] = await edit(key, [a], { type: '법인' })
+        expect(saved.applicantType).toBe('법인')
+        expect(saved.farmerId).toBe(a.farmerId)
+        expect(saved.farmerReview?.reasons).toContain('existing-id-differs')
+        expect(master()).toHaveLength(1)
+    })
+
+    it('마스터 createdBy.year는 시계가 아니라 selectedYear를 따른다', async () => {
+        managers[key].selectedYear = '2028' // 가짜 시계는 2027
+        await register(key)
+        expect(master()[0].createdBy.year).toBe(2028)
+    })
+})
+
+describe('토양 그룹 수정 — oldGroupLogs 전달', () => {
+    it('확인 표시가 붙은 그룹을 키 불변으로 수정하면 linkGroup 없이 표시가 그대로다', async () => {
+        const old = await register('soil', { rows: 2 })
+        const review = { reasons: ['applicant-type-unknown'], candidateIds: [] }
+        managers.soil.sampleLogs.forEach((l) => { l.farmerReview = review })
+        const spy = vi.spyOn(window.FarmerLink, 'linkGroup')
+        const saved = await edit('soil', managers.soil.sampleLogs.filter((l) => old.some((o) => o.id === l.id)), {})
+        expect(saved).toHaveLength(2)
+        expect(spy).not.toHaveBeenCalled()
+        for (const r of saved) expect(r.farmerReview).toEqual(review)
     })
 })
 

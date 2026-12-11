@@ -85,6 +85,27 @@ describe('병합 쓰기 저장소 — 동시 창', () => {
         expect(s.map.get('farmers')).toBe('{broken')
     })
 
+    it('같은 ID·동일 내용은 중복 없이 성공한다', () => {
+        const s = memStorage({ farmers: JSON.stringify([farmer('FM-AAAAA-AAAAA')]) })
+        FFL.createMergingStore(s).write([farmer('FM-AAAAA-AAAAA')])
+        expect(JSON.parse(s.map.get('farmers'))).toHaveLength(1)
+    })
+
+    it('N1: 최초 읽기는 정상이고 쓰기 직전 재읽기가 손상이면 setItem 없이 미연결 + 경고(storage-write-failed)', () => {
+        const s = memStorage()
+        const get = s.getItem
+        let n = 0
+        s.getItem = (k) => { if (k === 'farmers' && ++n === 2) s.map.set(k, '[{}]'); return get(k) }
+        const out = FFL.prepareForSave([rec()], [], { sampleType: '토양', year: 2027, now: NOW, device: 'DV-x',
+            store: FFL.createMergingStore(s), logger: { warn: vi.fn() } })
+        expect(out.status).toBe('unlinked')
+        expect(out.reason).toBe('storage-write-failed')
+        expect(out.records[0].farmerId).toBeUndefined()
+        expect(out.notice).toBe(FFL.NOTICE)
+        expect(s.setItem).not.toHaveBeenCalled()
+        expect(s.map.get('farmers')).toBe('[{}]')
+    })
+
     it('FarmerLink로 두 창이 번갈아 새 농가를 만들어도 둘 다 남는다', () => {
         const s = memStorage()
         const opts = (name) => ({ sampleType: '토양', year: 2027, now: NOW, device: 'DV-x',

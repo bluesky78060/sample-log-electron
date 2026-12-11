@@ -421,6 +421,16 @@ describe('farmerId가 있어도 흙토람·공익직불제 출력은 그대로 (
         return { out, rows: m.flatRows.length }
     }
 
+    it('공익직불제 채취자명·경작자명 fallback: 이름이 빈 레코드에 farmerReview·farmerId가 새지 않는다', () => {
+        const plain = cells(soilLog({ name: '' }), 'buildGongikWorksheetData')
+        const linked = cells(soilLog({ name: '', ...FARMER }), 'buildGongikWorksheetData')
+        expect(plain.rows).toBe(2)
+        expect(linked.out).toEqual(plain.out)
+        const text = JSON.stringify(linked.out)
+        expect(text).toContain('내성리')
+        expect(text).not.toMatch(/FM-|applicant|reasons/)
+    })
+
     for (const builder of ['buildWorksheetData', 'buildGongikWorksheetData']) {
         it(`${builder}: farmerId·farmerBasis·farmerReview가 있는 레코드와 없는 레코드의 셀이 같다`, () => {
             const plain = cells(soilLog(), builder)

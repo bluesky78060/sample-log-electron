@@ -56,7 +56,8 @@
             /** @param {any[]} farmers */
             write(farmers) {
                 const latest = base.read();
-                if (!Array.isArray(latest)) throw new TypeError('FarmerFormLink: 저장된 마스터가 배열이 아닙니다');
+                // T1이 최초 읽기에 쓰는 검증을 재읽기에도 건다 — 그 사이 손상됐으면 덧붙이지 않고 던진다
+                window.FarmerRegistry.findDuplicateFarmers(latest);
                 const byId = new Map(latest.map((f) => [f && f.id, JSON.stringify(f)]));
                 const merged = latest.slice();
                 for (const f of farmers) {
