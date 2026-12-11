@@ -19,6 +19,10 @@
 - `farmers`: 농가 마스터 레코드 배열. 계획서 §3.2 모양 중 이 모듈이 읽는 최소 필드:
   `{ id, basis, name, phoneDigits, applicantType?, aliases?: [{ name, phoneDigits }], createdAt, mergedInto? }`.
   저장 형식(`updatedAt`·`syncedAt`·`createdBy` 등)은 1c에서 맞춘다. 잘못된 레코드(형식 밖 ID, 모르는 basis, 해석 불가 `createdAt`, 같은 ID 두 번, `mergedInto` 값 있음)는 TypeError — 조용히 건너뛰지 않는다.
+  - 현재 이름·전화로 키를 만들 수 없으면 TypeError. 별칭이 유효해도 현재 키로 올려 쓰지 않는다. 별칭도 하나하나 키를 만들 수 있어야 한다(빈 객체·전화 없는 신청인 별칭은 TypeError).
+  - 배열의 빈 슬롯(`Array(2)`, `[a, , b]`)은 `null`과 같이 TypeError.
+  - `createdAt`은 1a `FarmerId.entryTimeMs`로 읽는다 — `classifyEntryEra`와 같은 규칙(오프셋 필수, 달력에 없는 날·Date 범위 밖은 거부).
+- `link`의 `key`는 정규형이어야 한다(신청인 `applicantKey` 결과, 생산자 `normalizeName` 결과). 직접 만든 비정규 키는 TypeError.
 - `opts.mode`: `'form' | 'import'` **필수**. 계획서 §3.6.3 6항(가져오기는 정확 일치 1건만 재사용)과 결과 표(2건 이상 결정적 선택)가 갈리는 곳이라 기본값을 두지 않는다.
 - `opts.existingFarmerId`(선택): 이미 붙은 ID. 있으면 바꾸지 않는다(`keep`).
 
@@ -31,13 +35,31 @@
 | 정확 일치 2건 이상(가져오기, 6항) | `new` | `exact-multiple` | true |
 | 신청인 기준 이름만 같고 전화 다름 | `new`, 후보 표시 | `name-only` | true |
 | 신청인 기준 `applicantType` 다름 | `new`, 후보 표시 | `applicant-type-mismatch` | true |
-| 일치 없음 | `new` | `no-match` | false |
+| 일치 없음(폼) | `new` | `no-match` | false |
+| 일치 없음(가져오기, 6항) | `new` | `no-match` | **true** |
 | (§3.6.2) 생산자 기준 이름 일치 | `new`, 후보 표시 | `producer-name` | true |
 | (§3.6.2) 신청인 키 없음 | `new` | `no-key` | true |
 
 정확 일치는 같은 `basis`에서 키가 현재 값 또는 `aliases` 중 하나와 같을 때다(§3.6.3 2항). 후보·중복 목록은 입력 순서와 무관하게 같은 순서(`createdAt` → ID).
 별칭 추가는 `addAlias(farmer, name, phone)` — 새 객체를 돌려주고 현재 이름·전화는 바꾸지 않는다(5항).
 중복 농가 후보 산출(§3.6.5)은 `findDuplicateFarmers(farmers)` — 같은 basis·같은 현재 키 2건 이상인 묶음.
+
+### mode별 수락 기준 (시험이 고정하는 값)
+
+| 기준 | 정확 일치 | 폼 `action` / `reason` / `needsReview` | 가져오기 `action` / `reason` / `needsReview` |
+| --- | --- | --- | --- |
+| 신청인 | 0건(마스터 비었거나 다른 농가만) | `new` / `no-match` / false | `new` / `no-match` / **true** |
+| 신청인 | 1건 | `reuse` / `exact` / false | `reuse` / `exact` / false |
+| 신청인 | 2건 이상 | `reuse`(결정적) / `exact-multiple` / false | `new` / `exact-multiple` / true |
+| 생산자 | 후보 없음 | `new` / `no-match` / false | `new` / `no-match` / **true** |
+| 생산자 | 후보 있음 | `new` / `producer-name` / true | `new` / `producer-name` / true |
+
+`existingFarmerId`가 있으면 어느 행이든 `keep`이고, 판정 ID와 다르면 `needsReview`가 true다(가져오기 0건 포함).
+
+## 범위와 남은 한계
+
+- `findDuplicateFarmers`는 **같은 basis·같은 현재 키**만 묶는다. 별칭 키만 겹치는 농가(전화를 바꾼 농가의 옛 번호가 다른 농가의 현재 번호인 경우 등)는 묶지 않는다. 그런 겹침은 조회할 때 `decideFarmerLink`의 `duplicates`·후보 `match: 'alias'`로만 드러난다. 계획서 §3.6.3 2항(별칭도 정확 키)·§3.6.5(같은 키 중복 보고)와 이 범위 차이가 있다 — 별칭 중복 보고가 필요하면 1c 중복 보고에서 정한다. 자동 병합은 하지 않는다.
+- 중복 묶음은 개인/법인 구분을 보지 않는다. 보고용이며 병합 근거로 쓰지 않는다.
 
 ## 소유자 확인 필요 (정하지 않고 보수적으로 구현)
 
@@ -51,4 +73,5 @@
 
 - `npm run test:unit`(전체), `npm run typecheck`(tsc -b), `npm run check:docs`, `npm run lint`(스텁). 실제 network-config가 필요한 빌드는 하지 않는다(테스트 봇).
 - 입력 순서 뒤섞기, 비정상 입력(link·applicantType·farmers·mode·existingFarmerId) 시험.
+- 위 mode별 수락 기준 표의 모든 칸이 시험으로 존재한다.
 - 변이 검증 6종 이상: 정확 일치 조건 완화, 생산자 자동 재사용 허용, applicantType 비교 제거, tie-break 제거, 중복 보고 제거, aliases 무시.
