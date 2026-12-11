@@ -574,6 +574,61 @@ describe('리뷰 회귀 (0ae70a0) — 저장해 다시 읽은 레코드 기준',
     })
 })
 
+describe('2차 리뷰 (01016f2) — 저장해 다시 읽은 레코드 기준', () => {
+    const A = 'FM-AAAAA-AAAAA'
+    const saved = (/** @type {any[]} */ records) => JSON.parse(JSON.stringify(records))
+
+    it('N1 no-key는 상태성 사유 — 키가 없으면 다시 붙고, 키를 채우면 연결되며 사라진다', () => {
+        const o = opts()
+        const first = L.linkGroup([rec({ phoneNumber: '' })], o)
+        expect(first).toMatchObject({ status: 'unlinked', reason: 'no-key', review: ['no-key'] })
+        expect(saved(first.records)[0]).toEqual(expect.objectContaining({ farmerUnlinked: { reason: 'no-key' } }))
+        expect('farmerReview' in first.records[0]).toBe(false)
+        const still = L.linkGroup(saved(first.records), o)
+        expect(still).toMatchObject({ status: 'unlinked', review: ['no-key'] })
+        const fixed = L.linkGroup(saved(still.records).map((x) => ({ ...x, phoneNumber: '010-1234-5678' })), o)
+        expect(fixed).toMatchObject({ status: 'linked', created: true, review: [] })
+        expect(['farmerUnlinked', 'farmerReview'].some((k) => k in fixed.records[0])).toBe(false)
+    })
+
+    it('N1 미연결 레코드의 확인 표시는 이전 연결 확인 사유만 남긴다(상태성 사유·제안은 지운다)', () => {
+        const prior = { reasons: ['no-match', 'master-corrupt', 'no-key'], candidateIds: [A], proposedBasis: 'producer' }
+        const r = L.linkGroup([rec({ phoneNumber: '', farmerReview: prior })], opts())
+        expect(r).toMatchObject({ status: 'unlinked', review: ['no-match', 'no-key'] })
+        expect(saved(r.records)[0].farmerReview).toEqual({ reasons: ['no-match'], candidateIds: [A] })
+        const onlyState = L.linkGroup([rec({ phoneNumber: '', farmerReview: { reasons: ['master-corrupt'], candidateIds: [] } })], opts())
+        expect('farmerReview' in onlyState.records[0]).toBe(false)
+    })
+
+    it('N2 마스터 장애로 보류돼도 레코드만으로 알 수 있는 근거 변경·제안은 남는다', () => {
+        const store = memoryStore([master(A)])
+        const o = opts({ sampleType: '잔류농약', store })
+        const first = L.linkGroup([rec({ farmerId: A, farmerBasis: 'applicant', producerName: '박생산' })], o)
+        expect(first.records[0].farmerReview).toMatchObject({ reasons: ['basis-changed'], proposedBasis: 'producer' })
+        store.data = [master(A), master(A)]
+        const held = L.linkGroup(saved(first.records), o)
+        expect(held).toMatchObject({ status: 'held', reason: 'master-corrupt', farmerId: A,
+            review: ['basis-changed', 'master-corrupt'] })
+        expect(saved(held.records)[0]).toMatchObject({ farmerId: A, farmerBasis: 'applicant',
+            farmerReview: { reasons: ['basis-changed', 'master-corrupt'], proposedBasis: 'producer' } })
+        store.data = [master(A)]
+        const recovered = L.linkGroup(saved(held.records), o)
+        expect(recovered).toMatchObject({ status: 'linked', reason: 'keep', review: ['basis-changed'] })
+        expect(recovered.records[0].farmerReview).toMatchObject({ proposedBasis: 'producer' })
+        expect(store.writes).toBe(0)
+    })
+
+    it('N2 보류 중 근거를 되돌리면 basis-changed·제안이 사라진다', () => {
+        const store = memoryStore([master(A)])
+        const o = opts({ sampleType: '잔류농약', store })
+        const first = L.linkGroup([rec({ farmerId: A, farmerBasis: 'applicant', producerName: '박생산' })], o)
+        store.data = [master(A), master(A)]
+        const held = L.linkGroup(saved(first.records).map((x) => ({ ...x, producerName: '' })), o)
+        expect(held).toMatchObject({ status: 'held', review: ['master-corrupt'] })
+        expect(held.records[0].farmerReview).toEqual({ reasons: ['master-corrupt'], candidateIds: [] })
+    })
+})
+
 describe('로그에 개인정보가 없다', () => {
     it('경고 인자에 이름·전화·연결 키가 들어가지 않는다', () => {
         const logger = spyLogger()
@@ -584,7 +639,11 @@ describe('로그에 개인정보가 없다', () => {
             () => L.linkGroup([rec()], opts({ logger, store: memoryStore([], { failWrite: true }) })),
             () => L.linkGroup([rec(), rec({ phoneNumber: '010-9999-0000' })], opts({ logger })),
             () => L.linkGroup([rec({ applicantType: '단체' })], opts({ logger, sampleType: '물' })),
-            () => L.linkGroup([rec({ createdAt: 'x' })], opts({ logger }))
+            () => L.linkGroup([rec({ createdAt: 'x' })], opts({ logger })),
+            // 보류(기존 ID 유지) 경로 — 마스터 손상, 허용 밖 구분
+            () => L.linkGroup([rec({ farmerId: 'FM-AAAAA-AAAAA', farmerBasis: 'applicant' })], opts({ logger, store: broken })),
+            () => L.linkGroup([rec({ farmerId: 'FM-AAAAA-AAAAA', farmerBasis: 'applicant', applicantType: '단체' })],
+                opts({ logger, sampleType: '물' }))
         ]
         for (const run of runs) run()
         expect(logger.warn).toHaveBeenCalledTimes(runs.length)

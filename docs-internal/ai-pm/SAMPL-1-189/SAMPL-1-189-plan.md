@@ -52,11 +52,11 @@
 | 5 | `farmerId`가 둘 이상이거나 형식 밖, 또는 ID 있는 레코드의 `farmerBasis`가 없거나 하나가 아님 | skipped | `group-farmer-id-conflict` | 없음 | ✔ |
 | 5′ | 이전 `farmerReview`의 모양이 틀림(아래 「확인 표시의 수명」) | skipped | `group-review-invalid` | 없음 | ✔ |
 | 6 | 가져오기 + 기존 ID 없음 + 접수일자 규칙 | excluded | `import-date-invalid` \| `-missing` \| `-before`(그룹 안 최악 하나, 이 순서) | `farmerExcluded`. invalid·missing은 `farmerReview`도 | |
-| 7 | 레코드 구분이 개인·법인·빈 값 밖(폼) | 기존 ID 없음: unlinked / 있음: **held** | `applicant-type-invalid` | 없음: `farmerUnlinked` / 있음: **`farmerId`·`farmerBasis` 그대로**, `farmerReview`에 사유를 더함 | ✔ |
+| 7 | 레코드 구분이 개인·법인·빈 값 밖(폼) | 기존 ID 없음: unlinked / 있음: **held** | `applicant-type-invalid` | 없음: `farmerUnlinked`(아래 「미연결 레코드」) / 있음: **`farmerId`·`farmerBasis` 그대로**, `farmerReview` = 이전 연결 확인 사유 + 이 사유 + (레코드의 연결 근거가 기존과 다르면) `basis-changed`·`proposedBasis` | ✔ |
 | 8 | 그룹 안 연결 기준(basis·key·구분)이 다름 | 7과 같음 | `group-link-mixed` | 7과 같음 | ✔ |
 | 9 | 마스터 읽기 실패(JSON 깨짐 등 `store.read` 예외) | 7과 같음 | `master-unreadable` | 7과 같음 | ✔ |
 | 10 | 마스터 손상(`FarmerRegistry.findDuplicateFarmers`가 `TypeError`) | 7과 같음 | `master-corrupt` | 7과 같음 | ✔ |
-| 11 | 판정 `new`인데 신청인 키 없음 | unlinked | `no-key` | `farmerUnlinked` — 키 없는 농가는 마스터를 손상시키므로 만들지 않는다 | |
+| 11 | 판정 `new`인데 신청인 키 없음 | unlinked | `no-key` | `farmerUnlinked` — 키 없는 농가는 마스터를 손상시키므로 만들지 않는다. 키를 채워 다시 부르면 연결되며 해소된다(상태성) | |
 | 12 | 새 ID가 연달아 충돌(또는 난수원 없음) | unlinked | `id-generation-failed` | `farmerUnlinked` | ✔ |
 | 13 | 마스터 쓰기 실패(`store.write` 예외) | unlinked | `storage-write-failed` | `farmerUnlinked`. 배치 컨텍스트에 넣지 않는다 | ✔ |
 | 14 | 판정 `new` 성공 | linked, `created: true` | registry 사유 | `farmerId`·`farmerBasis`(+`farmerReview`) | |
@@ -66,14 +66,15 @@
 - 「registry가 TypeError를 던지는 경우」(결정 1)는 10에서 마스터만 먼저 검사해 잡는다. 레코드 쪽 값은 7·8에서 먼저 거르므로 `decideFarmerLink`까지 가서 던지지 않는다. `TypeError`가 아닌 예외(모듈 미로드 등)는 설정 오류라 그대로 던진다.
 - 경고 인자는 `{ reason, logIds }`뿐이다(`logIds` = 레코드 `id`). 이름·전화·연결 키·주소는 쓰지 않는다.
 - 판정·연결이 성공하면 `farmerUnlinked`를 지운다(T5에서 다시 돌릴 때).
+- **미연결 레코드**(7~13, 기존 ID 없음): 이번 사유는 `farmerUnlinked.reason`에만 남는다. `farmerReview`는 이전 연결 확인 사유·후보만 남기고(없으면 지움) 지난 호출의 상태성 사유·`proposedBasis`는 지운다. 반환 `review`는 이전 연결 확인 사유 + 이번 사유다.
 - 11~13은 기존 ID가 없을 때만 닿는다(기존 ID 그룹은 16에서 끝난다). registry `decideFarmerLink`는 `existingFarmerId` 없이 부르고 keep은 여기서 처리한다.
 
 ### 확인 표시(`farmerReview`)의 수명
 
 | 종류 | 사유 코드 | 언제 사라지나 |
 | --- | --- | --- |
-| 연결 확인 사유 | `no-key` `no-match` `name-only` `producer-name` `applicant-type-unknown` `applicant-type-mismatch` `exact-multiple` `import-date-missing` `import-date-invalid` | **이 모듈은 지우지 않는다.** 같은 레코드를 다시 넣어도, 키를 되돌려도 남는다. 직원이 확인한 뒤 호출자(T3)가 `farmerReview`를 지우는 것이 「명시적 확인」이다 |
-| 상태성 사유 | `existing-id-differs` `basis-changed` `master-corrupt` `master-unreadable` `group-link-mixed` `applicant-type-invalid` | 호출마다 다시 계산한다. 원인이 사라지면(키·근거를 되돌림, 마스터 복구 등) 함께 사라진다 |
+| 연결 확인 사유 | `no-match` `name-only` `producer-name` `applicant-type-unknown` `applicant-type-mismatch` `exact-multiple` `import-date-missing` `import-date-invalid` | **이 모듈은 지우지 않는다.** 같은 레코드를 다시 넣어도, 키를 되돌려도 남는다. 직원이 확인한 뒤 호출자(T3)가 `farmerReview`를 지우는 것이 「명시적 확인」이다 |
+| 상태성 사유 | `existing-id-differs` `basis-changed` `master-corrupt` `master-unreadable` `group-link-mixed` `applicant-type-invalid` `no-key` | 호출마다 다시 계산한다. 원인이 사라지면(키를 채움·키나 근거를 되돌림, 마스터 복구 등) 함께 사라진다. 단 보류(held) 중에는 마스터가 필요한 `existing-id-differs`를 계산할 수 없어 빠지고, 마스터가 복구된 다음 호출에서 다시 계산된다. `basis-changed`·`proposedBasis`는 레코드만으로 알 수 있어 보류 중에도 다시 계산한다 |
 
 - 이전 표시는 `{ reasons, candidateIds, proposedBasis? }` 키만, 사유는 위 두 목록 안, 후보는 유효 ID, `proposedBasis`는 basis 값이어야 한다. 아니면 5′.
 - `candidateIds`는 이전 후보와 현재 후보의 합집합(이전 것 먼저). 사유가 하나도 없으면 `farmerReview`를 지운다.
@@ -146,6 +147,7 @@
 
 - `farmer-link.test.js`: 경계 전 불변(같은 객체·필드 없음·저장소 미사용), createdAt 불가·경계 혼합, 그룹 전체 같은 ID·마스터 모양·입력 불변, 재사용, 로컬 마스터 ID 대조, ID 생성 실패, 같은 배치 공유·순서 무관(4행 순열 24가지), 마스터 손상 7유형 + 읽기 실패 + 기존 ID 유지 + localStorage 깨진 JSON, 쓰기 실패(레코드 그대로·미연결), 미연결 해소, 구분 모름(토양·가져오기 `'개인'`)·불일치·잘못된 구분·마스터 구분 미기입, 접수일자 15값 표 + 부여·제외·확인 필요·그룹 최악 규칙·폼 무관·제외 유지·제외 표시 손상, 잔류농약 생산자(새 농가 모양, 같은 배치에서도 자동 재사용 안 함, 생산자=신청인), 키 없음·키 혼합·ID 충돌·수정(keep), 경고에 개인정보 없음(스파이), 옵션·그룹 비정상 입력 17종, 기본 저장소.
 - `farmer-registry.test.js`: 구분 블록을 위 표대로 교체(모름 재사용+확인, 둘 다 모름, 둘 다 알려진 불일치, 다름+모름, 같음 우선, 모름 다건 폼/가져오기, 일부만 같음).
+- 2차 리뷰(01016f2 지적), 저장 후 재독출 기준: N1 no-key 재호출 유지·키 보완 후 해소, 미연결 레코드 확인 표시 정규화(상태성·제안 제거, 상태성만 남으면 표시 삭제), N2 마스터 손상 보류 중 basis-changed·proposedBasis 유지 → 복구 후 keep, 보류 중 근거를 되돌리면 해소. 경고 개인정보 시험에 보류 경로 2종(마스터 손상, 허용 밖 구분) 추가.
 - 리뷰 회귀(0ae70a0 지적): M1a 기존 ID+불량 구분 → held·ID·근거 보존, M1b 기존 ID+키 혼합 → 모든 행 보존, 신규 그룹 같은 실패는 unlinked, M2a 구분 모름 표시 3회 재호출 유지, M2b 가져오기 no-match 표시 재호출(가져오기·폼) 유지, M3 keep 근거 보존 양방향 + 제안값, m4 now 3값 사전 거부·저장소 미사용·경계 안 최대값 왕복, m5 허용 밖 제외 사유. 모두 반환 레코드를 JSON 왕복(저장 후 다시 읽은 모양)해 확인한다. 확인 표시 수명(되돌리면 상태성만 사라짐, 호출자가 지우면 안 생김), 이전 확인 표시 모양 오류 6종, 기존 basis 누락·혼합.
 - 변이 검증: 1차 18종 + 수정 확인 13종(아래 「검증」). 전체 `npm run test:unit`, `npm run typecheck`, `npm run check:docs`, `npm run lint`(스텁).
 
@@ -172,3 +174,4 @@
 변이 검증: 경계 전 포함, 배치 컨텍스트 미갱신, 마스터 사전 검사 제거, 쓰기 실패 던짐, 가져오기 `'개인'` 사용, registry 옛 규칙, 모름 재사용 확인 없음, 같은 구분 우선 제거, 접수일 경계, 접수일 없음·틀림 확인 없음, 확인 사유 승계 제거, 경고에 이름, 로컬 ID 대조 제거, 기존 제외 무시, 키 없음 생성, 손상 시 기존 ID 제거, 그룹 키 혼합 검사 제거, `createdBy.logId` 변경 — 각 단독 치환.
 수정 확인 변이(0ae70a0 리뷰 반영분, 13종 단독 치환 — 모두 시험이 죽음): 기존 ID 그룹도 미연결로, registry keep이 판정 확인 필요를 덮어씀, keep에서 이전 확인 사유 버림, 신규 경로에서 이전 확인 사유 버림, keep에서 basis를 현재 계산값으로, 제안 basis 미기록, `now` 왕복 검사를 유한값 검사로, 제외 사유 허용 목록 제거, 모르는 확인 사유 조용히 무시, 상태성 사유도 영구 보존, 기존 basis 검사 제거, 보류를 linked로 보고, 보류에 확인 사유 미기록.
 리뷰어 하네스(`review.mjs`, 경로만 바꾼 사본으로 실행): 회귀 7건 0ae70a0에서 모두 실패 → 수정본에서 모두 불변식 성립, 변이 8종 양쪽 모두 죽음.
+2차 수정 변이(8종 단독 치환 — 모두 시험이 죽음): no-key를 연결 확인 사유로 되돌림, 미연결 표시 정규화 제거, 상태성만 남은 표시 미삭제, 보류에서 근거 변경 재계산 제거, 보류에서 제안값 미기록, 근거 비교를 항상 참으로, 보류 경고에 이름, 보류 경고에 전화.

@@ -14,9 +14,10 @@
     const EXCLUDED_REASONS = ['import-date-before', 'import-date-missing', 'import-date-invalid'];
     // 판정 때마다 다시 계산하는 사유 — 원인이 사라지면 함께 사라진다.
     // 나머지(연결 확인 사유)는 직원이 확인해 호출자가 farmerReview를 지울 때까지 남는다 — 재호출로 지워지지 않는다
+    // no-key는 키를 채우면 연결되면서 해소된다
     const STATE_REASONS = ['existing-id-differs', 'basis-changed', 'master-corrupt', 'master-unreadable',
-        'group-link-mixed', 'applicant-type-invalid'];
-    const CONFIRM_REASONS = ['no-key', 'no-match', 'name-only', 'producer-name', 'applicant-type-unknown',
+        'group-link-mixed', 'applicant-type-invalid', 'no-key'];
+    const CONFIRM_REASONS = ['no-match', 'name-only', 'producer-name', 'applicant-type-unknown',
         'applicant-type-mismatch', 'exact-multiple', 'import-date-missing', 'import-date-invalid'];
     // 접수일자는 시각 없는 달력 날짜(KST 업무일)다. parseExcelDate가 「2027-1-5」 꼴도 만든다
     const IMPORT_START_DATE = [2027, 1, 1];
@@ -75,7 +76,6 @@
      *   logger?: { warn: (...args: unknown[]) => void } }} LinkOptions
      * @typedef {{ status: 'before' | 'skipped' | 'excluded' | 'linked' | 'held' | 'unlinked', reason: string,
      *   farmerId: string | null, created: boolean, review: string[], records: object[] }} GroupResult
-     *   linked = 돌려준 모든 레코드에 farmerId가 있다. held = 기존 ID를 보존한 채 판정을 보류했다(행마다 다를 수 있다)
      */
 
     /** @param {unknown} opts @param {any} F */
@@ -257,6 +257,7 @@
         }
         const prior = readPriorReview(records, F);
         if (!prior) return skip('group-review-invalid');
+        const links = records.map((r) => F.resolveFarmerLink(r, o.sampleType));
 
         /**
          * ID가 없는 그룹을 연결하지 못했다 — 미연결 표시
@@ -264,19 +265,25 @@
          */
         const unlinked = (reason, warn) => {
             if (warn) o.logger.warn('[FarmerLink] 미연결로 저장', { reason, logIds: ids });
+            // 레코드의 확인 표시는 이전 연결 확인 사유만 남긴다 — 지난 호출의 상태성 사유·제안이 남지 않게
             return { status: 'unlinked', reason, farmerId: null, created: false,
-                review: union(prior.reasons, [reason]), records: patch({ farmerUnlinked: { reason } }, ['farmerBasis']) };
+                review: union(prior.reasons, [reason]),
+                records: patch({ farmerUnlinked: { reason }, ...reviewFields(prior.reasons, prior.candidateIds) },
+                    ['farmerBasis', ...(prior.reasons.length ? [] : ['farmerReview'])]) };
         };
         /**
-         * 판정하지 못했다. ID가 붙은 그룹은 ID·연결 근거를 그대로 두고 확인 사유만 더한다(보류)
+         * 판정하지 못했다. ID가 붙은 그룹은 ID·연결 근거를 그대로 두고 확인 사유만 더한다(보류).
+         * 근거 변경은 마스터 없이 레코드만으로 알 수 있어 보류 중에도 다시 계산한다
          * @param {string} reason @returns {GroupResult}
          */
         const fail = (reason) => {
             if (existing === undefined) return unlinked(reason, true);
             o.logger.warn('[FarmerLink] 판정 보류 — 기존 ID 유지', { reason, logIds: ids });
-            const reasons = union(prior.reasons, [reason]);
+            const bases = new Set(links.map((l) => l.basis));
+            const proposed = bases.size === 1 && !bases.has(existingBasis) ? [...bases][0] : undefined;
+            const reasons = union(prior.reasons, proposed ? ['basis-changed', reason] : [reason]);
             return { status: 'held', reason, farmerId: existing, created: false, review: reasons,
-                records: patch(reviewFields(reasons, prior.candidateIds)) };
+                records: patch(reviewFields(reasons, prior.candidateIds, proposed)) };
         };
 
         if (o.mode === 'import' && existing === undefined) {
@@ -294,7 +301,6 @@
         // 가져오기의 개인/법인은 실제 자료가 아니라 '개인'으로 박아 넣은 값이다 — 모름으로 본다(소유자, 2026-12-10)
         const types = records.map((r) => (o.mode === 'import' ? null : recordApplicantType(r.applicantType)));
         if (types.includes(undefined)) return fail('applicant-type-invalid');
-        const links = records.map((r) => F.resolveFarmerLink(r, o.sampleType));
         const sig = (/** @type {any} */ l, /** @type {any} */ t) => `${l.basis}\u0000${l.key}\u0000${t}`;
         if (new Set(links.map((l, i) => sig(l, types[i]))).size > 1) return fail('group-link-mixed');
         const link = links[0];
