@@ -373,7 +373,7 @@ class WaterSampleManager extends window.BaseSampleManager {
 
         // 채취장소별로 개별 행 생성 (동일 그룹 식별을 위한 groupId 부여)
         const groupId = this.generateId();
-        const newLogs = [];
+        let newLogs = [];
         for (let i = 0; i < samplingLocations.length; i++) {
             const data = {
                 ...commonData,
@@ -387,8 +387,9 @@ class WaterSampleManager extends window.BaseSampleManager {
                 sampleNote: samplingNotes[i] || ''
             };
             newLogs.push(data);
-            this.sampleLogs.push(data);
         }
+        newLogs = this.linkFarmerRecords(newLogs);
+        this.sampleLogs.push(...newLogs);
 
         this.saveLogs();
 
@@ -781,6 +782,7 @@ class WaterSampleManager extends window.BaseSampleManager {
 
         // 새 입력값으로 N개 행 재생성 (행별 createdAt/완료여부/판정 보존: index 매칭 후 잔여 슬롯은 새로 생성)
         const nowIso = new Date().toISOString();
+        const rebuilt = [];
         for (let i = 0; i < samplingLocations.length; i++) {
             const prev = oldOrdered[i];
             // 기존 레코드를 펼쳐 폼 밖 필드(mailDate 등 후발 추가 필드 포함)를 보존한다.
@@ -812,8 +814,10 @@ class WaterSampleManager extends window.BaseSampleManager {
                 createdAt: prev?.createdAt || nowIso,
                 updatedAt: nowIso
             };
-            this.sampleLogs.push(data);
+            rebuilt.push(data);
         }
+        // 늘어난 행은 옛 레코드가 없어 farmer 필드가 없다 — 그룹 전체를 함께 넘겨 같은 ID를 받게 한다
+        this.sampleLogs.push(...this.linkFarmerRecords(rebuilt, oldMembers));
 
         this.persistRecords([], removedIds);
         if (typeof this.filterAndRenderLogs === 'function') {

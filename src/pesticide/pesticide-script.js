@@ -859,6 +859,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
             };
 
             const nowIso = new Date().toISOString();
+            const rebuilt = [];
             const newIds = new Set();  // SAMPL-1-82: 재사용된 기존 멤버 id 추적
             requestItems.forEach((item, idx) => {
                 // 빈 항목이 있어 DOM 인덱스와 결과 배열 인덱스가 다를 수 있으므로,
@@ -879,8 +880,11 @@ class PesticideSampleManager extends window.BaseSampleManager {
                     updatedAt: nowIso
                 };
                 newIds.add(String(newLog.id));
-                this.sampleLogs.push(newLog);
+                rebuilt.push(newLog);
             });
+            // 늘어난 항목은 옛 레코드가 없어 farmer 필드가 없다 — 그룹 전체를 함께 넘긴다.
+            // 생산자 기준은 부를 때마다 확인 필요가 붙으므로 키가 그대로면 부르지 않는다(linkFarmerRecords)
+            this.sampleLogs.push(...this.linkFarmerRecords(rebuilt, oldMembers));
 
             // SAMPL-1-82: 재사용되지 않은 기존 멤버 id만 삭제.
             // slice(newSlotCount)는 중간 빈 행이 있으면 item.index로 재사용된(살아남을) 멤버 id를
@@ -906,7 +910,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
         }
 
         const baseReceptionNumber = parseInt(formData.get('receptionNumber'), 10);
-        const createdLogs = [];
+        let createdLogs = [];
         // 동일 폼 제출로 생성된 N개 행을 그룹으로 묶기 위한 식별자
         const groupId = crypto.randomUUID();
 
@@ -928,9 +932,10 @@ class PesticideSampleManager extends window.BaseSampleManager {
                 updatedAt: new Date().toISOString()
             };
 
-            this.sampleLogs.push(newLog);
             createdLogs.push(newLog);
         });
+        createdLogs = this.linkFarmerRecords(createdLogs);
+        this.sampleLogs.push(...createdLogs);
 
         this.persistRecords(createdLogs);
         this.filterAndRenderLogs();

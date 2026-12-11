@@ -1390,6 +1390,33 @@ class BaseSampleManager {
     }
 
     /**
+     * 저장 직전에 그룹(한 번 제출로 저장되는 레코드 전체)에 농가 ID를 붙인다 (SAMPL-1-190).
+     * 반환 배열을 저장해야 한다. 마스터를 먼저 쓰므로 되돌릴 수 있는 확인(confirm) 뒤에 부른다.
+     * @param {Array} newLogs - 저장할 레코드
+     * @param {Array} [oldLogs] - 수정 전 레코드(신규면 생략)
+     * @returns {Array}
+     */
+    linkFarmerRecords(newLogs, oldLogs = []) {
+        const FFL = window.FarmerFormLink;
+        if (!FFL) {
+            (window.logger?.warn || console.warn)('[FarmerFormLink] 모듈이 없어 농가 연결을 건너뜀', { reason: 'module-missing' });
+            return newLogs;
+        }
+        const out = FFL.prepareForSave(newLogs, oldLogs, {
+            sampleType: this.sampleType,
+            year: parseInt(this.selectedYear, 10),
+            now: this.farmerClock()
+        });
+        if (out.notice) this.showToast(out.notice, 'warning');
+        return out.records;
+    }
+
+    /** 농가 마스터 createdAt 시계 — 시험에서 바꾼다 */
+    farmerClock() {
+        return Date.now();
+    }
+
+    /**
      * 레코드 저장 + 클라우드 동기화 전략 훅 (submitForm 공유)
      * 기본: saveLogs()가 전체 batchSave를 수행(water/compost/heavy-metal).
      * 축소된 그룹 멤버(removedIds)는 개별 delete로 정리(water updateSample/pesticide 그룹수정 패턴 흡수).

@@ -392,3 +392,55 @@ describe('흙토람 xlsx 포장 — 업로드 거부 방지', () => {
         }
     })
 })
+
+describe('farmerId가 있어도 흙토람·공익직불제 출력은 그대로 (SAMPL-1-190)', () => {
+    // 클래스를 소스에서 꺼낸다(DOMContentLoaded 생성자는 init이 DOM을 요구). 생성자 없이 실제 메서드를 쓴다
+    const Manager = new Function(`${SRC}\nreturn HeuktoramManager;`)()   // eslint-disable-line no-new-func
+
+    const soilLog = (over = {}) => ({
+        id: 'log-1', receptionNumber: '321', date: '2027-01-05', name: '김철수', phoneNumber: '010-1234-5678',
+        address: '경상북도 봉화군 봉화읍 내성리 100', subCategory: '논', landClass1: '논', purpose: '일반',
+        lotAddress: '경상북도 봉화군 봉화읍 내성리 100', area: '1000', cropsDisplay: '벼',
+        parcels: [{ id: 'p1', lotAddress: '경상북도 봉화군 봉화읍 내성리 100', isMountain: false,
+            subLots: [{ lotAddress: '경상북도 봉화군 봉화읍 내성리 100-1', crops: [{ name: '콩', area: '50' }] }],
+            crops: [{ name: '벼', area: '1000', code: '' }], category: '논', purpose: '일반', note: '' }],
+        createdAt: '2027-01-05T01:00:00.000Z', ...over
+    })
+    const FARMER = { farmerId: 'FM-AB12C-DE34F', farmerBasis: 'applicant',
+        farmerReview: { reasons: ['applicant-type-unknown'], candidateIds: ['FM-ZZ99Z-ZZ99Z'] } }
+
+    /** 실제 buildFlatRows → build*WorksheetData → aoa_to_sheet 셀 값 */
+    function cells(log, builder) {
+        const m = Object.create(Manager.prototype)
+        Object.assign(m, { selectedYear: '2027', testResults: {}, selectedKeys: new Set(),
+            preSelectedLogIds: null, collectYearInput: { value: '2027' }, sampleLogs: [log] })
+        m.buildFlatRows()
+        const ws = XLSX.utils.aoa_to_sheet(m[builder](m.flatRows))
+        const out = {}
+        for (const [addr, c] of Object.entries(ws)) if (!addr.startsWith('!')) out[addr] = c.v
+        return { out, rows: m.flatRows.length }
+    }
+
+    it('공익직불제 채취자명·경작자명 fallback: 이름이 빈 레코드에 farmerReview·farmerId가 새지 않는다', () => {
+        const plain = cells(soilLog({ name: '' }), 'buildGongikWorksheetData')
+        const linked = cells(soilLog({ name: '', ...FARMER }), 'buildGongikWorksheetData')
+        expect(plain.rows).toBe(2)
+        expect(linked.out).toEqual(plain.out)
+        const text = JSON.stringify(linked.out)
+        expect(text).toContain('내성리')
+        expect(text).not.toMatch(/FM-|applicant|reasons/)
+    })
+
+    for (const builder of ['buildWorksheetData', 'buildGongikWorksheetData']) {
+        it(`${builder}: farmerId·farmerBasis·farmerReview가 있는 레코드와 없는 레코드의 셀이 같다`, () => {
+            const plain = cells(soilLog(), builder)
+            const linked = cells(soilLog(FARMER), builder)
+            expect(plain.rows).toBe(2) // 필지 + 하위필지 — 데이터 행이 실제로 만들어졌는지
+            expect(linked.out).toEqual(plain.out)
+            const text = JSON.stringify(linked.out)
+            expect(text, '데이터 행 값이 실제로 들어갔는지').toContain('내성리')
+            expect(text).not.toContain('FM-')
+            expect(text).not.toContain('applicant')
+        })
+    }
+})
