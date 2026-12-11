@@ -30,7 +30,7 @@
 | `year` | ✔ | 저장 버킷 연도(양의 정수). `createdBy.year` |
 | `device` | ✔ | 기기 식별 문자열. **앱에는 아직 기기 ID가 없다** — T2가 만들어 넘긴다 |
 | `store` | | 저장소 어댑터. 기본 `createLocalStorageStore()` |
-| `now` | | epoch ms(시계 주입). 기본 `Date.now()` |
+| `now` | | epoch ms(시계 주입). 기본 `Date.now()`. `new Date(now).toISOString()`을 `FarmerId.entryTimeMs`가 같은 값으로 다시 읽어야 한다 — 소수 ms, 4자리 연도 밖(예: `Date.UTC(10000,0,1)`), Date 범위 밖(`8.64e15+1`)은 어떤 그룹도 처리하기 전에 `TypeError`(파서 범위는 넓히지 않는다) |
 | `randomBytes` | | `generateUniqueFarmerId`에 넘기는 난수원(시험용) |
 | `logger` | | `{ warn }`. 기본 `window.logger \|\| console` |
 
@@ -38,30 +38,47 @@
 
 ## 처리 순서와 결과 — `GroupResult { status, reason, farmerId, created, review, records }`
 
-위에서부터 처음 걸리는 행 하나만 적용한다. `review`는 직원 확인이 필요한 사유 코드 목록이다(개인정보 없음).
+위에서부터 처음 걸리는 행 하나만 적용한다. `review`는 직원 확인이 필요한 사유 코드 목록이다(개인정보 없음, 이전 확인 사유 포함).
+「기존 ID」 = 그룹 안 `farmerId`가 있는 레코드들의 하나뿐인 유효 ID와 하나뿐인 `farmerBasis`.
+
+`status`의 뜻: `linked` = 돌려준 **모든** 레코드에 `farmerId`가 있다. `held` = 기존 ID 그룹을 판정하지 못해 보류했다 — 기존 ID·근거는 그대로이고 ID가 없던 멤버는 여전히 없다(행마다 확인해야 한다). `unlinked` = ID 없는 그룹을 연결하지 못했다.
 
 | # | 조건 | `status` | `reason` | 레코드 변경 | 경고 |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `createdAt` 하나라도 해석 불가(`classifyEntryEra` = invalid) | skipped | `created-at-invalid` | 없음(같은 객체) | ✔ |
 | 2 | 그룹 안에 경계 전·후 섞임 | skipped | `group-era-mixed` | 없음 | ✔ |
 | 3 | 모두 경계 전 | before | `before` | **없음 — 입력 배열을 그대로 돌려준다. `farmer*` 필드를 만들지 않는다.** 저장소도 읽지 않는다 | |
-| 4 | `farmerExcluded`가 있음(전에 제외됨) | excluded | 기존 사유 | 없음. 모양이 틀리면 skipped `group-excluded-invalid` + 경고 | |
-| 5 | `farmerId`가 둘 이상이거나 형식 밖 | skipped | `group-farmer-id-conflict` | 없음 | ✔ |
+| 4 | `farmerExcluded`가 있음(전에 제외됨) | excluded | 기존 사유 | 없음. 그룹 안 모든 표시가 `{ reason }` 한 키이고 사유가 허용 목록(`import-date-before`·`-missing`·`-invalid`) 안이어야 한다. 아니면 skipped `group-excluded-invalid` + 경고 — 임의 문자열은 결과로 나가지 않는다 | |
+| 5 | `farmerId`가 둘 이상이거나 형식 밖, 또는 ID 있는 레코드의 `farmerBasis`가 없거나 하나가 아님 | skipped | `group-farmer-id-conflict` | 없음 | ✔ |
+| 5′ | 이전 `farmerReview`의 모양이 틀림(아래 「확인 표시의 수명」) | skipped | `group-review-invalid` | 없음 | ✔ |
 | 6 | 가져오기 + 기존 ID 없음 + 접수일자 규칙 | excluded | `import-date-invalid` \| `-missing` \| `-before`(그룹 안 최악 하나, 이 순서) | `farmerExcluded`. invalid·missing은 `farmerReview`도 | |
-| 7 | 레코드 구분이 개인·법인·빈 값 밖(폼) | unlinked | `applicant-type-invalid` | `farmerUnlinked` | ✔ |
-| 8 | 그룹 안 연결 기준(basis·key·구분)이 다름 | unlinked | `group-link-mixed` | `farmerUnlinked` | ✔ |
-| 9 | 마스터 읽기 실패(JSON 깨짐 등 `store.read` 예외) | unlinked | `master-unreadable` | `farmerUnlinked` | ✔ |
-| 10 | 마스터 손상(`FarmerRegistry.findDuplicateFarmers`가 `TypeError`) | unlinked | `master-corrupt` | `farmerUnlinked` | ✔ |
-| 9·10′ | 위 둘인데 그룹에 이미 `farmerId`가 있음 | linked | 같은 코드 | **없음 — 기존 ID를 지우지 않는다** | ✔ |
+| 7 | 레코드 구분이 개인·법인·빈 값 밖(폼) | 기존 ID 없음: unlinked / 있음: **held** | `applicant-type-invalid` | 없음: `farmerUnlinked` / 있음: **`farmerId`·`farmerBasis` 그대로**, `farmerReview`에 사유를 더함 | ✔ |
+| 8 | 그룹 안 연결 기준(basis·key·구분)이 다름 | 7과 같음 | `group-link-mixed` | 7과 같음 | ✔ |
+| 9 | 마스터 읽기 실패(JSON 깨짐 등 `store.read` 예외) | 7과 같음 | `master-unreadable` | 7과 같음 | ✔ |
+| 10 | 마스터 손상(`FarmerRegistry.findDuplicateFarmers`가 `TypeError`) | 7과 같음 | `master-corrupt` | 7과 같음 | ✔ |
 | 11 | 판정 `new`인데 신청인 키 없음 | unlinked | `no-key` | `farmerUnlinked` — 키 없는 농가는 마스터를 손상시키므로 만들지 않는다 | |
 | 12 | 새 ID가 연달아 충돌(또는 난수원 없음) | unlinked | `id-generation-failed` | `farmerUnlinked` | ✔ |
 | 13 | 마스터 쓰기 실패(`store.write` 예외) | unlinked | `storage-write-failed` | `farmerUnlinked`. 배치 컨텍스트에 넣지 않는다 | ✔ |
 | 14 | 판정 `new` 성공 | linked, `created: true` | registry 사유 | `farmerId`·`farmerBasis`(+`farmerReview`) | |
-| 15 | 판정 `reuse` / `keep` | linked | registry 사유 | 같음. 이 호출에서 만든 농가를 재사용하면 만들 때의 확인 사유를 물려받는다 | |
+| 15 | 판정 `reuse`(기존 ID 없음) | linked | registry 사유 | 14와 같음. 이 호출에서 만든 농가를 재사용하면 만들 때의 확인 사유를 물려받는다 | |
+| 16 | 기존 ID 있음(수정·재호출) | linked | `keep` | **`farmerId`·`farmerBasis`는 기존 값 그대로**(새 멤버에도 같은 값). 현재 판정의 확인 사유 + 판정 ID가 다르면 `existing-id-differs`, 연결 근거가 바뀌면 `basis-changed`와 `farmerReview.proposedBasis`(적용하지 않는다). 이전 연결 확인 사유는 남긴다 | |
 
 - 「registry가 TypeError를 던지는 경우」(결정 1)는 10에서 마스터만 먼저 검사해 잡는다. 레코드 쪽 값은 7·8에서 먼저 거르므로 `decideFarmerLink`까지 가서 던지지 않는다. `TypeError`가 아닌 예외(모듈 미로드 등)는 설정 오류라 그대로 던진다.
 - 경고 인자는 `{ reason, logIds }`뿐이다(`logIds` = 레코드 `id`). 이름·전화·연결 키·주소는 쓰지 않는다.
-- 판정·연결이 성공하면 `farmerUnlinked`를 지운다(T5에서 다시 돌릴 때). 확인 사유가 없으면 `farmerReview`도 지운다.
+- 판정·연결이 성공하면 `farmerUnlinked`를 지운다(T5에서 다시 돌릴 때).
+- 11~13은 기존 ID가 없을 때만 닿는다(기존 ID 그룹은 16에서 끝난다). registry `decideFarmerLink`는 `existingFarmerId` 없이 부르고 keep은 여기서 처리한다.
+
+### 확인 표시(`farmerReview`)의 수명
+
+| 종류 | 사유 코드 | 언제 사라지나 |
+| --- | --- | --- |
+| 연결 확인 사유 | `no-key` `no-match` `name-only` `producer-name` `applicant-type-unknown` `applicant-type-mismatch` `exact-multiple` `import-date-missing` `import-date-invalid` | **이 모듈은 지우지 않는다.** 같은 레코드를 다시 넣어도, 키를 되돌려도 남는다. 직원이 확인한 뒤 호출자(T3)가 `farmerReview`를 지우는 것이 「명시적 확인」이다 |
+| 상태성 사유 | `existing-id-differs` `basis-changed` `master-corrupt` `master-unreadable` `group-link-mixed` `applicant-type-invalid` | 호출마다 다시 계산한다. 원인이 사라지면(키·근거를 되돌림, 마스터 복구 등) 함께 사라진다 |
+
+- 이전 표시는 `{ reasons, candidateIds, proposedBasis? }` 키만, 사유는 위 두 목록 안, 후보는 유효 ID, `proposedBasis`는 basis 값이어야 한다. 아니면 5′.
+- `candidateIds`는 이전 후보와 현재 후보의 합집합(이전 것 먼저). 사유가 하나도 없으면 `farmerReview`를 지운다.
+- registry keep(`existingFarmerId`)도 같은 뜻으로 고쳤다: 판정 ID가 같아도 판정 자체가 확인 필요(구분 모름 등)면 `needsReview: true`(이전: ID 동일 여부로만 덮어씀).
+- 확인 뒤에도 판정 조건이 그대로면(예: 구분 모름 재사용) 다음 호출이 같은 사유를 다시 붙인다. 확인 기록 필드는 T3에서 정한다(소유자 확인 필요 6).
 
 ### mode별 차이
 
@@ -91,11 +108,11 @@
 | --- | --- | --- |
 | `farmerId` | `FM-XXXXX-XXXXX` | 연결된 농가. 연결됐을 때만 있다 |
 | `farmerBasis` | `'applicant'` \| `'producer'` | 연결 근거(§3.2). `farmerId`와 함께만 있다 |
-| `farmerReview` | `{ reasons: string[], candidateIds: string[] }` | 직원 확인 필요. 사유 코드와 후보 농가 ID(이름·전화 없음). T3·T5가 보여 준다 |
+| `farmerReview` | `{ reasons: string[], candidateIds: string[], proposedBasis? }` | 직원 확인 필요. 사유 코드와 후보 농가 ID(이름·전화 없음). `proposedBasis`는 keep에서 연결 근거가 바뀌었을 때 제안값. 수명은 위 표. T3·T5가 보여 준다 |
 | `farmerUnlinked` | `{ reason }` | 대상(경계 후)인데 연결하지 못함 — 위 표 7~13. T5 「미연결 시료」의 표시·재시도 대상 |
-| `farmerExcluded` | `{ reason: 'import-date-before' \| 'import-date-missing' \| 'import-date-invalid' }` | 가져온 행이라 부여 대상에서 뺌(결정 3). 한 번 정하면 수정으로 뒤집지 않는다. T5 미연결 점검에서 제외 |
+| `farmerExcluded` | `{ reason: 'import-date-before' \| 'import-date-missing' \| 'import-date-invalid' }` — 이 한 키만 | 가져온 행이라 부여 대상에서 뺌(결정 3). 한 번 정하면 수정으로 뒤집지 않는다. 모양·사유가 틀리면 표 4행대로 skipped. T5 미연결 점검에서 제외 |
 
-`farmerId`·`farmerUnlinked`·`farmerExcluded`는 한 레코드에 둘 이상 함께 있지 않다. 경계 전 레코드에는 다섯 필드 모두 없다.
+`farmerId`·`farmerUnlinked`·`farmerExcluded`는 이 모듈이 한 레코드에 함께 쓰지 않는다. 경계 전 레코드에는 다섯 필드 모두 없다. 이미 붙은 `farmerId`·`farmerBasis`는 이 모듈이 지우거나 바꾸지 않는다.
 
 ## 마스터 레코드 (새로 만들 때)
 
@@ -103,7 +120,7 @@
 
 - 신청인 기준: `name` = 정규 이름, `phoneDigits` = 숫자만, `address` = 레코드 `address`.
 - 생산자 기준: `name` = 정규 생산자명, `phoneDigits` = `''`, `applicantType` = null, `address` = `producerAddress`.
-- `createdAt`·`updatedAt` = `new Date(now).toISOString()`(`Z` 오프셋 — `FarmerId.entryTimeMs`가 읽는다). `logId` = 그룹 첫 레코드 `id`.
+- `createdAt`·`updatedAt` = `new Date(now).toISOString()`(`Z` 오프셋). `now` 검사(위 옵션 표)가 `FarmerId.entryTimeMs`로 다시 읽히는 값만 받으므로 자기가 쓴 마스터를 다음 호출이 손상으로 보지 않는다. `logId` = 그룹 첫 레코드 `id`.
 
 ## 저장소 어댑터 계약
 
@@ -111,18 +128,26 @@
 {
   read(): unknown     // 마스터 배열. 저장된 것이 없으면 []. 읽기·해석 실패는 예외 → master-unreadable
   write(farmers): void // 배열 전체를 쓴다(새 농가를 더한 사본). 실패는 예외 → storage-write-failed
-}
+}                      // 예외를 던질 때는 저장 내용을 바꾸지 않았어야 한다(아래 장애 범위 (2))
 ```
 
 - 동기 함수다(localStorage가 동기). 1c(T6)가 Firestore를 붙일 때도 이 계약 앞에 로컬 사본을 둔다.
 - 기본 `createLocalStorageStore(localStorage, 'farmers')`는 JSON 직렬화. 연도 없는 키다(§3.2).
 - 새 농가마다 한 번 쓴다(배치 끝에 몰아 쓰지 않는다 — 중간에 멈춰도 이미 붙인 ID가 마스터에 있다).
 
+## 장애 범위 — 이 모듈이 보장하지 않는 것
+
+1. **시료 저장은 호출자 책임.** 이 모듈은 마스터만 쓰고 반환 `records`를 저장하지 않는다. 접수 저장소·자동저장 파일·Firestore에 실제로 저장하는 것은 T2(폼)·T4(가져오기)·T5(미연결 재시도)다. 마스터를 쓴 뒤 시료 저장이 실패하거나 앱이 멈추면 참조 없는 농가가 마스터에 남을 수 있다 — 둘을 함께 되돌리는 트랜잭션이 아니다.
+2. **부분 커밋 어댑터.** `write`가 저장한 다음 예외를 던지면 결과는 `storage-write-failed`(미연결)인데 마스터에는 농가가 남는다. 어댑터는 「실패 시 무변경」을 지켜야 한다. 확실히 지킬 수 없는 어댑터(1c Firestore 등)는 실패 뒤 다시 읽어 확인하는 계약을 따로 정해야 한다. 기본 localStorage 어댑터는 직렬화 실패 시 `setItem`에 닿지 않는다(실제 브라우저 quota 원자성은 재 보지 않았다).
+3. **동시 창 유실.** 쓰기는 「읽은 시점의 마스터 + 새 농가」 통째 쓰기다. 두 창(또는 `write` 안에서 다시 부른 호출)이 사이에 쓰면 한쪽 농가가 사라진다. T2 운영 연결 전에 단일 writer·잠금·revision 중 무엇으로 막을지 정해야 한다. 1c가 붙어도 로컬 동시 쓰기가 저절로 안전해지지 않는다.
+4. **부분 연결 그룹.** 기존 ID 그룹이 보류되면(`held`) ID 없던 멤버는 ID 없이 돌아온다. 호출자는 `held`를 그룹 전체 연결로 해석하면 안 되고, 새 ID를 추정해 붙여서도 안 된다. `linked`는 모든 레코드에 ID가 있다는 뜻이다.
+
 ## 시험 계획
 
 - `farmer-link.test.js`: 경계 전 불변(같은 객체·필드 없음·저장소 미사용), createdAt 불가·경계 혼합, 그룹 전체 같은 ID·마스터 모양·입력 불변, 재사용, 로컬 마스터 ID 대조, ID 생성 실패, 같은 배치 공유·순서 무관(4행 순열 24가지), 마스터 손상 7유형 + 읽기 실패 + 기존 ID 유지 + localStorage 깨진 JSON, 쓰기 실패(레코드 그대로·미연결), 미연결 해소, 구분 모름(토양·가져오기 `'개인'`)·불일치·잘못된 구분·마스터 구분 미기입, 접수일자 15값 표 + 부여·제외·확인 필요·그룹 최악 규칙·폼 무관·제외 유지·제외 표시 손상, 잔류농약 생산자(새 농가 모양, 같은 배치에서도 자동 재사용 안 함, 생산자=신청인), 키 없음·키 혼합·ID 충돌·수정(keep), 경고에 개인정보 없음(스파이), 옵션·그룹 비정상 입력 17종, 기본 저장소.
 - `farmer-registry.test.js`: 구분 블록을 위 표대로 교체(모름 재사용+확인, 둘 다 모름, 둘 다 알려진 불일치, 다름+모름, 같음 우선, 모름 다건 폼/가져오기, 일부만 같음).
-- 변이 검증 18종(아래 「검증」). 전체 `npm run test:unit`, `npm run typecheck`, `npm run check:docs`, `npm run lint`(스텁).
+- 리뷰 회귀(0ae70a0 지적): M1a 기존 ID+불량 구분 → held·ID·근거 보존, M1b 기존 ID+키 혼합 → 모든 행 보존, 신규 그룹 같은 실패는 unlinked, M2a 구분 모름 표시 3회 재호출 유지, M2b 가져오기 no-match 표시 재호출(가져오기·폼) 유지, M3 keep 근거 보존 양방향 + 제안값, m4 now 3값 사전 거부·저장소 미사용·경계 안 최대값 왕복, m5 허용 밖 제외 사유. 모두 반환 레코드를 JSON 왕복(저장 후 다시 읽은 모양)해 확인한다. 확인 표시 수명(되돌리면 상태성만 사라짐, 호출자가 지우면 안 생김), 이전 확인 표시 모양 오류 6종, 기존 basis 누락·혼합.
+- 변이 검증: 1차 18종 + 수정 확인 13종(아래 「검증」). 전체 `npm run test:unit`, `npm run typecheck`, `npm run check:docs`, `npm run lint`(스텁).
 
 ## 소유자 확인 필요 (정하지 않고 보수적으로 구현)
 
@@ -131,10 +156,12 @@
 3. **신청인 키 없음**(이름·전화 중 하나가 빈 행 — 주로 가져오기) — 키 없는 농가를 마스터에 만들면 마스터 전체가 손상 판정을 받으므로 미연결로 둔다.
 4. **같은 구분 농가 우선** — 정확 일치 중 구분까지 같은 농가가 있으면 더 이른 모름 농가보다 그쪽을 쓴다.
 5. **기기 ID** — 앱에 없다. 형식·저장 위치는 T2에서 정한다.
+6. **확인 기록** — 직원이 확인한 사실을 어디에 남길지(지금은 호출자가 `farmerReview`를 지우는 것만 정했다). 판정 조건이 그대로면 다음 호출이 같은 사유를 다시 붙인다. T3에서 정한다.
+7. **기존 ID 그룹 보류 뒤 처리** — `held` 그룹의 ID 없는 새 멤버를 어떻게 이을지(별도 접수로 나눌지, 원인 해소 뒤 재호출할지). 지금은 붙이지 않는다.
 
 ## 남은 한계
 
-- 저장소 쓰기는 「읽은 시점의 마스터 + 새 농가」 통째 쓰기다. 다른 창이 그사이 마스터를 쓰면 그 농가가 사라질 수 있다(1c 동기화에서 다룬다).
+- 동시 쓰기·부분 커밋·시료 저장 책임은 위 「장애 범위」.
 - 접수일자가 빈 가져오기 행은 T4 1단계에서 공통 접수일(`importDate`, 기본 오늘)로 채워진다 — T1에는 `missing`으로 오지 않을 수 있다. T4에서 원본 빈 값을 넘길지 정한다.
 - `sampleType`은 문자열 검사만 한다. 잔류농약 호출자가 `'잔류농약'` 외 값을 넘기면 생산자 기준을 보지 못한다(T2 시험으로 막는다).
 - 배치 안 확인 사유 코드(`name-only` 대 `no-match`)와 후보 ID는 행 순서에 따라 달라질 수 있다. 같은 키의 ID 공유·생성 수·확인 필요 여부는 순서와 무관하다(시험).
@@ -143,3 +170,5 @@
 
 `npm run test:unit` 전체, `npm run typecheck`(`tsc -b`), `npm run check:docs`. 실제 `network-config`가 필요한 빌드는 하지 않는다(테스트 봇).
 변이 검증: 경계 전 포함, 배치 컨텍스트 미갱신, 마스터 사전 검사 제거, 쓰기 실패 던짐, 가져오기 `'개인'` 사용, registry 옛 규칙, 모름 재사용 확인 없음, 같은 구분 우선 제거, 접수일 경계, 접수일 없음·틀림 확인 없음, 확인 사유 승계 제거, 경고에 이름, 로컬 ID 대조 제거, 기존 제외 무시, 키 없음 생성, 손상 시 기존 ID 제거, 그룹 키 혼합 검사 제거, `createdBy.logId` 변경 — 각 단독 치환.
+수정 확인 변이(0ae70a0 리뷰 반영분, 13종 단독 치환 — 모두 시험이 죽음): 기존 ID 그룹도 미연결로, registry keep이 판정 확인 필요를 덮어씀, keep에서 이전 확인 사유 버림, 신규 경로에서 이전 확인 사유 버림, keep에서 basis를 현재 계산값으로, 제안 basis 미기록, `now` 왕복 검사를 유한값 검사로, 제외 사유 허용 목록 제거, 모르는 확인 사유 조용히 무시, 상태성 사유도 영구 보존, 기존 basis 검사 제거, 보류를 linked로 보고, 보류에 확인 사유 미기록.
+리뷰어 하네스(`review.mjs`, 경로만 바꾼 사본으로 실행): 회귀 7건 0ae70a0에서 모두 실패 → 수정본에서 모두 불변식 성립, 변이 8종 양쪽 모두 죽음.
