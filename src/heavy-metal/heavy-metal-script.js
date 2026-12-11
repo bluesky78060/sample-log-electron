@@ -358,14 +358,15 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
             updatedAt: new Date().toISOString()
         };
 
+        const [linked] = this.linkFarmerRecords([data], existing ? [existing] : []);
         if (this.editingId) {
-            this.sampleLogs[editIdx] = data;
+            this.sampleLogs[editIdx] = linked;
             showToast('접수 정보가 수정되었습니다.', 'success');
             this.editingId = null;
         } else {
-            this.sampleLogs.push(data);
+            this.sampleLogs.push(linked);
             showToast('접수가 등록되었습니다.', 'success');
-            this.showRegistrationResult(data);
+            this.showRegistrationResult(linked);
         }
 
         this.listViewStale = true;

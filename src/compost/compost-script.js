@@ -520,6 +520,7 @@ class CompostSampleManager extends window.BaseSampleManager {
                 this.notifyEditTargetMissing('submitForm');
                 return;
             }
+            const before = { ...log };
             Object.assign(log, this.collectCommonFormData(formData), {
                 receptionNumber: formData.get('receptionNumber'),
                 farmName: formData.get('farmName'),
@@ -533,6 +534,8 @@ class CompostSampleManager extends window.BaseSampleManager {
                 rawMaterials: formData.get('rawMaterials'),
                 updatedAt: new Date().toISOString()
             });
+            // 제자리 수정이지만 연결 결과는 필드를 지울 수도 있어 교체한다
+            this.sampleLogs[this.sampleLogs.indexOf(log)] = this.linkFarmerRecords([log], [before])[0];
 
             this.saveLogs();
             this.showToast('수정이 완료되었습니다.', 'success');
@@ -568,11 +571,12 @@ class CompostSampleManager extends window.BaseSampleManager {
                 updatedAt: new Date().toISOString()
             };
 
-            this.sampleLogs.push(data);
+            const [linked] = this.linkFarmerRecords([data]);
+            this.sampleLogs.push(linked);
             this.saveLogs();
 
             this.showToast('시료가 등록되었습니다.', 'success');
-            this.showRegistrationResult(data);
+            this.showRegistrationResult(linked);
 
             this.resetForm();
             this.receptionNumberInput.value = this.generateNextReceptionNumber();

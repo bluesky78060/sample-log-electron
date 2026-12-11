@@ -28,6 +28,11 @@ import '../shared/firebase-config.js';
 import '../shared/firestore-db.js';
 import '../shared/storage-manager.js';
 import '../shared/sync-utils.js';
+// 농가 ID 연결 (SAMPL-1-190) — 순서 고정: farmer-link가 앞 둘을, farmer-form-link가 farmer-link를 쓴다
+import '../shared/farmer-id.js';
+import '../shared/farmer-registry.js';
+import '../shared/farmer-link.js';
+import '../shared/farmer-form-link.js';
 import '../shared/BaseSampleManager.js';
 import '../shared/excel-import-manager.js';
 

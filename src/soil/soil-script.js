@@ -2406,13 +2406,17 @@ class SoilSampleManager extends window.BaseSampleManager {
                 this.filterAndRenderLogs();
                 return;
             }
-            this.persistRecords(newLogs, removedIds);
+            // 농가 연결은 마스터를 먼저 쓰므로 취소할 수 있는 확인 뒤에 한다 (SAMPL-1-190)
+            const linkedLogs = this.linkFarmerRecords(newLogs, oldGroupLogs);
+            this.sampleLogs = this.sampleLogs.filter(l => l.groupId !== groupId);
+            this.sampleLogs.push(...linkedLogs);
+            this.persistRecords(linkedLogs, removedIds);
             this.filterAndRenderLogs();
-            this.validateAndMarkLogs(newLogs).catch(err => // 그룹 수정 후 재검증 (백그라운드)
+            this.validateAndMarkLogs(linkedLogs).catch(err => // 그룹 수정 후 재검증 (백그라운드)
                 (window.logger?.error || console.error)('VWORLD 재검증 오류:', err)
             );
             this.cancelEditMode();
-            this.showToast(`${newLogs.length}건의 시료가 수정되었습니다.`, 'success');
+            this.showToast(`${linkedLogs.length}건의 시료가 수정되었습니다.`, 'success');
             this.switchView('list');
             return;
         }
@@ -2502,10 +2506,11 @@ class SoilSampleManager extends window.BaseSampleManager {
             }
 
             delete updatedLog.addressVerified; // 주소 편집 시 검증 초기화
-            this.sampleLogs[logIndex] = updatedLog;
-            this.persistRecords([updatedLog]); // localStorage + Firebase 개별 저장 (L1 Phase 3 P3-C)
+            const [linkedLog] = this.linkFarmerRecords([updatedLog], [existingLog]);
+            this.sampleLogs[logIndex] = linkedLog;
+            this.persistRecords([linkedLog]); // localStorage + Firebase 개별 저장 (L1 Phase 3 P3-C)
             this.filterAndRenderLogs();
-            this.validateAndMarkLogs([updatedLog]).catch(err => // 편집 후 재검증 (백그라운드)
+            this.validateAndMarkLogs([linkedLog]).catch(err => // 편집 후 재검증 (백그라운드)
                 (window.logger?.error || console.error)('VWORLD 재검증 오류:', err)
             );
             this.cancelEditMode();
@@ -2589,7 +2594,7 @@ class SoilSampleManager extends window.BaseSampleManager {
 
         const groupId = crypto.randomUUID();
 
-        const newLogs = [];
+        let newLogs = [];
         validParcels.forEach((parcel, index) => {
             const num = baseNumber + index;
             const validCrops = parcel.crops.filter(c => c.name?.trim());
@@ -2628,6 +2633,7 @@ class SoilSampleManager extends window.BaseSampleManager {
             }
         });
 
+        newLogs = this.linkFarmerRecords(newLogs);
         newLogs.forEach(log => this.sampleLogs.push(log));
         this.persistRecords(newLogs); // localStorage + Firebase 개별 저장 (L1 Phase 3 P3-C)
         this.filterAndRenderLogs();
