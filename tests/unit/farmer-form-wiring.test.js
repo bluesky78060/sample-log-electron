@@ -39,6 +39,8 @@ beforeEach(() => {
     vi.setSystemTime(NEW_AT)
     warnSpy = vi.spyOn(window.logger, 'warn')
     window.showToast = vi.fn()
+    // 후보 화면 기본 = Esc(새 농가 미확인). T3 시험은 바꿔 끼운다
+    window.FarmerCandidatePicker = { pick: vi.fn(async () => ({ choice: 'new', confirmed: false })) }
     for (const m of Object.values(managers)) prepare(m)
 })
 afterEach(() => {
@@ -128,7 +130,7 @@ const T = {
                 receptionNumber: p.no || '1', subCategory: '-', producerName: p.producer ?? '' })
             m.getRequestItems = () => Array.from({ length: p.rows || 1 }, (_, i) =>
                 ({ index: i, producerAddress: '봉화군', cropName: `사과${i}` }))
-            m.submitForm()
+            await m.submitForm()
         }
     }
 }
@@ -247,7 +249,10 @@ describe.each(TYPES)('%s', (key) => {
         const rows = await register(key)
         expect(rows.length).toBeGreaterThan(0)
         for (const r of rows) expect(r.farmerUnlinked).toEqual({ reason: 'storage-write-failed' })
-        expect(managers[key].saveLogs.mock.calls.length + managers[key].persistRecords.mock.calls.length).toBeGreaterThan(0)
+        // T3 전환 폼(잔류농약)은 스텁이 아니라 실제 연도 버킷에 동기 저장한다
+        const m = managers[key]
+        const bucket = JSON.parse(localStorage.getItem(m.getStorageKey('2027')) || '[]')
+        expect(m.saveLogs.mock.calls.length + m.persistRecords.mock.calls.length + bucket.length).toBeGreaterThan(0)
     })
 })
 
@@ -349,5 +354,338 @@ describe('토양 그룹 수정 — 삭제 확인을 취소하면 마스터를 �
         await edit('soil', old, { rows: 1, phone: '010-2222-3333' })
         expect(localStorage.getItem('farmers')).toBeNull()
         expect(managers.soil.sampleLogs.map((l) => l.id).sort()).toEqual(old.map((l) => l.id).sort())
+    })
+})
+
+// ── SAMPL-1-193 M1: 잔류농약 후보 선택 ─────────────────────────────
+describe('잔류농약 T3 — 후보 선택·별칭·대기 중 경쟁', () => {
+    const P = () => managers.pesticide
+    const A = 'FM-AAAAA-AAAAA'
+    const B = 'FM-BBBBB-BBBBB'
+    const fm = (id, over = {}) => ({ id, basis: 'applicant', name: '김철수', phoneDigits: '01099990000', applicantType: '개인',
+        address: '경북 봉화군 봉화읍 내성리 1', aliases: [], mergedInto: null, createdAt: '2027-01-02T00:00:00.000Z', ...over })
+    const setMaster = (list) => localStorage.setItem('farmers', JSON.stringify(list))
+    const bucketKey = () => P().getStorageKey('2027')
+    const bucket = () => JSON.parse(localStorage.getItem(bucketKey()) || '[]')
+    const toasts = () => P().showToast.mock.calls.map((c) => c[0])
+    const farmersWrites = (spy) => spy.mock.calls.filter(([k]) => k === 'farmers').length
+    /** 직원 응답을 손으로 넘기는 picker */
+    function deferredPick() {
+        let resolve
+        const pick = vi.fn(() => new Promise((r) => { resolve = r }))
+        window.FarmerCandidatePicker = { pick }
+        return { pick, answer: (v) => resolve(v) }
+    }
+    const answerWith = (v) => { window.FarmerCandidatePicker = { pick: vi.fn(async () => v) } }
+    const quotaOn = (key) => {
+        const real = localStorage.setItem
+        return vi.spyOn(localStorage, 'setItem').mockImplementation((k, v) => {
+            if (k === key) throw Object.assign(new Error('full'), { name: 'QuotaExceededError' })
+            return real(k, v)
+        })
+    }
+    const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
+
+    it('생산자 없음·생산자=신청인 → 신청인 기준, 모달 없음 / 생산자 다름·같은 이름 생산자 없음 → 모달 없이 새 ID', async () => {
+        const [a] = await register('pesticide', { producer: '' })
+        const [b] = await register('pesticide', { producer: '김철수', no: '10' })
+        expect(a.farmerBasis).toBe('applicant')
+        expect(b.farmerBasis).toBe('applicant')
+        expect(b.farmerId).toBe(a.farmerId)
+        const [c] = await register('pesticide', { producer: '박생산', no: '20' })
+        expect(c.farmerBasis).toBe('producer')
+        expect(window.FarmerCandidatePicker.pick).not.toHaveBeenCalled()
+    })
+
+    it('같은 이름 생산자 있음 → 모달. 「새 농가」 확인 → 새 ID·이번 표시 없음 / 후보 → 그 ID(별칭 없음)', async () => {
+        const [first] = await register('pesticide', { producer: '박생산' })
+        answerWith({ choice: 'new', confirmed: true })
+        const [n] = await register('pesticide', { producer: '박생산', no: '20' })
+        expect(window.FarmerCandidatePicker.pick).toHaveBeenCalledTimes(1)
+        expect(n.farmerId).not.toBe(first.farmerId)
+        expect(n.farmerReview).toBeUndefined()
+        answerWith({ choice: first.farmerId, confirmed: true })
+        const [c] = await register('pesticide', { producer: '박생산', no: '30' })
+        expect(c.farmerId).toBe(first.farmerId)
+        expect(c.farmerReview).toBeUndefined()
+        expect(master().find((f) => f.id === first.farmerId).aliases).toEqual([])
+        expect(toasts()).toContain(`선택한 농가(${first.farmerId})에 묶어 저장했습니다.`)
+    })
+
+    it('이름만 일치 → 후보 선택 → 별칭 → 다음 접수(새 번호)는 모달 없이 같은 ID', async () => {
+        setMaster([fm(A)])
+        answerWith({ choice: A, confirmed: true })
+        const [r] = await register('pesticide', { producer: '' })
+        expect(r.farmerId).toBe(A)
+        expect(master()[0].aliases).toEqual([{ name: '김철수', phoneDigits: '01012345678', until: null }])
+        const pick = vi.fn()
+        window.FarmerCandidatePicker = { pick }
+        const [again] = await register('pesticide', { producer: '', no: '40' })
+        expect(pick).not.toHaveBeenCalled()
+        expect(again.farmerId).toBe(A)
+    })
+
+    it('이름만 일치 → 「새 농가」 확인 → 새 ID, 표시 없음', async () => {
+        setMaster([fm(A)])
+        answerWith({ choice: 'new', confirmed: true })
+        const [r] = await register('pesticide', { producer: '' })
+        expect(r.farmerId).not.toBe(A)
+        expect(r.farmerReview).toBeUndefined()
+        expect(master()).toHaveLength(2)
+    })
+
+    it('Esc → 새 ID + 확인 표시 / 돌아가기 → 저장 안 됨·폼 값 유지, 다시 저장하면 처음부터', async () => {
+        setMaster([fm(A)])
+        const [esc] = await register('pesticide', { producer: '' })
+        expect(esc.farmerReview).toEqual({ reasons: ['name-only'], candidateIds: [A] })
+        localStorage.clear(); setMaster([fm(A)]); P().sampleLogs = []
+        P().resetRequestItems.mockClear()
+        answerWith({ cancelled: true })
+        const rows = await register('pesticide', { producer: '', no: '50' })
+        expect(rows).toEqual([])
+        expect(localStorage.getItem(bucketKey())).toBeNull()
+        expect(master()).toHaveLength(1)
+        expect(P().form.querySelector('[name="name"]').value).toBe('김철수')
+        expect(P().resetRequestItems).not.toHaveBeenCalled()
+        answerWith({ choice: A, confirmed: true })
+        await P().submitForm()
+        expect(window.FarmerCandidatePicker.pick).toHaveBeenCalledTimes(1)
+        expect(P().sampleLogs[0].farmerId).toBe(A)
+    })
+
+    it('후보 화면 실패 → 저장됨 + 확인 표시 + 「후보 화면을 열지 못해」', async () => {
+        setMaster([fm(A)])
+        window.FarmerCandidatePicker = { pick: async () => { throw new Error('ui') } }
+        const [r] = await register('pesticide', { producer: '' })
+        expect(r.farmerReview).toEqual({ reasons: ['name-only'], candidateIds: [A] })
+        expect(toasts()).toContain(window.FarmerFormLink.NOTICES.uiFailed)
+    })
+
+    it('이중 제출 — 대기 중 다시 눌러도 picker 1회·저장 1회, 끝나면 가드 해제', async () => {
+        setMaster([fm(A)])
+        const d = deferredPick()
+        const p1 = register('pesticide', { producer: '' })
+        await flush()
+        await P().submitForm()
+        expect(d.pick).toHaveBeenCalledTimes(1)
+        d.answer({ choice: 'new', confirmed: true })
+        await p1
+        expect(bucket()).toHaveLength(1)
+        expect(P()._submitting).toBe(false)
+    })
+
+    it('2026 경계: 14:59:59.999Z 모달·필드 없음 / 15:00:00Z 모달', async () => {
+        setMaster([fm(A)])
+        vi.setSystemTime(Date.UTC(2026, 11, 31, 14, 59, 59, 999))
+        const [before] = await register('pesticide', { producer: '' })
+        expect(farmerFields(before)).toEqual([])
+        expect(window.FarmerCandidatePicker.pick).not.toHaveBeenCalled()
+        vi.setSystemTime(Date.UTC(2026, 11, 31, 15, 0, 0))
+        await register('pesticide', { producer: '', no: '60' })
+        expect(window.FarmerCandidatePicker.pick).toHaveBeenCalledTimes(1)
+    })
+
+    describe('N1 — 이름만 일치 후보의 구분 × 별칭 성공 × 시료 용량 초과', () => {
+        it.each([
+            ['same', '개인', 'exact', false],
+            ['unknown', null, 'applicant-type-unknown', false],
+            ['different', '법인', 'applicant-type-mismatch', true]
+        ])('%s: 별칭은 남고 시료는 없음·폼 보존, 재시도 판정·모달이 실제 registry와 같다', async (_, type, nextReason, modalAgain) => {
+            setMaster([fm(A, { applicantType: type })])
+            answerWith({ choice: A, confirmed: true })
+            const q = quotaOn(bucketKey())
+            await register('pesticide', { producer: '' })
+            q.mockRestore()
+            expect(P().sampleLogs).toEqual([])
+            expect(localStorage.getItem(bucketKey())).toBeNull()
+            expect(master()[0].aliases).toHaveLength(1)
+            expect(P().form.querySelector('[name="phoneNumber"]').value).toBe('010-1234-5678')
+            const msgs = toasts()
+            expect(msgs).toHaveLength(1)
+            expect(msgs[0]).toContain('고른 농가에 새 번호만 기록됐습니다')
+            expect(msgs[0]).not.toMatch(/묶입니다/)
+            // 다시 저장 — 실제 registry 판정
+            const link = window.FarmerId.resolveFarmerLink(
+                { name: '김철수', phoneNumber: '010-1234-5678', applicantType: '개인' }, '잔류농약')
+            const next = window.FarmerRegistry.decideFarmerLink(link, '개인', master(), { mode: 'form' })
+            expect(next.reason).toBe(nextReason)
+            const pick = vi.fn(async () => ({ choice: A, confirmed: true }))
+            window.FarmerCandidatePicker = { pick }
+            await P().submitForm()
+            expect(pick).toHaveBeenCalledTimes(modalAgain ? 1 : 0)
+            expect(P().sampleLogs[0].farmerId).toBe(A)
+        })
+    })
+
+    describe('시료 저장 실패 × 마스터 영수증 (§1.7) — 안내 1회, 기록 주장은 영수증으로만', () => {
+        it('별칭 쓰기도 실패 → 「모두 기록되지 않았습니다」, 별칭 경고는 내지 않는다', async () => {
+            setMaster([fm(A)])
+            answerWith({ choice: A, confirmed: true })
+            const real = localStorage.setItem
+            vi.spyOn(localStorage, 'setItem').mockImplementation((k, v) => {
+                if (k === 'farmers' || k === bucketKey()) throw Object.assign(new Error('full'), { name: 'QuotaExceededError' })
+                return real(k, v)
+            })
+            await register('pesticide', { producer: '' })
+            expect(toasts()).toHaveLength(1)
+            expect(toasts()[0]).toContain('접수와 새 번호 모두 기록되지 않았습니다')
+            expect(master()[0].aliases).toEqual([])
+        })
+
+        it('별칭 없는 선택(생산자) × 용량 초과 → 기록 주장 없이 정리 안내', async () => {
+            const [first] = await register('pesticide', { producer: '박생산' })
+            P().showToast.mockClear()
+            P().showRegistrationResult.mockClear()
+            answerWith({ choice: first.farmerId, confirmed: true })
+            const q = quotaOn(bucketKey())
+            const before = P().sampleLogs.slice()
+            await register('pesticide', { producer: '박생산', no: '20' })
+            q.mockRestore()
+            expect(P().sampleLogs).toEqual(before)
+            expect(toasts()).toEqual([`${window.FarmerFormLink.NOTICES.saveFailed} 공간을 정리한 뒤 다시 저장해 주세요.`])
+            expect(P().showRegistrationResult).not.toHaveBeenCalled()
+        })
+
+        it('저장 후 훅(sessionStorage) 실패는 저장 성공으로 남는다', async () => {
+            // jsdom Storage는 인스턴스 속성 대입을 키 저장으로 처리한다 — 프로토타입에 건다
+            const realSet = Storage.prototype.setItem
+            const ss = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (k, v) {
+                if (this === sessionStorage) throw new Error('ss')
+                return realSet.call(this, k, v)
+            })
+            const hook = vi.spyOn(P(), 'onAfterSave')
+            const rows = await register('pesticide', { producer: '' })
+            ss.mockRestore()
+            expect(rows).toHaveLength(1)
+            expect(bucket()).toHaveLength(1)
+            expect(toasts()).toContain('1건의 시료가 접수되었습니다.')
+            expect(hook).toHaveBeenCalled()
+            expect(hook.mock.results[0].type).toBe('throw')
+        })
+    })
+
+    describe('대기 중 경쟁(R1) — 쓰기 전에 중단, A·B·마스터 무변경', () => {
+        /** 키 없이 저장된(미연결) 그룹 → 번호를 채워 수정하면 이름만 일치 모달 */
+        async function unlinkedGroup(rows) {
+            setMaster([fm(A)])
+            const g = await register('pesticide', { producer: '', phone: '', rows })
+            expect(g[0].farmerUnlinked).toEqual({ reason: 'no-key' })
+            return g
+        }
+        async function editWhileWaiting(group, inject, p = {}) {
+            const d = deferredPick()
+            const m = P()
+            m.editingId = group[0].id
+            m.editingGroupIds = group.map((l) => String(l.id))
+            const run = T.pesticide.submit(m, { name: '김철수', phone: '010-1234-5678', producer: '', rows: group.length, ...p })
+            await flush()
+            expect(d.pick).toHaveBeenCalledTimes(1)
+            const setSpy = vi.spyOn(localStorage, 'setItem')
+            inject(m)
+            const snapshot = JSON.stringify(m.sampleLogs)
+            d.answer({ choice: A, confirmed: true })
+            await run
+            return { m, setSpy, snapshot }
+        }
+        const expectAborted = ({ m, setSpy, snapshot }, msgPart) => {
+            expect(JSON.stringify(m.sampleLogs)).toBe(snapshot)
+            expect(farmersWrites(setSpy)).toBe(0)
+            expect(setSpy.mock.calls.filter(([k]) => k === bucketKey())).toEqual([])
+            expect(master()[0].aliases).toEqual([])
+            if (msgPart) expect(toasts().some((t) => t.includes(msgPart))).toBe(true)
+            expect(m.cancelEditMode).not.toHaveBeenCalled()
+        }
+
+        it('그룹 멤버 삭제', async () => {
+            const g = await unlinkedGroup(2)
+            expectAborted(await editWhileWaiting(g, (m) => { m.sampleLogs = m.sampleLogs.filter((l) => l.id !== g[1].id) }),
+                '다른 곳에서 이 접수가 바뀌었습니다')
+        })
+        it('같은 ID 내용 변경', async () => {
+            const g = await unlinkedGroup(2)
+            expectAborted(await editWhileWaiting(g, (m) => {
+                m.sampleLogs = m.sampleLogs.map((l) => (l.id === g[1].id ? { ...l, note: '다른 창' } : l))
+            }), '다른 곳에서 이 접수가 바뀌었습니다')
+        })
+        it('멤버 증가', async () => {
+            const g = await unlinkedGroup(2)
+            expectAborted(await editWhileWaiting(g, (m) => {
+                m.sampleLogs = [...m.sampleLogs, { ...g[0], id: 'other-window', receptionNumber: '99' }]
+            }), '다른 곳에서 이 접수가 바뀌었습니다')
+        })
+        it('연도 전환', async () => {
+            const g = await unlinkedGroup(2)
+            expectAborted(await editWhileWaiting(g, (m) => { m.selectedYear = '2028' }), '연도가 바뀌었습니다')
+            P().selectedYear = '2027'
+        })
+        it('단건 수정 대상 삭제 → 편집 대상 사라짐 안내', async () => {
+            const g = await unlinkedGroup(1)
+            expectAborted(await editWhileWaiting(g, (m) => { m.sampleLogs = [] }),
+                window.BaseSampleManager.EDIT_TARGET_MISSING_MESSAGE)
+        })
+        it('앞쪽 다른 행이 지워져도 대상은 ID로 다시 찾아 바르게 적용한다', async () => {
+            const other = await register('pesticide', { name: '이영희', phone: '010-3333-4444', no: '5' })
+            const g = await unlinkedGroup(2)
+            const { m } = await editWhileWaiting(g, (mm) => { mm.sampleLogs = mm.sampleLogs.filter((l) => l.id !== other[0].id) })
+            expect(m.sampleLogs.map((l) => l.id).sort()).toEqual(g.map((l) => l.id).sort())
+            for (const l of m.sampleLogs) expect(l.farmerId).toBe(A)
+            expect(bucket().map((l) => l.id).sort()).toEqual(g.map((l) => l.id).sort())
+        })
+        it('그룹 축소 확인 취소 → 모달·쓰기 없음', async () => {
+            const g = await unlinkedGroup(2)
+            vi.spyOn(window, 'confirm').mockReturnValue(false)
+            const pick = vi.fn()
+            window.FarmerCandidatePicker = { pick }
+            const before = JSON.stringify(P().sampleLogs)
+            P().editingId = g[0].id
+            P().editingGroupIds = g.map((l) => String(l.id))
+            await T.pesticide.submit(P(), { name: '김철수', phone: '010-1234-5678', producer: '', rows: 1 })
+            expect(pick).not.toHaveBeenCalled()
+            expect(JSON.stringify(P().sampleLogs)).toBe(before)
+        })
+    })
+
+    describe('N2 — picker·동기화 resolve 순서는 실행 trace로 판정', () => {
+        /** 동기화 흉내: resolve되면 목록을 새 배열로 바꾸며 대상 그룹 첫 행을 지운다 */
+        async function race(order) {
+            setMaster([fm(A)])
+            const g = await register('pesticide', { producer: '', phone: '', rows: 2 })
+            const m = P()
+            const trace = []
+            const realValidate = m.validateSnapshot.bind(m)
+            m.validateSnapshot = (s) => { trace.push('validate'); return realValidate(s) }
+            const realLocal = m.saveLogsLocal.bind(m)
+            m.saveLogsLocal = () => { trace.push('setItem'); return realLocal() }
+            const masterSpy = vi.spyOn(localStorage, 'setItem')
+            let cloudResolve
+            const cloud = new Promise((r) => { cloudResolve = r }).then(() => {
+                trace.push('cloud')
+                m.sampleLogs = m.sampleLogs.filter((l) => l.id !== g[0].id)
+            })
+            const d = deferredPick()
+            m.editingId = g[0].id
+            m.editingGroupIds = g.map((l) => String(l.id))
+            const run = T.pesticide.submit(m, { name: '김철수', phone: '010-1234-5678', producer: '', rows: 2 })
+            await flush()
+            if (order === 'picker-first') { d.answer({ choice: A, confirmed: true }); cloudResolve() }
+            else if (order === 'cloud-first') { cloudResolve(); d.answer({ choice: A, confirmed: true }) }
+            else { d.answer({ choice: A, confirmed: true }) }
+            await run
+            if (order === 'after-commit') { cloudResolve() }
+            await cloud
+            return { trace, writes: farmersWrites(masterSpy), g, m }
+        }
+        it.each(['picker-first', 'cloud-first', 'after-commit'])('%s', async (order) => {
+            const { trace, writes } = await race(order)
+            const cloudBeforeValidate = trace.indexOf('cloud') < trace.indexOf('validate')
+            if (order !== 'after-commit') expect(trace.indexOf('cloud')).toBeGreaterThanOrEqual(0)
+            if (cloudBeforeValidate) {
+                expect(trace).not.toContain('setItem')
+                expect(writes).toBe(0)
+            } else {
+                expect(trace.slice(0, 2)).toEqual(['validate', 'setItem'])
+                expect(writes).toBe(1)
+            }
+        })
     })
 })

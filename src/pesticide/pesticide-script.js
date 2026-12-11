@@ -798,7 +798,14 @@ class PesticideSampleManager extends window.BaseSampleManager {
     // Override: 폼 제출 처리
     // ========================================
 
+    // 후보 선택을 기다리는 비동기 제출 — 가드는 runGuardedSubmit 하나가 소유한다 (SAMPL-1-193)
     submitForm() {
+        return this.runGuardedSubmit(() => this._submitFormInner());
+    }
+
+    // 초안은 목록 밖에서 만들고 → 되돌릴 수 있는 확인(confirm) → await 선택(마스터 무쓰기)
+    // → commitFarmerSave 안에서 동기로 [재검증 → 확정 → 적용 → 로컬 저장]. await 뒤에 목록을 먼저 바꾸지 않는다
+    async _submitFormInner() {
         const formData = new FormData(this.form);
 
         // 수정 모드인 경우 (그룹 멤버 전체 삭제+재생성)
@@ -848,9 +855,6 @@ class PesticideSampleManager extends window.BaseSampleManager {
             const safeBaseParsed = parseInt(receptionNumbers[0], 10);
             const safeBase = !isNaN(safeBaseParsed) ? safeBaseParsed : (parseInt(this.generateNextReceptionNumber(), 10) || 1);
 
-            // 기존 그룹 멤버 로컬에서 제거
-            this.sampleLogs = this.sampleLogs.filter(l => !oldById.has(String(l.id)));
-
             const commonData = {
                 ...this.collectCommonFormData(formData),
                 subCategory: formData.get('subCategory') || '-',
@@ -882,10 +886,6 @@ class PesticideSampleManager extends window.BaseSampleManager {
                 newIds.add(String(newLog.id));
                 rebuilt.push(newLog);
             });
-            // 늘어난 항목은 옛 레코드가 없어 farmer 필드가 없다 — 그룹 전체를 함께 넘긴다.
-            // 생산자 기준은 부를 때마다 확인 필요가 붙으므로 키가 그대로면 부르지 않는다(linkFarmerRecords)
-            this.sampleLogs.push(...this.linkFarmerRecords(rebuilt, oldMembers));
-
             // SAMPL-1-82: 재사용되지 않은 기존 멤버 id만 삭제.
             // slice(newSlotCount)는 중간 빈 행이 있으면 item.index로 재사용된(살아남을) 멤버 id를
             // 삭제 대상에 잘못 포함시켜 클라우드에서 엉뚱한 멤버를 지운다 → id 집합 차집합으로 정정.
@@ -893,7 +893,20 @@ class PesticideSampleManager extends window.BaseSampleManager {
                 .filter(o => !newIds.has(String(o.id)))
                 .map(o => String(o.id));
 
-            this.persistRecords([], removedIds);
+            const sharedGroupId = editingLog.groupId && oldMembers.every(m => m.groupId === editingLog.groupId)
+                ? editingLog.groupId : null;
+            const snap = this.captureSaveSnapshot(oldMembers.length > 1 ? 'group-edit' : 'edit', oldMembers,
+                editingLog.id, sharedGroupId);
+            // 늘어난 항목은 옛 레코드가 없어 farmer 필드가 없다 — 그룹 전체를 함께 넘긴다.
+            // 생산자 기준은 부를 때마다 확인 필요가 붙으므로 키가 그대로면 부르지 않는다(T2 keysUnchanged)
+            const prepared = await this.linkFarmerRecordsInteractive(rebuilt, oldMembers);
+            if (!prepared) return; // 접수 화면으로 돌아가기 — 폼·편집 상태 그대로
+            const saved = this.commitFarmerSave(prepared, snap, (records) => {
+                this.sampleLogs = this.sampleLogs.filter(l => !oldById.has(String(l.id)));
+                this.sampleLogs.push(...records);
+            }, removedIds);
+            if (!saved) return;
+
             this.filterAndRenderLogs();
             this.cancelEditMode();
             this.showToast('수정이 완료되었습니다.', 'success');
@@ -934,10 +947,15 @@ class PesticideSampleManager extends window.BaseSampleManager {
 
             createdLogs.push(newLog);
         });
-        createdLogs = this.linkFarmerRecords(createdLogs);
-        this.sampleLogs.push(...createdLogs);
+        const snap = this.captureSaveSnapshot('new');
+        const prepared = await this.linkFarmerRecordsInteractive(createdLogs);
+        if (!prepared) return;
+        const saved = this.commitFarmerSave(prepared, snap, (records) => {
+            createdLogs = records;
+            this.sampleLogs.push(...records);
+        });
+        if (!saved) return;
 
-        this.persistRecords(createdLogs);
         this.filterAndRenderLogs();
         this.form.reset();
         // yearSelect 복원: form.reset()이 yearSelect를 첫 옵션(2025)으로 되돌리므로 복원
