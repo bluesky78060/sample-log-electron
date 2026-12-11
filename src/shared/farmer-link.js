@@ -22,6 +22,9 @@
     // 접수일자는 시각 없는 달력 날짜(KST 업무일)다. parseExcelDate가 「2027-1-5」 꼴도 만든다
     const IMPORT_START_DATE = [2027, 1, 1];
     const DATE_PATTERN = /^(\d{4})-(\d{1,2})-(\d{1,2})$/;
+    // 저장소가 「쓰기 실패」가 아니라 「마스터를 합칠 수 없음」일 때 던지는 오류 이름 — 별칭 쓰기에서 둘을 가른다
+    const MASTER_CONFLICT = 'FarmerMasterConflict';
+    const CHOICE_KINDS = ['new', 'farmer'];
 
     function deps() {
         const F = window.FarmerId;
@@ -73,9 +76,14 @@
      * @typedef {{ read: () => unknown, write: (farmers: object[]) => void }} FarmerStore
      * @typedef {{ mode: 'form' | 'import', sampleType: string, year: number, device: string,
      *   store?: FarmerStore, now?: number, randomBytes?: (n: number) => ArrayLike<number>,
-     *   logger?: { warn: (...args: unknown[]) => void } }} LinkOptions
+     *   logger?: { warn: (...args: unknown[]) => void }, choice?: Choice }} LinkOptions
+     * @typedef {{ kind: 'new' | 'farmer', farmerId?: string, confirmed: boolean,
+     *   evidence: { current: { reason: string, candidateIds: string[], basis: string, signature: string } } }} Choice
+     *   직원 선택(SAMPL-1-193 §1.4). ID가 없는 그룹에만 쓴다
+     * @typedef {{ reason: string, action: string, candidateIds: string[], basis: string }} Decision 이번 판정만(과거 후보 제외)
      * @typedef {{ status: 'before' | 'skipped' | 'excluded' | 'linked' | 'held' | 'unlinked', reason: string,
-     *   farmerId: string | null, created: boolean, review: string[], records: object[] }} GroupResult
+     *   farmerId: string | null, created: boolean, review: string[], records: object[],
+     *   decision?: Decision, alias?: 'added' | 'failed' }} GroupResult
      */
 
     /** @param {unknown} opts @param {any} F */
@@ -105,7 +113,20 @@
         const logger = o.logger === undefined ? (window.logger || console) : o.logger;
         if (!logger || typeof logger.warn !== 'function') throw new TypeError('FarmerLink: opts.logger.warn이 필요합니다');
         return { mode: o.mode, sampleType: o.sampleType, year: o.year, device: o.device, now, store,
-            randomBytes: o.randomBytes, logger };
+            randomBytes: o.randomBytes, logger, choice: readChoice(o.choice, F) };
+    }
+
+    /** @param {unknown} v @param {any} F @returns {Choice | null} */
+    function readChoice(v, F) {
+        if (v === undefined || v === null) return null;
+        const c = /** @type {any} */ (v);
+        const cur = c && c.evidence && c.evidence.current;
+        const ok = typeof c === 'object' && CHOICE_KINDS.includes(c.kind) && typeof c.confirmed === 'boolean'
+            && (c.kind === 'new' || F.isValidFarmerId(c.farmerId))
+            && cur && typeof cur.reason === 'string' && typeof cur.signature === 'string' && BASES.includes(cur.basis)
+            && Array.isArray(cur.candidateIds) && cur.candidateIds.every((/** @type {unknown} */ id) => F.isValidFarmerId(id));
+        if (!ok) throw new TypeError('FarmerLink: opts.choice 형식 오류');
+        return c;
     }
 
     /** @param {unknown} records @param {number} g @returns {any[]} */
@@ -258,6 +279,17 @@
         const prior = readPriorReview(records, F);
         if (!prior) return skip('group-review-invalid');
         const links = records.map((r) => F.resolveFarmerLink(r, o.sampleType));
+        const choice = existing === undefined ? o.choice : null;
+        // 증거 승계 — 선택을 쓰지 못한 결과에는 직원이 본 이번 사유·후보를 이전 확인 표시처럼 남긴다(§1.4)
+        const kept = choice ? {
+            reasons: union(prior.reasons, CONFIRM_REASONS.includes(choice.evidence.current.reason)
+                ? [choice.evidence.current.reason] : []),
+            candidateIds: union(prior.candidateIds, choice.evidence.current.candidateIds)
+        } : prior;
+        /** @type {Decision | undefined} */
+        let decided;
+        /** @template T @param {T} res @returns {T} */
+        const withDecision = (res) => (decided ? { ...res, decision: decided } : res);
 
         /**
          * ID가 없는 그룹을 연결하지 못했다 — 미연결 표시
@@ -266,10 +298,10 @@
         const unlinked = (reason, warn) => {
             if (warn) o.logger.warn('[FarmerLink] 미연결로 저장', { reason, logIds: ids });
             // 레코드의 확인 표시는 이전 연결 확인 사유만 남긴다 — 지난 호출의 상태성 사유·제안이 남지 않게
-            return { status: 'unlinked', reason, farmerId: null, created: false,
-                review: union(prior.reasons, [reason]),
-                records: patch({ farmerUnlinked: { reason }, ...reviewFields(prior.reasons, prior.candidateIds) },
-                    ['farmerBasis', ...(prior.reasons.length ? [] : ['farmerReview'])]) };
+            return withDecision({ status: /** @type {'unlinked'} */ ('unlinked'), reason, farmerId: null, created: false,
+                review: union(kept.reasons, [reason]),
+                records: patch({ farmerUnlinked: { reason }, ...reviewFields(kept.reasons, kept.candidateIds) },
+                    ['farmerBasis', ...(kept.reasons.length ? [] : ['farmerReview'])]) });
         };
         /**
          * 판정하지 못했다. ID가 붙은 그룹은 ID·연결 근거를 그대로 두고 확인 사유만 더한다(보류).
@@ -310,7 +342,9 @@
         if (batch.problem) return fail(batch.problem);
 
         const decision = R.decideFarmerLink(link, type, batch.master, { mode: o.mode });
-        const candidateIds = union(prior.candidateIds, decision.candidates.map((/** @type {any} */ c) => c.id));
+        const currentIds = decision.candidates.map((/** @type {any} */ c) => c.id);
+        decided = { reason: decision.reason, action: decision.action, candidateIds: currentIds, basis: link.basis };
+        const candidateIds = union(prior.candidateIds, currentIds);
         /** @type {string[]} */
         const current = decision.needsReview ? [decision.reason] : [];
 
@@ -320,18 +354,30 @@
             if (basisChanged) current.push('basis-changed');
             else if (decision.farmerId !== existing) current.push('existing-id-differs');
             const reasons = union(prior.reasons, current);
-            return {
-                status: 'linked', reason: 'keep', farmerId: existing, created: false, review: reasons,
+            return withDecision({
+                status: /** @type {'linked'} */ ('linked'), reason: 'keep', farmerId: existing, created: false, review: reasons,
                 records: patch({ farmerId: existing, farmerBasis: existingBasis,
                     ...reviewFields(reasons, candidateIds, basisChanged ? link.basis : undefined) },
                 ['farmerUnlinked', ...(reasons.length ? [] : ['farmerReview'])])
-            };
+            });
         }
 
-        let review = current;
-        let farmerId = decision.farmerId;
+        const pick = choice ? applyChoice(choice, decision, currentIds,
+            `${link.basis}\u0000${link.key}\u0000${type === null ? '' : type}`, link.basis) : null;
+        // 선택을 쓴 결과의 확인 표시 기준: 쓰지 못했으면 승계분까지, 직원이 확인했으면 과거 것만
+        const base = pick && (pick.outcome === 'chosen' || pick.outcome === 'confirmed') ? prior : kept;
+        let review = pick && pick.dropCurrent ? [] : current;
+        const marks = pick && pick.dropCurrent ? base.candidateIds : union(base.candidateIds, currentIds);
+        let farmerId = pick && pick.farmerId ? pick.farmerId : decision.farmerId;
+        const resultReason = pick && pick.reason ? pick.reason : decision.reason;
         let created = false;
-        if (decision.action === 'new') {
+        /** @type {'added' | 'failed' | undefined} */
+        let alias;
+        if (pick && pick.farmerId) {
+            const outcome = writeAlias(pick.farmerId, link, records[0], o, batch, R, ids);
+            if (outcome === 'conflict') return unlinked('storage-write-failed', true);
+            alias = outcome === 'none' ? undefined : outcome;
+        } else if (decision.action === 'new') {
             if (link.key === null) return unlinked('no-key', false);
             const taken = new Set(batch.master.map((/** @type {any} */ f) => f.id));
             try {
@@ -353,12 +399,65 @@
             // 이 호출에서 만든 농가를 다시 쓰면 만들 때의 확인 사유를 물려받는다 — 행 순서와 무관하게 같아진다
             review = union(batch.created.get(farmerId), review);
         }
-        const reasons = union(prior.reasons, review);
-        return {
-            status: 'linked', reason: decision.reason, farmerId, created, review: reasons,
-            records: patch({ farmerId, farmerBasis: link.basis, ...reviewFields(reasons, candidateIds) },
-                ['farmerUnlinked', ...(reasons.length ? [] : ['farmerReview'])])
-        };
+        const reasons = union(base.reasons, review);
+        return withDecision({
+            status: /** @type {'linked'} */ ('linked'), reason: resultReason, farmerId, created, review: reasons,
+            records: patch({ farmerId, farmerBasis: link.basis, ...reviewFields(reasons, marks) },
+                ['farmerUnlinked', ...(reasons.length ? [] : ['farmerReview'])]),
+            ...(alias ? { alias } : {})
+        });
+    }
+
+    /**
+     * §1.4 표. 자동 판정이 reuse면 선택을 쓰지 않는다(재사용 우선, 증거 승계).
+     * @param {Choice} choice @param {any} decision @param {string[]} currentIds @param {string} signature @param {string} basis
+     * @returns {{ outcome: 'chosen' | 'confirmed' | 'missing' | 'inherit', farmerId?: string, dropCurrent: boolean, reason?: string }}
+     */
+    function applyChoice(choice, decision, currentIds, signature, basis) {
+        if (decision.action !== 'new') return { outcome: 'inherit', dropCurrent: false };
+        const ev = choice.evidence.current;
+        const sigOk = ev.signature === signature && ev.basis === basis;
+        const sameReason = sigOk && ev.reason === decision.reason;
+        if (choice.kind === 'farmer') {
+            if (sigOk && currentIds.includes(/** @type {string} */ (choice.farmerId))) {
+                // 사유가 바뀌었으면 직원이 본 근거가 아니다 — 연결은 하되 새 사유를 남긴다
+                return { outcome: sameReason ? 'chosen' : 'inherit', farmerId: choice.farmerId, dropCurrent: sameReason,
+                    reason: 'chosen' };
+            }
+            return { outcome: 'missing', dropCurrent: false, reason: 'candidate-missing' };
+        }
+        if (choice.confirmed && (sameReason || (sigOk && currentIds.length === 0))) {
+            return { outcome: 'confirmed', dropCurrent: true };
+        }
+        return { outcome: 'inherit', dropCurrent: false };
+    }
+
+    /**
+     * 고른 농가에 입력 이름·번호를 별칭으로 더한다(§1.5). 같은 키면 쓰지 않는다.
+     * 저장소 쓰기 예외는 연결을 유지하고 'failed', 마스터를 합칠 수 없으면 'conflict'(호출자가 미연결 처리).
+     * @returns {'added' | 'failed' | 'none' | 'conflict'}
+     */
+    function writeAlias(/** @type {string} */ id, /** @type {any} */ link, /** @type {any} */ first,
+        /** @type {any} */ o, /** @type {any} */ batch, /** @type {any} */ R, /** @type {unknown[]} */ ids) {
+        const farmer = batch.master.find((/** @type {any} */ f) => f.id === id);
+        let updated;
+        try {
+            updated = link.basis === 'producer' ? R.addAlias(farmer, link.key, '') : R.addAlias(farmer, first.name, first.phoneNumber);
+        } catch (e) {
+            return 'conflict';
+        }
+        if (updated === farmer) return 'none';
+        const entry = { ...updated, updatedAt: new Date(o.now).toISOString() };
+        const next = batch.master.map((/** @type {any} */ f) => (f.id === id ? entry : f));
+        try {
+            o.store.write(next);
+        } catch (e) {
+            if (e && /** @type {any} */ (e).name === MASTER_CONFLICT) return 'conflict';
+            o.logger.warn('[FarmerLink] 별칭 기록 실패 — 연결 유지', { reason: 'alias-write-failed', logIds: ids });
+            return 'failed';
+        }
+        batch.master = next;
+        return 'added';
     }
 
     /** @param {string} id @param {any} link @param {any} type @param {any} first @param {any} o @param {any} F */
@@ -380,5 +479,6 @@
         };
     }
 
-    window.FarmerLink = { MASTER_KEY, linkGroup, linkGroups, classifyImportDate, createLocalStorageStore };
+    window.FarmerLink = { MASTER_KEY, MASTER_CONFLICT, CONFIRM_REASONS, linkGroup, linkGroups, classifyImportDate,
+        createLocalStorageStore };
 })();

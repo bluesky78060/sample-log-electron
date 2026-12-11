@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
 
 beforeAll(async () => {
     await import('../../src/shared/BaseSampleManager.js')
@@ -221,5 +221,104 @@ describe('notifyReceptionConflicts — 재발을 놓치지 않는다 (독립 리
         manager.notifyReceptionConflicts([{ landClass1: '농가의뢰', receptionNumber: '328', ids: ['A', 'B'] }])
         manager.notifyReceptionConflicts([{ landClass1: '농가의뢰', receptionNumber: '328', ids: ['B', 'A'] }])
         expect(toasts).toHaveLength(1)
+    })
+})
+
+describe('T3 저장 헬퍼 (SAMPL-1-193 §1.2·§1.6·§1.7)', () => {
+    let m
+    const quota = () => Object.assign(new Error('full'), { name: 'QuotaExceededError' })
+    beforeEach(() => {
+        localStorage.clear()
+        m = createManager()
+        m.selectedYear = '2027'
+        m.sampleLogs = [{ id: 'a', groupId: 'g', v: 1 }, { id: 'b', groupId: 'g', v: 2 }]
+        m.toasts = []
+        m.showToast = (msg, type) => m.toasts.push([msg, type])
+        m.afterLocalSave = () => { m.after = (m.after || 0) + 1 }
+    })
+    const prepared = (over = {}) => ({ commit(h) {
+        const v = h.validate()
+        if (!v.ok) return { aborted: v.reason }
+        const a = h.apply(over.records || [{ id: 'c', v: 3 }])
+        return { result: { notice: over.notice || null }, masterReceipt: over.receipt || {}, localSaved: a.localSaved }
+    } })
+
+    it('saveLogsLocal: 성공 true, 용량 초과 false(토스트 없음), 그 밖은 던짐 / saveLogs는 기존 토스트 유지', async () => {
+        expect(m.saveLogsLocal()).toBe(true)
+        const set = localStorage.setItem
+        localStorage.setItem = () => { throw quota() }
+        try {
+            expect(m.saveLogsLocal()).toBe(false)
+            expect(m.toasts).toEqual([])
+            await m.saveLogs()
+            expect(m.toasts[0][1]).toBe('error')
+            localStorage.setItem = () => { throw new TypeError('other') }
+            expect(() => m.saveLogsLocal()).toThrow(TypeError)
+        } finally { localStorage.setItem = set }
+    })
+
+    it('saveLogsLocal 영수증은 setItem 직후 — 저장 후 훅 실패는 저장 실패가 아니다', () => {
+        m.onAfterSave = () => { throw new Error('hook') }
+        delete m.afterLocalSave
+        const ok = m.commitFarmerSave(prepared(), m.captureSaveSnapshot('new'), (r) => { m.sampleLogs.push(...r) })
+        expect(ok).toBe(true)
+        expect(JSON.parse(localStorage.getItem(m.getStorageKey('2027'))).map((l) => l.id)).toEqual(['a', 'b', 'c'])
+    })
+
+    it('validateSnapshot: 연도·대상 삭제·내용 변경·멤버 증감', () => {
+        const snap = m.captureSaveSnapshot('group-edit', m.sampleLogs.slice(), 'a', 'g')
+        expect(m.validateSnapshot(snap)).toEqual({ ok: true })
+        m.selectedYear = '2028'
+        expect(m.validateSnapshot(snap).reason).toBe('year-changed')
+        m.selectedYear = '2027'
+        m.sampleLogs = [m.sampleLogs[1]]
+        expect(m.validateSnapshot(snap).reason).toBe('target-missing')
+        m.sampleLogs = [{ id: 'a', groupId: 'g', v: 9 }, { id: 'b', groupId: 'g', v: 2 }]
+        expect(m.validateSnapshot(snap).reason).toBe('target-changed')
+        m.sampleLogs = [{ id: 'a', groupId: 'g', v: 1 }, { id: 'b', groupId: 'g', v: 2 }, { id: 'n', groupId: 'g' }]
+        expect(m.validateSnapshot(snap).reason).toBe('target-changed')
+    })
+
+    it('재검증 실패 → 쓰기 없음 + 해당 안내', () => {
+        const snap = m.captureSaveSnapshot('edit', [m.sampleLogs[0]], 'a')
+        m.sampleLogs[0] = { ...m.sampleLogs[0], v: 5 }
+        const before = JSON.stringify(m.sampleLogs)
+        expect(m.commitFarmerSave(prepared(), snap, () => { throw new Error('no apply') })).toBe(false)
+        expect(JSON.stringify(m.sampleLogs)).toBe(before)
+        expect(localStorage.getItem(m.getStorageKey('2027'))).toBeNull()
+        expect(m.toasts).toEqual([[window.BaseSampleManager.SNAPSHOT_ABORT_MESSAGES['target-changed'], 'error']])
+    })
+
+    it('로컬 저장 실패 → 메모리 목록 복원, 클라우드 후속 없음, 안내 1회(서비스 안내보다 우선)', () => {
+        const set = localStorage.setItem
+        localStorage.setItem = () => { throw quota() }
+        try {
+            const before = m.sampleLogs.slice()
+            const ok = m.commitFarmerSave(prepared({ notice: { message: 'svc', type: 'warning' } }), m.captureSaveSnapshot('new'),
+                (r) => { m.sampleLogs.push(...r) })
+            expect(ok).toBe(false)
+            expect(m.sampleLogs.map((l) => l.id)).toEqual(before.map((l) => l.id))
+            expect(m.after).toBeUndefined()
+            expect(m.toasts).toHaveLength(1)
+            expect(m.toasts[0][1]).toBe('error')
+        } finally { localStorage.setItem = set }
+    })
+
+    it('runGuardedSubmit: 진행 중 재호출 무시, 예외에도 가드·버튼 해제', async () => {
+        const btn = { disabled: false }
+        m.navSubmitBtn = btn
+        let release
+        const first = m.runGuardedSubmit(() => new Promise((r) => { release = r }))
+        expect(btn.disabled).toBe(true)
+        const run2 = vi.fn()
+        await m.runGuardedSubmit(run2)
+        expect(run2).not.toHaveBeenCalled()
+        release()
+        await first
+        expect(m._submitting).toBe(false)
+        expect(btn.disabled).toBe(false)
+        await expect(m.runGuardedSubmit(async () => { throw new Error('x') })).rejects.toThrow('x')
+        expect(m._submitting).toBe(false)
+        expect(btn.disabled).toBe(false)
     })
 })

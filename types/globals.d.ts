@@ -62,6 +62,8 @@ declare global {
     var FarmerLink: any;
     /** 폼 저장 경로의 농가 연결 접착층 (SAMPL-1-190) */
     var FarmerFormLink: any;
+    /** 농가 후보 선택 화면 (SAMPL-1-193) */
+    var FarmerCandidatePicker: any;
     var compostManager: any;
     var pesticideManager: any;
     var heuktoramManager: any;
@@ -100,6 +102,8 @@ declare global {
         FarmerLink: any;
         /** 폼 저장 경로의 농가 연결 접착층 (SAMPL-1-190) */
         FarmerFormLink: any;
+        /** 농가 후보 선택 화면 (SAMPL-1-193) */
+        FarmerCandidatePicker: any;
         PreviewTable: any;
         waterManager: any;
         compostManager: any;

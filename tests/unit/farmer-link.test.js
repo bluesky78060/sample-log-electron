@@ -708,3 +708,185 @@ describe('비정상 입력·옵션은 던진다', () => {
         localStorage.removeItem('farmers')
     })
 })
+
+describe('T3 선택(opts.choice) — SAMPL-1-193 §1.4', () => {
+    const A = 'FM-AAAAA-AAAAA'
+    const B = 'FM-BBBBB-BBBBB'
+    const X = 'FM-XXXXX-XXXXX'
+    // 이름만 같은 기존 농가(번호 다름)
+    const other = (id, over = {}) => master(id, { phoneDigits: '01099990000', ...over })
+    const input = (over = {}) => rec({ applicantType: '개인', ...over })
+    const sigOf = (r) => {
+        const l = F.resolveFarmerLink(r, '토양')
+        return `${l.basis}\u0000${l.key}\u0000${r.applicantType || ''}`
+    }
+    /** 미리보기(쓰기 없음)로 증거를 만든다 */
+    function evidence(records, store) {
+        const r = L.linkGroup(records, opts({ store: { read: () => store.read(), write() {} } }))
+        const d = r.decision
+        return { current: { reason: d.reason, candidateIds: d.candidateIds, basis: d.basis, signature: sigOf(records[0]) } }
+    }
+    const roundTrip = (x) => JSON.parse(JSON.stringify(x))
+
+    it('decision은 이번 판정의 후보만 — 레코드의 과거 후보와 섞이지 않는다', () => {
+        const store = memoryStore([other(B)])
+        const r = L.linkGroup([input({ farmerReview: { reasons: ['name-only'], candidateIds: [A] } })], opts({ store }))
+        expect(r.decision).toEqual({ reason: 'name-only', action: 'new', candidateIds: [B], basis: 'applicant' })
+        expect(r.records[0].farmerReview.candidateIds.sort()).toEqual([A, B])
+    })
+
+    it('choice 없음 = 기존 필드·동작 그대로(alias 필드 없음)', () => {
+        const store = memoryStore([other(A)])
+        const r = L.linkGroup([input()], opts({ store }))
+        expect(r).toMatchObject({ status: 'linked', reason: 'name-only', created: true })
+        expect(r.alias).toBeUndefined()
+        expect(r.records[0].farmerReview).toEqual({ reasons: ['name-only'], candidateIds: [A] })
+    })
+
+    it('후보 선택(같은 사유) → 고른 ID, 이번 사유 제거, 별칭 추가(현재 값 불변, updatedAt)', () => {
+        const store = memoryStore([other(A)])
+        const recs = [input(), input()]
+        const ev = evidence(recs, store)
+        const r = roundTrip(L.linkGroup(recs, opts({ store, choice: { kind: 'farmer', farmerId: A, confirmed: true, evidence: ev } })))
+        expect(r).toMatchObject({ status: 'linked', reason: 'chosen', farmerId: A, created: false, alias: 'added' })
+        for (const x of r.records) {
+            expect(x.farmerId).toBe(A)
+            expect(x.farmerBasis).toBe('applicant')
+            expect(x.farmerReview).toBeUndefined()
+        }
+        const m = store.data[0]
+        expect(m).toMatchObject({ name: '김철수', phoneDigits: '01099990000', updatedAt: new Date(NOW).toISOString() })
+        expect(m.aliases).toEqual([{ name: '김철수', phoneDigits: '01012345678', until: null }])
+        expect(store.data).toHaveLength(1)
+    })
+
+    it('과거·현재 같은 사유가 겹치면 이번 확인은 이번 것만 지운다(과거 사유·후보 보존)', () => {
+        const store = memoryStore([other(A)])
+        const recs = [input({ farmerReview: { reasons: ['name-only'], candidateIds: [X] } })]
+        const ev = evidence(recs, store)
+        const r = L.linkGroup(recs, opts({ store, choice: { kind: 'new', confirmed: true, evidence: ev } }))
+        expect(r.created).toBe(true)
+        expect(r.records[0].farmerReview).toEqual({ reasons: ['name-only'], candidateIds: [X] })
+    })
+
+    it('「새 농가」 확인 → 새 ID, 이번 표시 없음 / 미확인(Esc) → 새 ID + 이번 사유·후보', () => {
+        const store = memoryStore([other(A)])
+        const ev = evidence([input()], store)
+        const ok = L.linkGroup([input()], opts({ store, choice: { kind: 'new', confirmed: true, evidence: ev } }))
+        expect(ok.created).toBe(true)
+        expect(ok.records[0].farmerReview).toBeUndefined()
+        const esc = L.linkGroup([input()], opts({ store: memoryStore([other(A)]),
+            choice: { kind: 'new', confirmed: false, evidence: ev } }))
+        expect(esc.records[0].farmerReview).toEqual({ reasons: ['name-only'], candidateIds: [A] })
+    })
+
+    it('마지막 후보가 사라짐 → 후보 선택은 새 ID + 증거 승계 + candidate-missing, 확인은 표시 없음', () => {
+        const store = memoryStore([other(A)])
+        const ev = evidence([input()], store)
+        store.data = []
+        const chosen = L.linkGroup([input()], opts({ store, choice: { kind: 'farmer', farmerId: A, confirmed: true, evidence: ev } }))
+        expect(chosen).toMatchObject({ status: 'linked', reason: 'candidate-missing', created: true })
+        expect(chosen.records[0].farmerReview).toEqual({ reasons: ['name-only'], candidateIds: [A] })
+        store.data = []
+        const esc = L.linkGroup([input()], opts({ store, choice: { kind: 'new', confirmed: false, evidence: ev } }))
+        expect(esc.records[0].farmerReview).toEqual({ reasons: ['name-only'], candidateIds: [A] })
+        store.data = []
+        const conf = L.linkGroup([input()], opts({ store, choice: { kind: 'new', confirmed: true, evidence: ev } }))
+        expect(conf.records[0].farmerReview).toBeUndefined()
+    })
+
+    it('사유 전이(name-only → applicant-type-mismatch): 고른 ID면 연결하되 새 사유 유지 / 새 농가 확인은 새 사유 + 승계', () => {
+        const store = memoryStore([other(A)])
+        const ev = evidence([input()], store)
+        // 그사이 다른 창이 A에 입력 번호를 별칭으로 더했고 A는 법인
+        store.data = [other(A, { applicantType: '법인', aliases: [{ name: '김철수', phoneDigits: '01012345678', until: null }] })]
+        const chosen = L.linkGroup([input()], opts({ store, choice: { kind: 'farmer', farmerId: A, confirmed: true, evidence: ev } }))
+        expect(chosen.farmerId).toBe(A)
+        expect(chosen.records[0].farmerReview.reasons).toEqual(expect.arrayContaining(['applicant-type-mismatch']))
+        const conf = L.linkGroup([input()], opts({ store, choice: { kind: 'new', confirmed: true, evidence: ev } }))
+        expect(conf.created).toBe(true)
+        expect(conf.records[0].farmerReview.reasons.sort()).toEqual(['applicant-type-mismatch', 'name-only'])
+    })
+
+    it('그사이 정확 일치가 생기면 자동 재사용 우선 — 선택 무시, 증거 승계', () => {
+        const store = memoryStore([other(A)])
+        const ev = evidence([input()], store)
+        store.data.push(master(B))
+        const r = L.linkGroup([input()], opts({ store, choice: { kind: 'new', confirmed: true, evidence: ev } }))
+        expect(r).toMatchObject({ status: 'linked', reason: 'exact', farmerId: B, created: false })
+        expect(r.records[0].farmerReview).toEqual({ reasons: ['name-only'], candidateIds: [A, B] })
+    })
+
+    it('마스터 손상·mergedInto → 미연결 + 증거 승계', () => {
+        for (const bad of [[{ id: 'broken' }], [other(A, { mergedInto: B })]]) {
+            const ev = evidence([input()], memoryStore([other(A)]))
+            const r = L.linkGroup([input()], opts({ store: memoryStore(bad),
+                choice: { kind: 'farmer', farmerId: A, confirmed: true, evidence: ev } }))
+            expect(r).toMatchObject({ status: 'unlinked', reason: 'master-corrupt' })
+            expect(r.records[0].farmerReview).toEqual({ reasons: ['name-only'], candidateIds: [A] })
+        }
+    })
+
+    it('새 농가 쓰기 실패 → 미연결 + 증거 승계', () => {
+        const ev = evidence([input()], memoryStore([other(A)]))
+        const r = L.linkGroup([input()], opts({ store: memoryStore([other(A)], { failWrite: true }),
+            choice: { kind: 'new', confirmed: true, evidence: ev } }))
+        expect(r).toMatchObject({ status: 'unlinked', reason: 'storage-write-failed' })
+        expect(r.records[0].farmerReview).toEqual({ reasons: ['name-only'], candidateIds: [A] })
+    })
+
+    it('별칭 쓰기 예외 → 연결 유지 + alias-write-failed 경고(개인정보 없음)', () => {
+        const store = memoryStore([other(A)], { failWrite: true })
+        const ev = evidence([input()], store)
+        const logger = spyLogger()
+        const r = L.linkGroup([input()], opts({ store, logger, choice: { kind: 'farmer', farmerId: A, confirmed: true, evidence: ev } }))
+        expect(r).toMatchObject({ status: 'linked', farmerId: A, alias: 'failed' })
+        expect(logger.warn.mock.calls.map((c) => c[1].reason)).toEqual(['alias-write-failed'])
+        expect(JSON.stringify(logger.warn.mock.calls)).not.toMatch(/김철수|1234|5678|9999/)
+    })
+
+    it('별칭 쓰기에서 마스터를 합칠 수 없음(MASTER_CONFLICT) → 미연결 storage-write-failed + 승계', () => {
+        const store = memoryStore([other(A)])
+        const ev = evidence([input()], store)
+        store.write = () => { const e = new Error('x'); e.name = L.MASTER_CONFLICT; throw e }
+        const r = L.linkGroup([input()], opts({ store, choice: { kind: 'farmer', farmerId: A, confirmed: true, evidence: ev } }))
+        expect(r).toMatchObject({ status: 'unlinked', reason: 'storage-write-failed' })
+        expect(r.records[0].farmerReview).toEqual({ reasons: ['name-only'], candidateIds: [A] })
+    })
+
+    it('생산자·구분 불일치 선택은 별칭을 만들지 않는다(같은 키)', () => {
+        const prod = master(A, { basis: 'producer', name: '박생산', phoneDigits: '', applicantType: null })
+        const store = memoryStore([prod])
+        const recs = [input({ producerName: '박생산' })]
+        const l = F.resolveFarmerLink(recs[0], '잔류농약')
+        const pre = L.linkGroup(recs, opts({ sampleType: '잔류농약', store: { read: () => store.read(), write() {} } }))
+        const ev = { current: { ...pre.decision, signature: `${l.basis}\u0000${l.key}\u0000개인` } }
+        delete ev.current.action
+        const r = L.linkGroup(recs, opts({ sampleType: '잔류농약', store,
+            choice: { kind: 'farmer', farmerId: A, confirmed: true, evidence: ev } }))
+        expect(r).toMatchObject({ farmerId: A, reason: 'chosen' })
+        expect(r.alias).toBeUndefined()
+        expect(store.writes).toBe(0)
+    })
+
+    it('서명이 다르면 선택을 쓰지 않는다(후보 선택 → candidate-missing)', () => {
+        const store = memoryStore([other(A)])
+        const ev = evidence([input()], store)
+        ev.current.signature = 'applicant\u0000다른|01000000000\u0000개인'
+        const r = L.linkGroup([input()], opts({ store, choice: { kind: 'farmer', farmerId: A, confirmed: true, evidence: ev } }))
+        expect(r).toMatchObject({ reason: 'candidate-missing', created: true })
+    })
+
+    it('기존 ID가 있는 그룹에는 선택을 쓰지 않는다(keep)', () => {
+        const store = memoryStore([other(A), master(B)])
+        const ev = evidence([input()], memoryStore([other(A)]))
+        const r = L.linkGroup([input({ farmerId: B, farmerBasis: 'applicant' })],
+            opts({ store, choice: { kind: 'farmer', farmerId: A, confirmed: true, evidence: ev } }))
+        expect(r).toMatchObject({ reason: 'keep', farmerId: B })
+    })
+
+    it('형식이 틀린 choice는 던진다', () => {
+        expect(() => L.linkGroup([input()], opts({ choice: { kind: 'farmer', farmerId: 'x', confirmed: true,
+            evidence: { current: { reason: 'name-only', candidateIds: [], basis: 'applicant', signature: '' } } } }))).toThrow(TypeError)
+    })
+})

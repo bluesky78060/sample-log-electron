@@ -4105,6 +4105,43 @@ input[type="number"] {
     z-index: 100001;
 }
 
+/* 농가 후보 선택 (SAMPL-1-193) */
+.farmer-candidate-why {
+    margin-bottom: 0.75rem;
+    color: var(--gray-700);
+}
+
+.farmer-candidate-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.farmer-candidate-option {
+    display: flex;
+    gap: 0.75rem;
+    align-items: flex-start;
+    padding: 0.75rem;
+    border: 1px solid var(--gray-200);
+    border-radius: var(--radius-md);
+    cursor: pointer;
+}
+
+.farmer-candidate-option:has(input:checked) {
+    border-color: hsl(var(--ring));
+    background: var(--gray-50);
+}
+
+.farmer-candidate-text {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+}
+
+.farmer-candidate-text small {
+    color: var(--gray-500);
+}
+
 /* ShadCN Modal Buttons */
 .btn-cancel {
     display: inline-flex;
