@@ -213,13 +213,17 @@ describe('마스터 손상 — 미연결 + 경고, 예외 없음 (소유자, 202
         expect(L.linkGroup([rec()], o)).toMatchObject({ status: 'unlinked', reason: 'master-unreadable' })
     })
 
-    it('이미 ID가 붙은 그룹은 마스터가 깨져도 ID를 지우지 않는다', () => {
+    it('이미 ID가 붙은 그룹은 마스터가 깨져도 ID·근거를 지우지 않고 보류(held)', () => {
         const store = memoryStore([])
         store.data = [master('FM-AAAAA-AAAAA'), master('FM-AAAAA-AAAAA')]
-        const records = [rec({ farmerId: 'FM-BBBBB-BBBBB', farmerBasis: 'applicant' })]
+        const records = [rec({ farmerId: 'FM-BBBBB-BBBBB', farmerBasis: 'applicant' }), rec()]
         const r = L.linkGroup(records, opts({ store }))
-        expect(r).toMatchObject({ status: 'linked', farmerId: 'FM-BBBBB-BBBBB', review: ['master-corrupt'] })
-        expect(r.records[0].farmerId).toBe('FM-BBBBB-BBBBB')
+        expect(r).toMatchObject({ status: 'held', reason: 'master-corrupt', farmerId: 'FM-BBBBB-BBBBB', review: ['master-corrupt'] })
+        expect(r.records[0]).toMatchObject({ farmerId: 'FM-BBBBB-BBBBB', farmerBasis: 'applicant',
+            farmerReview: { reasons: ['master-corrupt'], candidateIds: [] } })
+        // held는 그룹 전체 연결이 아니다 — 새 멤버에 ID를 추정해 붙이지 않는다
+        expect('farmerId' in r.records[1]).toBe(false)
+        expect(r.records.some((x) => 'farmerUnlinked' in x)).toBe(false)
     })
 
     it('localStorage 어댑터: JSON이 깨진 값도 예외 없이 미연결', () => {
@@ -343,10 +347,24 @@ describe('가져온 행 접수일자 (소유자, 2026-12-10)', () => {
         expect(again.records).toBe(first.records)
     })
 
-    it('제외 표시가 망가졌으면 건너뜀 + 경고', () => {
+    it.each([
+        ['boolean', true],
+        ['허용 밖 사유 (m5)', { reason: 'SYNTHETIC_PRIVATE_SENTINEL' }],
+        ['빈 사유', { reason: '' }],
+        ['다른 키가 섞임', { reason: 'import-date-before', extra: 1 }],
+        ['배열', ['import-date-before']]
+    ])('제외 표시가 망가졌으면(%s) 고정 사유로 건너뜀 + 경고, 임의 문자열을 결과에 싣지 않는다', (_label, farmerExcluded) => {
         const o = opts()
-        expect(L.linkGroup([rec({ farmerExcluded: true })], o)).toMatchObject({ status: 'skipped', reason: 'group-excluded-invalid' })
+        const r = L.linkGroup([rec({ farmerExcluded })], o)
+        expect(r).toMatchObject({ status: 'skipped', reason: 'group-excluded-invalid', review: ['group-excluded-invalid'] })
+        expect(JSON.stringify({ ...r, records: undefined })).not.toContain('SYNTHETIC')
+        expect(o.store.reads).toBe(0)
         expect(o.logger.warn).toHaveBeenCalledTimes(1)
+    })
+
+    it('그룹 안 한 행의 제외 표시만 망가져도 건너뜀', () => {
+        const r = L.linkGroup([rec({ farmerExcluded: { reason: 'import-date-before' } }), rec({ farmerExcluded: { reason: 'x' } })], opts())
+        expect(r.reason).toBe('group-excluded-invalid')
     })
 })
 
@@ -400,14 +418,159 @@ describe('그룹 이상 · 수정', () => {
         expect(L.linkGroup([rec({ farmerId: 'fm-1' })], opts()).reason).toBe('group-farmer-id-conflict')
     })
 
-    it('수정 — 키가 그대로면 기존 ID 유지(keep), 키가 바뀌면 유지 + 확인 필요', () => {
+    it('수정 — 키가 그대로면 기존 ID 유지(keep), 키가 바뀌면 유지 + 확인 필요, 새 멤버도 같은 ID', () => {
         const store = memoryStore([master('FM-AAAAA-AAAAA', { applicantType: null })])
-        const same = L.linkGroup([rec({ farmerId: 'FM-AAAAA-AAAAA', farmerReview: { reasons: ['x'], candidateIds: [] } })], opts({ store }))
-        expect(same).toMatchObject({ status: 'linked', farmerId: 'FM-AAAAA-AAAAA', review: [] })
-        expect('farmerReview' in same.records[0]).toBe(false)
-        const changed = L.linkGroup([rec({ farmerId: 'FM-AAAAA-AAAAA', phoneNumber: '010-7777-8888' })], opts({ store }))
-        expect(changed).toMatchObject({ farmerId: 'FM-AAAAA-AAAAA', created: false, review: ['name-only'] })
+        const A = { farmerId: 'FM-AAAAA-AAAAA', farmerBasis: 'applicant' }
+        const same = L.linkGroup([rec(A), rec()], opts({ store }))
+        expect(same).toMatchObject({ status: 'linked', reason: 'keep', farmerId: 'FM-AAAAA-AAAAA', review: [] })
+        expect(same.records.every((x) => x.farmerId === 'FM-AAAAA-AAAAA' && x.farmerBasis === 'applicant')).toBe(true)
+        const changed = L.linkGroup([rec({ ...A, phoneNumber: '010-7777-8888' })], opts({ store }))
+        expect(changed).toMatchObject({ farmerId: 'FM-AAAAA-AAAAA', created: false, review: ['name-only', 'existing-id-differs'] })
         expect(store.writes).toBe(0)
+    })
+
+    it('수정 — 키를 되돌리면 상태성 사유(existing-id-differs)는 사라지고 연결 확인 사유(name-only)는 남는다', () => {
+        const store = memoryStore([master('FM-AAAAA-AAAAA', { applicantType: null })])
+        const changed = L.linkGroup([rec({ farmerId: 'FM-AAAAA-AAAAA', farmerBasis: 'applicant', phoneNumber: '010-7777-8888' })], opts({ store }))
+        const reverted = L.linkGroup(changed.records.map((x) => ({ ...x, phoneNumber: '010-1234-5678' })), opts({ store }))
+        expect(reverted.review).toEqual(['name-only'])
+        expect(reverted.records[0].farmerReview).toEqual({ reasons: ['name-only'], candidateIds: ['FM-AAAAA-AAAAA'] })
+    })
+
+    it('호출자가 확인 뒤 farmerReview를 지우면 다시 생기지 않는다(판정상 확인이 필요 없을 때)', () => {
+        const o = opts({ mode: 'import' })
+        const first = L.linkGroup([rec()], o)
+        const confirmed = first.records.map(({ farmerReview: _r, ...x }) => x)
+        const again = L.linkGroup(confirmed, o)
+        expect(again).toMatchObject({ status: 'linked', reason: 'keep', review: [] })
+        expect('farmerReview' in again.records[0]).toBe(false)
+    })
+
+    it('ID는 있는데 farmerBasis가 없거나 형식 밖이면 건너뜀', () => {
+        expect(L.linkGroup([rec({ farmerId: 'FM-AAAAA-AAAAA' })], opts()).reason).toBe('group-farmer-id-conflict')
+        expect(L.linkGroup([rec({ farmerId: 'FM-AAAAA-AAAAA', farmerBasis: 'farm' })], opts()).reason).toBe('group-farmer-id-conflict')
+        expect(L.linkGroup([rec({ farmerId: 'FM-AAAAA-AAAAA', farmerBasis: 'applicant' }),
+            rec({ farmerId: 'FM-AAAAA-AAAAA', farmerBasis: 'producer' })], opts()).reason).toBe('group-farmer-id-conflict')
+    })
+
+    it.each([
+        ['객체 아님', 'x'],
+        ['모르는 사유', { reasons: ['SYNTHETIC_PRIVATE_SENTINEL'], candidateIds: [] }],
+        ['후보 ID 형식 오류', { reasons: ['no-match'], candidateIds: ['fm-1'] }],
+        ['모르는 키', { reasons: [], candidateIds: [], note: 'x' }],
+        ['reasons 없음', { candidateIds: [] }],
+        ['proposedBasis 오류', { reasons: [], candidateIds: [], proposedBasis: 'farm' }]
+    ])('farmerReview 모양 오류(%s) → 건너뜀, 임의 문자열을 결과에 싣지 않는다', (_label, farmerReview) => {
+        const o = opts()
+        const r = L.linkGroup([rec({ farmerReview })], o)
+        expect(r).toMatchObject({ status: 'skipped', reason: 'group-review-invalid', review: ['group-review-invalid'] })
+        expect(JSON.stringify({ ...r, records: undefined })).not.toContain('SYNTHETIC')
+        expect(o.store.reads).toBe(0)
+    })
+})
+
+describe('리뷰 회귀 (0ae70a0) — 저장해 다시 읽은 레코드 기준', () => {
+    const A = 'FM-AAAAA-AAAAA'
+    /** 호출자가 저장했다가 다시 읽은 모양(JSON 왕복) */
+    const saved = (/** @type {any[]} */ records) => JSON.parse(JSON.stringify(records))
+
+    it('M1a 기존 ID 그룹에 허용 밖 구분 → ID·근거 보존, 보류 + 확인 사유', () => {
+        const o = opts({ sampleType: '물', store: memoryStore([master(A)]) })
+        const r = L.linkGroup([rec({ farmerId: A, farmerBasis: 'applicant', applicantType: '단체' })], o)
+        const [x] = saved(r.records)
+        expect(r).toMatchObject({ status: 'held', reason: 'applicant-type-invalid', farmerId: A })
+        expect(x).toMatchObject({ farmerId: A, farmerBasis: 'applicant', farmerReview: { reasons: ['applicant-type-invalid'] } })
+        expect('farmerUnlinked' in x).toBe(false)
+        expect(o.store.writes).toBe(0)
+    })
+
+    it('M1b 기존 ID 그룹의 연결 키가 섞임 → 모든 행 ID·근거 보존', () => {
+        const o = opts({ store: memoryStore([master(A)]) })
+        const r = L.linkGroup([rec({ farmerId: A, farmerBasis: 'applicant' }),
+            rec({ farmerId: A, farmerBasis: 'applicant', phoneNumber: '010-2222-3333' })], o)
+        expect(r).toMatchObject({ status: 'held', reason: 'group-link-mixed' })
+        expect(saved(r.records).every((x) => x.farmerId === A && x.farmerBasis === 'applicant')).toBe(true)
+    })
+
+    it('신규 그룹의 같은 실패는 여전히 미연결(기존 처리와 분리)', () => {
+        const r = L.linkGroup([rec(), rec({ phoneNumber: '010-2222-3333' })], opts())
+        expect(r).toMatchObject({ status: 'unlinked', reason: 'group-link-mixed' })
+        expect(r.records.every((x) => x.farmerUnlinked.reason === 'group-link-mixed')).toBe(true)
+    })
+
+    it('M2a 구분 모름 확인 표시는 같은 레코드를 다시 넣어도 남는다(3회)', () => {
+        const o = opts({ store: memoryStore([master(A, { applicantType: '법인' })]) })
+        let records = [rec()]
+        for (let i = 0; i < 3; i++) {
+            const r = L.linkGroup(records, o)
+            records = saved(r.records)
+            expect(r.review).toEqual(['applicant-type-unknown'])
+            expect(records[0]).toMatchObject({ farmerId: A, farmerReview: { reasons: ['applicant-type-unknown'], candidateIds: [A] } })
+        }
+        expect(o.store.writes).toBe(0)
+    })
+
+    it('M2b 가져오기 no-match 확인 표시는 같은 레코드를 다시 넣어도 남는다(폼 재호출 포함)', () => {
+        const o = opts({ mode: 'import' })
+        const first = L.linkGroup([rec()], o)
+        const again = L.linkGroup(saved(first.records), o)
+        const viaForm = L.linkGroup(saved(again.records), opts({ store: o.store }))
+        for (const r of [again, viaForm]) {
+            expect(r).toMatchObject({ status: 'linked', reason: 'keep', farmerId: first.farmerId, review: ['no-match'] })
+            expect(r.records[0].farmerReview.reasons).toEqual(['no-match'])
+        }
+        expect(o.store.writes).toBe(1)
+    })
+
+    it('M3 keep이면 직원 확인 없이 연결 근거를 바꾸지 않는다 — 제안만 확인 표시에', () => {
+        const store = memoryStore([master(A)])
+        const r = L.linkGroup([rec({ farmerId: A, farmerBasis: 'applicant', producerName: '박생산' })],
+            opts({ sampleType: '잔류농약', store }))
+        const [x] = saved(r.records)
+        expect(r).toMatchObject({ status: 'linked', reason: 'keep', farmerId: A, review: ['basis-changed'] })
+        expect(x).toMatchObject({ farmerId: A, farmerBasis: 'applicant',
+            farmerReview: { reasons: ['basis-changed'], proposedBasis: 'producer' } })
+        expect(store.writes).toBe(0)
+        expect(store.data[0].basis).toBe('applicant')
+    })
+
+    it('M3 반대 방향(생산자 → 신청인)도 근거를 바꾸지 않는다, 되돌리면 basis-changed는 사라진다', () => {
+        const P = master('FM-PPPPP-PPPPP', { basis: 'producer', name: '박생산', phoneDigits: '', applicantType: null })
+        const store = memoryStore([P])
+        const base = { farmerId: P.id, farmerBasis: 'producer' }
+        const moved = L.linkGroup([rec({ ...base, producerName: '' })], opts({ sampleType: '잔류농약', store }))
+        expect(moved.records[0].farmerBasis).toBe('producer')
+        expect(moved.records[0].farmerReview).toMatchObject({ reasons: ['basis-changed'], proposedBasis: 'applicant' })
+        const back = L.linkGroup(saved(moved.records).map((x) => ({ ...x, producerName: '박생산' })), opts({ sampleType: '잔류농약', store }))
+        expect(back.review).toEqual(['producer-name', 'existing-id-differs'])
+        expect('proposedBasis' in back.records[0].farmerReview).toBe(false)
+    })
+
+    it('ID가 없는 레코드에 남은 연결 확인 사유도 새 연결에서 지우지 않는다(상태성 사유는 지운다)', () => {
+        const o = opts({ store: memoryStore([master(A, { applicantType: null })]) })
+        const r = L.linkGroup([rec({ farmerReview: { reasons: ['no-match', 'master-corrupt'], candidateIds: ['FM-BBBBB-BBBBB'] } })], o)
+        expect(r).toMatchObject({ status: 'linked', reason: 'exact', farmerId: A, review: ['no-match'] })
+        expect(r.records[0].farmerReview).toEqual({ reasons: ['no-match'], candidateIds: ['FM-BBBBB-BBBBB', A] })
+    })
+
+    it('m4 다시 읽을 수 없는 now는 어떤 그룹도 처리하기 전에 TypeError, 저장소 미사용', () => {
+        for (const now of [Date.UTC(10000, 0, 1), 8.64e15 + 1, -8.64e15 - 1]) {
+            const o = opts({ now })
+            expect(() => L.linkGroups([[rec()], [rec()]], o)).toThrow(TypeError)
+            expect([o.store.reads, o.store.writes]).toEqual([0, 0])
+        }
+    })
+
+    it('m4 경계 안 now로 만든 마스터는 다음 호출이 손상으로 보지 않는다', () => {
+        const o = opts({ now: Date.UTC(9999, 11, 31, 23, 59, 59, 999) })
+        L.linkGroup([rec()], o)
+        expect(L.linkGroup([rec()], o)).toMatchObject({ status: 'linked', created: false })
+    })
+
+    it('m5 허용 밖 제외 사유는 정상 제외로 승격되지 않는다', () => {
+        const r = L.linkGroup([rec({ farmerExcluded: { reason: 'SYNTHETIC_PRIVATE_SENTINEL' } })], opts())
+        expect(r.status).toBe('skipped')
+        expect(r.reason).toBe('group-excluded-invalid')
     })
 })
 
@@ -440,11 +603,16 @@ describe('비정상 입력·옵션은 던진다', () => {
         ['year 문자열', { ...opts(), year: '2027' }],
         ['device 없음', { ...opts(), device: '' }],
         ['now NaN', { ...opts(), now: NaN }],
+        ['now 문자열', { ...opts(), now: String(NOW) }],
+        ['now 소수 ms', { ...opts(), now: NOW + 0.5 }],
+        ['now 5자리 연도 (m4)', { ...opts(), now: Date.UTC(10000, 0, 1) }],
+        ['now Date 범위 밖 (m4)', { ...opts(), now: 8.64e15 + 1 }],
         ['store 모양 오류', { ...opts(), store: { read: () => [] } }],
         ['randomBytes 함수 아님', { ...opts(), randomBytes: 1 }],
         ['logger.warn 없음', { ...opts(), logger: {} }]
     ])('%s', (_label, o) => {
         expect(() => L.linkGroup([rec()], o)).toThrow(TypeError)
+        if (o && o.store && 'writes' in o.store) expect([o.store.reads, o.store.writes]).toEqual([0, 0])
     })
 
     it.each([

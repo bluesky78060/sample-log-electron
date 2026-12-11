@@ -153,12 +153,13 @@
 
         const decision = decide(l, type, pool, mode);
         if (existing === undefined) return decision;
-        // 이미 붙은 ID는 바꾸지 않는다. 판정이 다르면 직원 확인만 요청한다(§3.6.3 5항)
+        // 이미 붙은 ID는 바꾸지 않는다. 판정이 다르면 직원 확인만 요청한다(§3.6.3 5항).
+        // 같은 ID여도 판정 자체의 확인 필요(구분 모름 등)는 지우지 않는다
         return {
             ...decision,
             action: 'keep',
             farmerId: existing,
-            needsReview: decision.farmerId !== existing
+            needsReview: decision.needsReview || decision.farmerId !== existing
         };
     }
 

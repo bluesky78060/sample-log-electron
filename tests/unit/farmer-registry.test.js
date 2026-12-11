@@ -280,6 +280,12 @@ describe('이미 붙은 ID는 바꾸지 않는다 (existingFarmerId)', () => {
         expect(d).toMatchObject({ action: 'keep', farmerId: 'FM-AAAAA-AAAAA', needsReview: true, reason: 'no-match' })
     })
 
+    it('판정과 같은 ID여도 판정이 확인 필요(구분 모름)면 keep에서도 확인 필요를 지우지 않는다', () => {
+        const d = R.decideFarmerLink(applicantLink(), null, [farmer('FM-AAAAA-AAAAA', { applicantType: '법인' })],
+            { mode: 'form', existingFarmerId: 'FM-AAAAA-AAAAA' })
+        expect(d).toMatchObject({ action: 'keep', farmerId: 'FM-AAAAA-AAAAA', needsReview: true, reason: 'applicant-type-unknown' })
+    })
+
     it('existingFarmerId 형식이 틀리면 오류', () => {
         expect(() => R.decideFarmerLink(applicantLink(), '개인', [], { mode: 'form', existingFarmerId: 'fm-aaaaa-aaaaa' }))
             .toThrow(TypeError)
