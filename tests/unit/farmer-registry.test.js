@@ -372,3 +372,166 @@ describe('비정상 입력은 조용히 통과시키지 않는다', () => {
         expect(farmers).toEqual(snapshot)
     })
 })
+
+describe('mode별 출력 표 — 계획서 §3.6.3 6항(가져오기는 정확 일치 1건만 자동)', () => {
+    const one = () => [farmer('FM-AAAAA-AAAAA')]
+    const two = () => [farmer('FM-BBBBB-BBBBB', { createdAt: D2 }), farmer('FM-AAAAA-AAAAA', { createdAt: D1 })]
+    const producerPool = () => [farmer('FM-PPPPP-PPPPP', { basis: 'producer', name: '박생산', phoneDigits: '' })]
+    it.each([
+        ['신청인 0건 폼', applicantLink(), [], FORM, 'new', 'no-match', false],
+        ['신청인 0건 가져오기', applicantLink(), [], IMPORT, 'new', 'no-match', true],
+        ['신청인 0건(다른 농가만 있음) 가져오기', applicantLink('이영희', '010-2222-3333'), one(), IMPORT, 'new', 'no-match', true],
+        ['신청인 1건 폼', applicantLink(), one(), FORM, 'reuse', 'exact', false],
+        ['신청인 1건 가져오기', applicantLink(), one(), IMPORT, 'reuse', 'exact', false],
+        ['신청인 2건 폼', applicantLink(), two(), FORM, 'reuse', 'exact-multiple', false],
+        ['신청인 2건 가져오기', applicantLink(), two(), IMPORT, 'new', 'exact-multiple', true],
+        ['생산자 후보 없음 폼', producerLink(), [], FORM, 'new', 'no-match', false],
+        ['생산자 후보 없음 가져오기', producerLink(), [], IMPORT, 'new', 'no-match', true],
+        ['생산자 후보 있음 폼', producerLink(), producerPool(), FORM, 'new', 'producer-name', true],
+        ['생산자 후보 있음 가져오기', producerLink(), producerPool(), IMPORT, 'new', 'producer-name', true]
+    ])('%s', (_d, link, farmers, opts, action, reason, needsReview) => {
+        const d = R.decideFarmerLink(link, '개인', farmers, opts)
+        expect(d).toMatchObject({ action, reason, needsReview })
+        if (action === 'new') expect(d.farmerId).toBeNull()
+    })
+
+    it('가져오기 0건이어도 이미 붙은 ID는 keep', () => {
+        const d = R.decideFarmerLink(applicantLink(), '개인', [], { mode: 'import', existingFarmerId: 'FM-AAAAA-AAAAA' })
+        expect(d).toMatchObject({ action: 'keep', farmerId: 'FM-AAAAA-AAAAA', reason: 'no-match', needsReview: true })
+    })
+})
+
+describe('현재 키와 별칭 키는 따로 다룬다', () => {
+    const alias = { name: '김철수', phoneDigits: '01012345678' }
+
+    it.each([
+        ['현재 전화 없음', { phoneDigits: '', aliases: [alias] }],
+        ['현재 이름·전화 없음', { name: '', phoneDigits: '', aliases: [alias] }],
+        ['빈 별칭 객체', { aliases: [{}] }],
+        ['전화 없는 별칭', { aliases: [{ name: '김철수', phoneDigits: '' }] }],
+        ['빈 슬롯 별칭', { aliases: [alias, , alias] }] // eslint-disable-line no-sparse-arrays
+    ])('%s → TypeError', (_d, over) => {
+        const f = farmer('FM-AAAAA-AAAAA', over)
+        expect(() => R.decideFarmerLink(applicantLink(), '개인', [f], FORM)).toThrow(TypeError)
+        expect(() => R.findDuplicateFarmers([f])).toThrow(TypeError)
+    })
+
+    it('생산자 농가의 이름 없는 별칭 → TypeError', () => {
+        const p = farmer('FM-PPPPP-PPPPP', { basis: 'producer', name: '박생산', phoneDigits: '', aliases: [{ name: ' ' }] })
+        expect(() => R.decideFarmerLink(producerLink(), null, [p], FORM)).toThrow(TypeError)
+    })
+
+    it('별칭만 겹치는 두 농가는 현재 키 중복으로 묶지 않고, 조회 때 duplicates로만 보인다', () => {
+        const a = farmer('FM-AAAAA-AAAAA', { phoneDigits: '01099990000', aliases: [alias], createdAt: D1 })
+        const b = farmer('FM-BBBBB-BBBBB', { createdAt: D2 })
+        expect(R.findDuplicateFarmers([a, b])).toEqual([])
+        const d = R.decideFarmerLink(applicantLink(), '개인', [b, a], FORM)
+        expect(d).toMatchObject({ farmerId: 'FM-AAAAA-AAAAA', duplicates: ['FM-AAAAA-AAAAA', 'FM-BBBBB-BBBBB'] })
+        expect(d.candidates.map((c) => c.match)).toEqual(['alias', 'key'])
+    })
+
+    it('자기 자신을 별칭으로 둬도 유한하고 후보는 하나', () => {
+        const f = farmer('FM-AAAAA-AAAAA')
+        f.aliases = [f, f]
+        const d = R.decideFarmerLink(applicantLink(), '개인', [f], FORM)
+        expect(d).toMatchObject({ action: 'reuse', reason: 'exact' })
+        expect(d.candidates).toHaveLength(1)
+    })
+})
+
+describe('마스터 배열의 모든 칸을 검사한다', () => {
+    /* eslint-disable no-sparse-arrays */
+    it.each([
+        ['길이만 있는 배열', Array(2)],
+        ['[null]', [null]],
+        ['처음 빈 슬롯', [, farmer('FM-AAAAA-AAAAA')]],
+        ['중간 빈 슬롯', [farmer('FM-AAAAA-AAAAA'), , farmer('FM-BBBBB-BBBBB')]],
+        ['끝 빈 슬롯', [farmer('FM-AAAAA-AAAAA'), ,]]
+    ])('%s → TypeError', (_d, farmers) => {
+        expect(() => R.decideFarmerLink(applicantLink(), '개인', farmers, FORM)).toThrow(TypeError)
+        expect(() => R.findDuplicateFarmers(farmers)).toThrow(TypeError)
+    })
+    /* eslint-enable no-sparse-arrays */
+})
+
+describe('createdAt 달력 검증 — FarmerId.classifyEntryEra와 같은 규칙', () => {
+    it.each(['2027-02-29T00:00:00Z', '2027-02-30T00:00:00Z', '2027-04-31T00:00:00+09:00', ' 2027-01-02T00:00:00Z'])(
+        '%j → TypeError', (createdAt) => {
+            expect(() => R.decideFarmerLink(applicantLink(), '개인', [farmer('FM-AAAAA-AAAAA', { createdAt })], FORM))
+                .toThrow(TypeError)
+        })
+
+    it('달력에 없는 날은 classifyEntryEra도 invalid', () => {
+        expect(F.classifyEntryEra('2027-02-29T00:00:00Z')).toBe('invalid')
+        expect(F.entryTimeMs('2027-02-30T00:00:00Z')).toBeNaN()
+    })
+
+    it.each([
+        ['윤일', '2028-02-29T00:00:00Z', Date.UTC(2028, 1, 29)],
+        ['오프셋', '2027-01-01T09:00:00+09:00', Date.UTC(2027, 0, 1)],
+        ['0050년', '0050-01-01T00:00:00Z', -60589296000000],
+        ['toISOString 값', new Date(Date.UTC(2027, 5, 1, 3, 4, 5, 6)).toISOString(), Date.UTC(2027, 5, 1, 3, 4, 5, 6)]
+    ])('정상 값 유지 — %s', (_d, createdAt, ms) => {
+        expect(F.entryTimeMs(createdAt)).toBe(ms)
+        const d = R.decideFarmerLink(applicantLink(), '개인',
+            [farmer('FM-BBBBB-BBBBB', { createdAt: ms + 1 }), farmer('FM-AAAAA-AAAAA', { createdAt })], FORM)
+        expect(d.farmerId).toBe('FM-AAAAA-AAAAA')
+    })
+
+    it('같은 순간을 다른 오프셋으로 적으면 ID 사전순', () => {
+        const a = farmer('FM-AAAAA-AAAAA', { createdAt: '2027-01-01T09:00:00+09:00' })
+        const b = farmer('FM-BBBBB-BBBBB', { createdAt: '2027-01-01T00:00:00Z' })
+        for (const pool of [[a, b], [b, a]]) expect(R.decideFarmerLink(applicantLink(), '개인', pool, FORM).farmerId).toBe(a.id)
+    })
+
+    it('epoch 경계·소수 값은 결정적, 범위 밖은 TypeError', () => {
+        for (const [older, newer] of [[-8.64e15, 8.64e15], [-0.5, 0.5], [0, Number.MIN_VALUE]]) {
+            const a = farmer('FM-BBBBB-BBBBB', { createdAt: older })
+            const b = farmer('FM-AAAAA-AAAAA', { createdAt: newer })
+            expect(R.decideFarmerLink(applicantLink(), '개인', [b, a], FORM).farmerId).toBe(a.id)
+        }
+        for (const t of [Infinity, -Infinity, 8.64e15 + 1, -8.64e15 - 1]) {
+            expect(() => R.findDuplicateFarmers([farmer('FM-AAAAA-AAAAA', { createdAt: t })])).toThrow(TypeError)
+        }
+    })
+})
+
+describe('link는 resolveFarmerLink가 만든 정규형만 받는다', () => {
+    it.each([
+        ['공백 키', { basis: 'applicant', key: '   ', autoReuse: true }],
+        ['구분자 없는 키', { basis: 'applicant', key: '김철수', autoReuse: true }],
+        ['하이픈 전화', { basis: 'applicant', key: '김철수|010-1234-5678', autoReuse: true }],
+        ['앞 공백 이름', { basis: 'applicant', key: ' 김철수|01012345678', autoReuse: true }],
+        ['전화 없음', { basis: 'applicant', key: '김철수|', autoReuse: true }],
+        ['생산자 앞 공백', { basis: 'producer', key: ' 박생산', autoReuse: false }],
+        ['생산자 연속 공백', { basis: 'producer', key: '박  생산', autoReuse: false }]
+    ])('%s → TypeError', (_d, link) => {
+        expect(() => R.decideFarmerLink(link, '개인', [], FORM)).toThrow(TypeError)
+    })
+
+    it('이름에 |가 있어도 resolveFarmerLink 결과는 받는다', () => {
+        const link = applicantLink('김|철수', '010-1234-5678')
+        expect(R.decideFarmerLink(link, '개인', [], FORM).reason).toBe('no-match')
+    })
+})
+
+describe('병합 표시·동결 입력', () => {
+    it('자기·상호 mergedInto는 따라가지 않고 TypeError', () => {
+        for (const pool of [
+            [farmer('FM-AAAAA-AAAAA', { mergedInto: 'FM-AAAAA-AAAAA' })],
+            [farmer('FM-AAAAA-AAAAA', { mergedInto: 'FM-BBBBB-BBBBB' }), farmer('FM-BBBBB-BBBBB', { mergedInto: 'FM-AAAAA-AAAAA' })]
+        ]) expect(() => R.findDuplicateFarmers(pool)).toThrow(TypeError)
+    })
+
+    it('동결된 입력을 바꾸지 않는다', () => {
+        const oldAlias = Object.freeze({ name: '김철수', phoneDigits: '01000000002' })
+        const f = Object.freeze(farmer('FM-AAAAA-AAAAA', { aliases: Object.freeze([oldAlias]) }))
+        const pool = Object.freeze([f])
+        expect(R.decideFarmerLink(Object.freeze(applicantLink()), '개인', pool, FORM).action).toBe('reuse')
+        expect(R.findDuplicateFarmers(pool)).toEqual([])
+        const out = R.addAlias(f, '김철수', '01000000003')
+        expect(out).not.toBe(f)
+        expect(f.aliases).toEqual([oldAlias])
+        expect(out.aliases).toHaveLength(2)
+    })
+})

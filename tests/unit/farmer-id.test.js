@@ -464,3 +464,28 @@ describe('classifyEntryEra — Q17 createdAt 경계 (KST 자정)', () => {
         expect(F.classifyEntryEra(input)).toBe('invalid')
     })
 })
+
+describe('entryTimeMs — classifyEntryEra와 같은 시각 해석', () => {
+    let F
+    beforeAll(async () => {
+        await import('../../src/shared/farmer-id.js')
+        F = window.FarmerId
+    })
+
+    it.each([
+        ['2027-01-01T00:00:00+09:00', Date.UTC(2026, 11, 31, 15)],
+        ['2028-02-29T12:00:00Z', Date.UTC(2028, 1, 29, 12)],
+        [1000, 1000]
+    ])('%j → %d', (v, ms) => {
+        expect(F.entryTimeMs(v)).toBe(ms)
+    })
+
+    it.each(['2027-02-29T00:00:00Z', '2027-13-01T00:00:00Z', '2027-01-01T00:00:00', ' 2027-01-01T00:00:00Z', NaN, 8.64e15 + 1, null])(
+        '%j → NaN', (v) => {
+            expect(F.entryTimeMs(v)).toBeNaN()
+        })
+
+    it('classifyEntryEra는 앞뒤 공백을 걷어 같은 해석을 쓴다', () => {
+        expect(F.classifyEntryEra(' 2027-01-01T00:00:00+09:00 ')).toBe('new')
+    })
+})

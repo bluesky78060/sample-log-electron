@@ -205,11 +205,21 @@
      * @returns {'new' | 'before' | 'invalid'}
      */
     function classifyEntryEra(createdAt) {
-        let ms = NaN;
-        if (typeof createdAt === 'number') ms = createdAt;
-        else if (typeof createdAt === 'string') ms = parseIsoWithOffset(createdAt.trim());
-        if (!Number.isFinite(ms) || Math.abs(ms) > MAX_EPOCH_MS) return 'invalid';
+        const ms = entryTimeMs(typeof createdAt === 'string' ? createdAt.trim() : createdAt);
+        if (Number.isNaN(ms)) return 'invalid';
         return ms >= FARMER_ID_START_MS ? 'new' : 'before';
+    }
+
+    /**
+     * classifyEntryEra와 같은 규칙으로 시각을 읽는다(앞뒤 공백은 받지 않는다).
+     * @param {unknown} value epoch ms 또는 오프셋(Z/±hh:mm)이 있는 ISO 문자열
+     * @returns {number} 해석할 수 없거나 Date 범위 밖이면 NaN
+     */
+    function entryTimeMs(value) {
+        let ms = NaN;
+        if (typeof value === 'number') ms = value;
+        else if (typeof value === 'string') ms = parseIsoWithOffset(value);
+        return Number.isFinite(ms) && Math.abs(ms) <= MAX_EPOCH_MS ? ms : NaN;
     }
 
     window.FarmerId = {
@@ -225,6 +235,7 @@
         normalizePhone,
         applicantKey,
         resolveFarmerLink,
-        classifyEntryEra
+        classifyEntryEra,
+        entryTimeMs
     };
 })();

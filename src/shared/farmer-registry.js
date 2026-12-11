@@ -13,8 +13,6 @@
     const BASES = ['applicant', 'producer'];
     const APPLICANT_TYPES = ['개인', '법인'];
     const MODES = ['form', 'import'];
-    const MAX_EPOCH_MS = 8.64e15;
-    const ISO_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
     function farmerId() {
         const F = window.FarmerId;
@@ -31,23 +29,31 @@
 
     /** @param {unknown} v @param {string} id @returns {number} */
     function createdAtMs(v, id) {
-        let ms = NaN;
-        if (typeof v === 'number') ms = v;
-        else if (typeof v === 'string' && ISO_WITH_OFFSET.test(v)) ms = Date.parse(v);
-        if (!Number.isFinite(ms) || Math.abs(ms) > MAX_EPOCH_MS) {
-            throw new TypeError(`FarmerRegistry: ${id}의 createdAt을 해석할 수 없습니다`);
-        }
+        const ms = farmerId().entryTimeMs(v);
+        if (Number.isNaN(ms)) throw new TypeError(`FarmerRegistry: ${id}의 createdAt을 해석할 수 없습니다`);
         return ms;
     }
 
     /**
-     * @typedef {Object} FarmerEntry
-     * @property {string} id
-     * @property {'applicant' | 'producer'} basis
-     * @property {string[]} keys 현재 키가 [0], 별칭 키가 뒤
-     * @property {string[]} names 정규화한 현재 이름·별칭 이름
-     * @property {'개인' | '법인' | null} applicantType
-     * @property {number} createdMs
+     * 배열의 모든 칸을 돈다 — map·filter는 빈 슬롯을 건너뛰어 불량 입력이 빈 목록처럼 보인다
+     * @template T @param {unknown[]} list @param {(v: unknown, i: number) => T} fn @returns {T[]}
+     */
+    function everySlot(list, fn) {
+        const out = [];
+        for (let i = 0; i < list.length; i++) out.push(fn(list[i], i));
+        return out;
+    }
+
+    /** @param {any} F @param {string} basis @param {any} p @returns {string | null} */
+    function personKey(F, basis, p) {
+        if (!p || typeof p !== 'object') return null;
+        return basis === 'producer' ? (F.normalizeName(p.name) || null) : F.applicantKey(p.name, p.phoneDigits);
+    }
+
+    /**
+     * @typedef {{ id: string, basis: 'applicant' | 'producer', key: string, aliasKeys: string[],
+     *   names: string[], applicantType: '개인' | '법인' | null, createdMs: number }} FarmerEntry
+     *   key는 현재 이름·전화의 키, aliasKeys는 별칭마다 하나. 별칭을 현재 키로 쓰지 않는다
      */
 
     /** @param {unknown} list @returns {FarmerEntry[]} */
@@ -55,7 +61,8 @@
         if (!Array.isArray(list)) throw new TypeError('FarmerRegistry: farmers는 배열이어야 합니다');
         const F = farmerId();
         const seen = new Set();
-        return list.map((f, i) => {
+        return everySlot(list, (raw, i) => {
+            const f = /** @type {any} */ (raw);
             if (!f || typeof f !== 'object') throw new TypeError(`FarmerRegistry: farmers[${i}]가 객체가 아닙니다`);
             if (!F.isValidFarmerId(f.id)) throw new TypeError(`FarmerRegistry: farmers[${i}].id 형식 오류`);
             // 같은 ID 두 건은 ID 충돌 격리(§3.5) 대상이다 — 1c가 정할 때까지 하나로 합치지 않는다
@@ -68,22 +75,19 @@
             if (f.aliases !== undefined && !Array.isArray(f.aliases)) {
                 throw new TypeError(`FarmerRegistry: ${f.id}의 aliases가 배열이 아닙니다`);
             }
-            const people = [{ name: f.name, phoneDigits: f.phoneDigits }, ...(f.aliases || [])];
-            const keys = [];
-            const names = [];
-            for (const p of people) {
-                if (!p || typeof p !== 'object') throw new TypeError(`FarmerRegistry: ${f.id}의 별칭 형식 오류`);
-                const name = F.normalizeName(p.name);
-                const key = f.basis === 'producer' ? name : F.applicantKey(p.name, p.phoneDigits);
-                if (key) keys.push(key);
-                if (name) names.push(name);
-            }
-            if (keys.length === 0) throw new TypeError(`FarmerRegistry: ${f.id}에서 키를 만들 수 없습니다`);
+            const key = personKey(F, f.basis, f);
+            if (!key) throw new TypeError(`FarmerRegistry: ${f.id}의 현재 이름·전화로 키를 만들 수 없습니다`);
+            const aliases = everySlot(f.aliases || [], (a, j) => {
+                const aliasKey = personKey(F, f.basis, a);
+                if (!aliasKey) throw new TypeError(`FarmerRegistry: ${f.id}의 aliases[${j}]로 키를 만들 수 없습니다`);
+                return { key: aliasKey, name: F.normalizeName(/** @type {any} */ (a).name) };
+            });
             return {
                 id: f.id,
                 basis: f.basis,
-                keys,
-                names,
+                key,
+                aliasKeys: aliases.map((a) => a.key),
+                names: [F.normalizeName(f.name), ...aliases.map((a) => a.name)],
                 applicantType: normalizeApplicantType(f.applicantType),
                 createdMs: createdAtMs(f.createdAt, f.id)
             };
@@ -106,27 +110,24 @@
             || !(l.key === null || (typeof l.key === 'string' && l.key !== ''))) {
             throw new TypeError('FarmerRegistry: link는 FarmerId.resolveFarmerLink 결과여야 합니다');
         }
-        // resolveFarmerLink가 만들 수 없는 조합은 받지 않는다 — 생산자는 키가 있고 자동 재사용이 없다
-        const consistent = l.basis === 'applicant' ? l.autoReuse === (l.key !== null) : (!l.autoReuse && l.key !== null);
+        // resolveFarmerLink가 만들 수 없는 값은 받지 않는다 — 키도 정규형이어야 한다
+        const F = farmerId();
+        const cut = l.key === null ? -1 : l.key.lastIndexOf('|');
+        const consistent = l.basis === 'applicant'
+            ? l.autoReuse === (l.key !== null)
+                && (l.key === null || F.applicantKey(l.key.slice(0, cut), l.key.slice(cut + 1)) === l.key)
+            : !l.autoReuse && l.key !== null && F.normalizeName(l.key) === l.key;
         if (!consistent) throw new TypeError('FarmerRegistry: link의 basis·key·autoReuse 조합이 맞지 않습니다');
         return /** @type {{ basis: 'applicant' | 'producer', key: string | null, autoReuse: boolean }} */ (l);
     }
 
     /**
-     * @typedef {Object} Candidate
-     * @property {string} id
-     * @property {'key' | 'alias' | 'name'} match
-     * @property {'same' | 'different' | 'unknown' | null} applicantType 생산자 기준이면 null
-     */
-
-    /**
-     * @typedef {Object} LinkDecision
-     * @property {'reuse' | 'new' | 'keep'} action
-     * @property {string | null} farmerId reuse면 고른 ID, keep이면 기존 ID, new면 null(새 ID는 호출자가 만든다)
-     * @property {boolean} needsReview
-     * @property {string} reason
-     * @property {Candidate[]} candidates
-     * @property {string[]} duplicates 같은 basis·키로 재사용 가능한 농가가 2건 이상일 때 전부(§3.6.5 보고)
+     * @typedef {{ id: string, match: 'key' | 'alias' | 'name',
+     *   applicantType: 'same' | 'different' | 'unknown' | null }} Candidate 생산자 기준이면 applicantType은 null
+     * @typedef {{ action: 'reuse' | 'new' | 'keep', farmerId: string | null, needsReview: boolean,
+     *   reason: string, candidates: Candidate[], duplicates: string[] }} LinkDecision
+     *   farmerId: reuse면 고른 ID, keep이면 기존 ID, new면 null(새 ID는 호출자가 만든다).
+     *   duplicates: 재사용 가능한 정확 일치가 2건 이상일 때 전부(§3.6.5 보고)
      */
 
     /**
@@ -185,10 +186,11 @@
 
         if (l.key === null) return result('new', 'no-key', true, []);
 
-        const exact = pool.filter((f) => f.keys.includes(/** @type {string} */ (l.key)));
+        const exact = pool.filter((f) => f.key === l.key || f.aliasKeys.includes(/** @type {string} */ (l.key)));
+        /** @param {FarmerEntry} f @returns {Candidate} */
         const asCandidate = (f) => ({
             id: f.id,
-            match: /** @type {Candidate['match']} */ (f.keys[0] === l.key ? 'key' : 'alias'),
+            match: f.key === l.key ? 'key' : 'alias',
             applicantType: typeMatch(f)
         });
 
@@ -215,7 +217,8 @@
                     sameName.map((f) => ({ id: f.id, match: /** @type {'name'} */ ('name'), applicantType: typeMatch(f) })));
             }
         }
-        return result('new', 'no-match', false, []);
+        // 가져오기는 화면 선택이 없어 새 ID도 직원 확인 대상이다(§3.6.3 6항)
+        return result('new', 'no-match', mode === 'import', []);
     }
 
     /**
@@ -234,7 +237,7 @@
         const F = farmerId();
         const key = entry.basis === 'producer' ? F.normalizeName(name) : F.applicantKey(name, phone);
         if (!key) throw new TypeError('FarmerRegistry: 별칭으로 쓸 이름·번호가 없습니다');
-        if (entry.keys.includes(key)) return farmer;
+        if (entry.key === key || entry.aliasKeys.includes(key)) return farmer;
         const alias = {
             name: F.normalizeName(name),
             phoneDigits: entry.basis === 'producer' ? '' : F.normalizePhone(phone),
@@ -245,14 +248,15 @@
 
     /**
      * 같은 basis·같은 현재 키의 농가가 2건 이상인 묶음(§3.6.5 「중복 농가 후보」). 병합하지 않는다.
+     * 별칭 키만 겹치는 농가는 묶지 않는다 — 조회 때 decideFarmerLink의 duplicates로만 드러난다.
      * @param {unknown} farmers
-     * @returns {string[][]} 묶음마다 byAge 순 ID. 묶음끼리는 첫 ID 순
+     * @returns {string[][]} 묶음마다 byAge 순 ID. 묶음끼리는 각 묶음 첫 원소의 byAge 순
      */
     function findDuplicateFarmers(farmers) {
         /** @type {Map<string, FarmerEntry[]>} */
         const groups = new Map();
         for (const f of readFarmers(farmers)) {
-            const k = `${f.basis}\u0000${f.keys[0]}`;
+            const k = `${f.basis}\u0000${f.key}`;
             const g = groups.get(k);
             if (g) g.push(f); else groups.set(k, [f]);
         }
