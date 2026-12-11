@@ -82,6 +82,18 @@ function normalizeDataIds(data) {
 }
 
 /**
+ * merge: true는 로컬에서 지운 필드를 클라우드에 남긴다 — 정리된 농가 확인 표시를 명시적으로 지운다 (SAMPL-1-190).
+ * 규칙은 FarmerFormLink.cloudDeleteFields. 모듈이 없는 화면(분석결과 등)은 지우지 않는다
+ * @param {Object} data
+ */
+function farmerFieldDeletes(data) {
+    const fields = window.FarmerFormLink?.cloudDeleteFields?.(data) || [];
+    const out = {};
+    fields.forEach((f) => { out[f] = firebase.firestore.FieldValue.delete(); });
+    return out;
+}
+
+/**
  * 단일 문서 저장/업데이트 (compat 버전)
  * @param {string} sampleType - 시료 타입
  * @param {number} year - 연도
@@ -102,6 +114,7 @@ async function saveDocument(sampleType, year, docId, data) {
 
         await db.collection(collectionName).doc(docId).set({
             ...data,
+            ...farmerFieldDeletes(data),
             updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
             syncedAt: firebase.firestore.FieldValue.serverTimestamp()
         }, { merge: true });
@@ -318,6 +331,7 @@ async function batchSave(sampleType, year, documents) {
                 const docRef = db.collection(collectionName).doc(docId);
                 const saveData = {
                     ...docData,
+                    ...farmerFieldDeletes(docData),
                     id: docId, // 문자열 ID 저장
                     updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
                     syncedAt: firebase.firestore.FieldValue.serverTimestamp()

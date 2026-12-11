@@ -60,6 +60,8 @@ declare global {
     var FarmerRegistry: any;
     /** 농가 연결 서비스 + 로컬 농가 마스터 (SAMPL-1-189) */
     var FarmerLink: any;
+    /** 폼 저장 경로의 농가 연결 접착층 (SAMPL-1-190) */
+    var FarmerFormLink: any;
     var compostManager: any;
     var pesticideManager: any;
     var heuktoramManager: any;
@@ -96,6 +98,8 @@ declare global {
         FarmerRegistry: any;
         /** 농가 연결 서비스 + 로컬 농가 마스터 (SAMPL-1-189) */
         FarmerLink: any;
+        /** 폼 저장 경로의 농가 연결 접착층 (SAMPL-1-190) */
+        FarmerFormLink: any;
         PreviewTable: any;
         waterManager: any;
         compostManager: any;
