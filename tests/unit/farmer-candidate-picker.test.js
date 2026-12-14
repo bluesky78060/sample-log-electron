@@ -100,8 +100,8 @@ describe('buildCandidateViews', () => {
 })
 
 /** pick을 열고 DOM을 돌려준다 */
-function openPicker(master, { reason = 'name-only', ids = [ID_A], readRecords = () => [] } = {}) {
-    const p = P.pick({ current: { reason, candidateIds: ids, basis: 'applicant' } },
+function openPicker(master, { reason = 'name-only', ids = [ID_A], readRecords = () => [], action, autoId, typeRelations } = {}) {
+    const p = P.pick({ current: { reason, candidateIds: ids, basis: 'applicant', action, autoId, typeRelations } },
         { basis: 'applicant', readMaster: () => master, readRecords, returnFocus: document.getElementById('submit') })
     const root = document.querySelector('[role="dialog"]')
     return { p, root }
@@ -109,10 +109,10 @@ function openPicker(master, { reason = 'name-only', ids = [ID_A], readRecords = 
 const key = (el, k, extra = {}) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, ...extra }))
 
 describe('화면', () => {
-    it('화면 후보 0건이면 모달 없이 새 농가 미확인', async () => {
+    it('화면 후보 0건이면 모달 없이 auto 미확인(직원 결정 없음)', async () => {
         const { p, root } = openPicker([])
         expect(root).toBeNull()
-        await expect(p).resolves.toEqual({ choice: 'new', confirmed: false })
+        await expect(p).resolves.toEqual({ choice: 'auto', confirmed: false })
     })
 
     it('접근성 속성, 「새 농가」 기본 선택·포커스', async () => {
@@ -147,13 +147,13 @@ describe('화면', () => {
         await expect(p).resolves.toEqual({ choice: ID_A, confirmed: true })
     })
 
-    it('Esc·바깥 = 새 농가 미확인, 돌아가기 = cancelled', async () => {
+    it('Esc·바깥 = auto 미확인, 돌아가기 = cancelled', async () => {
         let o = openPicker([farmer(ID_A)])
         key(o.root, 'Escape')
-        await expect(o.p).resolves.toEqual({ choice: 'new', confirmed: false })
+        await expect(o.p).resolves.toEqual({ choice: 'auto', confirmed: false })
         o = openPicker([farmer(ID_A)])
         o.root.querySelector('.modal-overlay').click()
-        await expect(o.p).resolves.toEqual({ choice: 'new', confirmed: false })
+        await expect(o.p).resolves.toEqual({ choice: 'auto', confirmed: false })
         o = openPicker([farmer(ID_A)])
         o.root.querySelector('.btn-cancel').click()
         await expect(o.p).resolves.toEqual({ cancelled: true })
@@ -211,19 +211,113 @@ describe('화면', () => {
         const { p, root } = openPicker([farmer(ID_A)])
         root.remove = () => { throw new Error('boom') }
         key(root, 'Escape')
-        await expect(p).resolves.toEqual({ choice: 'new', confirmed: false })
+        await expect(p).resolves.toEqual({ choice: 'auto', confirmed: false })
     })
 
-    it('내부 예외(마스터 읽기 실패) → 새 농가 미확인 + failed, reject하지 않는다', async () => {
+    it('내부 예외(마스터 읽기 실패) → auto 미확인 + failed, reject하지 않는다', async () => {
         const p = P.pick({ current: { reason: 'name-only', candidateIds: [ID_A], basis: 'applicant' } },
             { basis: 'applicant', readMaster: () => { throw new Error('x') }, readRecords: () => [] })
-        await expect(p).resolves.toEqual({ choice: 'new', confirmed: false, failed: true })
+        await expect(p).resolves.toEqual({ choice: 'auto', confirmed: false, failed: true })
     })
 
     it('렌더 예외 → failed', async () => {
         const doc = { createElement: () => { throw new Error('render') }, body: document.body }
         const p = P.pick({ current: { reason: 'name-only', candidateIds: [ID_A], basis: 'applicant' } },
             { basis: 'applicant', readMaster: () => [farmer(ID_A)], readRecords: () => [], document: doc })
-        await expect(p).resolves.toEqual({ choice: 'new', confirmed: false, failed: true })
+        await expect(p).resolves.toEqual({ choice: 'auto', confirmed: false, failed: true })
+    })
+})
+
+describe('M1b — 자동 재사용 화면((b) 구분 모름·(c) 정확 일치 여럿)', () => {
+    const multi = (over = {}) => openPicker([farmer(ID_B), farmer(ID_A)], { reason: 'exact-multiple', ids: [ID_B, ID_A],
+        action: 'reuse', autoId: ID_A, typeRelations: { [ID_A]: 'same', [ID_B]: 'same' }, ...over })
+    const checked = (root) => root.querySelector('input[type="radio"]:checked')
+
+    it('자동 농가가 처음 선택·포커스, 목록 맨 위, 태그는 그 항목에만, 버튼은 「묶어서 저장」', async () => {
+        const { p, root } = multi()
+        const radios = [...root.querySelectorAll('input[type="radio"]')]
+        expect(radios.map((r) => r.value)).toEqual([ID_A, ID_B, 'new'])
+        expect(checked(root).value).toBe(ID_A)
+        expect(document.activeElement).toBe(radios[0])
+        const labels = radios.map((r) => r.closest('label').textContent)
+        expect(labels.filter((t) => t.includes('자동 연결 · 가장 먼저 등록'))).toHaveLength(1)
+        expect(labels[0]).toContain('자동 연결 · 가장 먼저 등록 (기본)')
+        expect(labels.filter((t) => t.includes('(기본)'))).toHaveLength(1)
+        expect(root.querySelector('.btn-confirm').textContent).toBe('선택한 농가에 묶어서 저장')
+        expect(root.textContent).toContain('가장 먼저 등록된 농가에 자동으로 연결했습니다')
+        key(root, 'Escape')
+        await p
+    })
+
+    it('Enter = 자동 농가 확인', async () => {
+        const { p, root } = multi()
+        key(checked(root), 'Enter')
+        await expect(p).resolves.toEqual({ choice: ID_A, confirmed: true })
+    })
+
+    it('Esc·바깥 = auto 미확인(새 농가가 아니다)', async () => {
+        let o = multi()
+        key(o.root, 'Escape')
+        await expect(o.p).resolves.toEqual({ choice: 'auto', confirmed: false })
+        o = multi()
+        o.root.querySelector('.modal-overlay').click()
+        await expect(o.p).resolves.toEqual({ choice: 'auto', confirmed: false })
+    })
+
+    it('다른 후보·「새 농가」 선택', async () => {
+        let o = multi()
+        let r = o.root.querySelector(`input[value="${ID_B}"]`)
+        r.checked = true
+        r.dispatchEvent(new Event('change', { bubbles: true }))
+        o.root.querySelector('.btn-confirm').click()
+        await expect(o.p).resolves.toEqual({ choice: ID_B, confirmed: true })
+        o = multi()
+        r = o.root.querySelector('input[value="new"]')
+        r.checked = true
+        r.dispatchEvent(new Event('change', { bubbles: true }))
+        expect(o.root.querySelector('.btn-confirm').textContent).toBe('새 농가로 저장')
+        o.root.querySelector('.btn-confirm').click()
+        await expect(o.p).resolves.toEqual({ choice: 'new', confirmed: true })
+    })
+
+    it('구분 모름: 구분 관계 표시(자동 = 구분 모름, 더 이른 다른 구분 = 구분 다름), 안내 문구', async () => {
+        const { p, root } = openPicker([farmer(ID_B, { applicantType: '법인' }), farmer(ID_A, { applicantType: null })],
+            { reason: 'applicant-type-unknown', ids: [ID_B, ID_A], action: 'reuse', autoId: ID_A,
+                typeRelations: { [ID_B]: 'different', [ID_A]: 'unknown' } })
+        const labels = [...root.querySelectorAll('label')].map((l) => l.textContent)
+        expect(labels[0]).toContain('자동 연결')
+        expect(labels[0]).toContain('구분 모름')
+        expect(labels[1]).toContain('구분 다름')
+        expect(root.textContent).toContain('개인/법인 구분을 확인하지 못해 자동으로 연결했습니다')
+        key(root, 'Escape')
+        await p
+    })
+
+    it('(c) 화면 후보가 1건으로 줄면 모달 없이 auto / (b)는 1건이면 띄운다', async () => {
+        const c = multi({})
+        key(c.root, 'Escape'); await c.p
+        document.body.innerHTML = '<button id="submit">저장</button>'
+        const o = openPicker([farmer(ID_A)], { reason: 'exact-multiple', ids: [ID_B, ID_A], action: 'reuse', autoId: ID_A })
+        expect(o.root).toBeNull()
+        await expect(o.p).resolves.toEqual({ choice: 'auto', confirmed: false })
+        const b = openPicker([farmer(ID_A, { applicantType: null })], { reason: 'applicant-type-unknown', ids: [ID_A],
+            action: 'reuse', autoId: ID_A })
+        expect(b.root).not.toBeNull()
+        key(b.root, 'Escape'); await b.p
+    })
+
+    it('자동 농가가 화면에 없으면 모달 없이 auto(기본을 새 농가로 띄우지 않는다)', async () => {
+        const o = openPicker([farmer(ID_B), farmer('FM-CCCCC-CCCCC')], { reason: 'exact-multiple',
+            ids: [ID_A, ID_B, 'FM-CCCCC-CCCCC'], action: 'reuse', autoId: ID_A })
+        expect(o.root).toBeNull()
+        await expect(o.p).resolves.toEqual({ choice: 'auto', confirmed: false })
+    })
+
+    it('(a) 화면은 그대로 새 농가가 처음 선택(회귀)', async () => {
+        const { p, root } = openPicker([farmer(ID_A)], { action: 'new', autoId: null })
+        expect(checked(root).value).toBe('new')
+        expect(root.textContent).not.toContain('자동 연결')
+        key(root, 'Escape')
+        await expect(p).resolves.toEqual({ choice: 'auto', confirmed: false })
     })
 })

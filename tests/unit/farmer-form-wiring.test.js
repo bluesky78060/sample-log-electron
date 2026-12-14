@@ -49,8 +49,8 @@ beforeEach(() => {
     vi.setSystemTime(NEW_AT)
     warnSpy = vi.spyOn(window.logger, 'warn')
     window.showToast = vi.fn()
-    // 후보 화면 기본 = Esc(새 농가 미확인). T3 시험은 바꿔 끼운다
-    window.FarmerCandidatePicker = { pick: vi.fn(async () => ({ choice: 'new', confirmed: false })) }
+    // 후보 화면 기본 = Esc(직원 결정 없음). T3 시험은 바꿔 끼운다
+    window.FarmerCandidatePicker = { pick: vi.fn(async () => ({ choice: 'auto', confirmed: false })) }
     for (const m of Object.values(managers)) prepare(m)
 })
 afterEach(() => {
@@ -498,7 +498,7 @@ describe('잔류농약 T3 — 후보 선택·별칭·대기 중 경쟁', () => {
     describe('N1 — 이름만 일치 후보의 구분 × 별칭 성공 × 시료 용량 초과', () => {
         it.each([
             ['same', '개인', 'exact', false],
-            ['unknown', null, 'applicant-type-unknown', false],
+            ['unknown', null, 'applicant-type-unknown', true], // M1b: 구분 모름도 모달
             ['different', '법인', 'applicant-type-mismatch', true]
         ])('%s: 별칭은 남고 시료는 없음·폼 보존, 재시도 판정·모달이 실제 registry와 같다', async (_, type, nextReason, modalAgain) => {
             setMaster([fm(A, { applicantType: type })])
@@ -777,6 +777,110 @@ describe('잔류농약 T3 — 후보 선택·별칭·대기 중 경쟁', () => {
         expect(P().sampleLogs).toEqual([])
         expect(toasts()).toEqual([`${window.FarmerFormLink.NOTICES.saveFailedOther} 저장소 접근 상태를 확인한 뒤 다시 저장해 주세요.`])
         expect(P().form.querySelector('[name="name"]').value).toBe('김철수')
+    })
+
+    describe('M1b — 구분 모름·정확 일치 여럿에도 모달, 기본 = 자동 연결 농가', () => {
+        const at = (d) => `2027-01-0${d}T00:00:00.000Z`
+        const exact = (id, over = {}) => fm(id, { phoneDigits: '01012345678', ...over })
+        const evOf = () => window.FarmerCandidatePicker.pick.mock.calls[0][0].current
+
+        describe('신청인 구분 모름', () => {
+            // 잔류농약 폼은 빈 구분을 '개인'으로 저장한다(collectCommonFormData) — 폼 쪽 구분 없음은 이 폼에서 생기지 않는다
+            it('마스터 구분 없음·폼 개인 → 모달, 자동 농가 기본', async () => {
+                setMaster([exact(A, { applicantType: null })])
+                const [r] = await register('pesticide', { producer: '', type: '' })
+                expect(window.FarmerCandidatePicker.pick).toHaveBeenCalledTimes(1)
+                expect(evOf()).toMatchObject({ reason: 'applicant-type-unknown', action: 'reuse', autoId: A })
+                expect(r.farmerId).toBe(A) // 기본 mock = Esc
+                expect(r.farmerReview).toEqual({ reasons: ['applicant-type-unknown'], candidateIds: [A] })
+            })
+            it('Enter(자동 농가 확인) → 같은 ID, 구분 모름 표시 제거(Q-a), 마스터 쓰기 없음', async () => {
+                setMaster([exact(A, { applicantType: null })])
+                answerWith({ choice: A, confirmed: true })
+                const setSpy = vi.spyOn(localStorage, 'setItem')
+                const [r] = await register('pesticide', { producer: '' })
+                expect(r.farmerId).toBe(A)
+                expect(r.farmerReview).toBeUndefined()
+                expect(farmersWrites(setSpy)).toBe(0)
+            })
+            it('「새 농가」 → 새 ID', async () => {
+                setMaster([exact(A, { applicantType: null })])
+                answerWith({ choice: 'new', confirmed: true })
+                const [r] = await register('pesticide', { producer: '' })
+                expect(r.farmerId).not.toBe(A)
+                expect(master()).toHaveLength(2)
+                expect(r.farmerReview).toBeUndefined()
+            })
+            it('다른 후보 선택 → 그 ID', async () => {
+                const X = 'FM-XXXXX-XXXXX'
+                setMaster([exact(X, { applicantType: '법인', createdAt: at(1) }), exact(A, { applicantType: null, createdAt: at(2) })])
+                answerWith({ choice: X, confirmed: true })
+                const [r] = await register('pesticide', { producer: '' })
+                expect(evOf()).toMatchObject({ autoId: A, candidateIds: [X, A] })
+                expect(r.farmerId).toBe(X)
+            })
+            it('picker 실패 → 자동 농가 + 확인 표시 + 「자동 연결된 농가로」 안내', async () => {
+                setMaster([exact(A, { applicantType: null })])
+                window.FarmerCandidatePicker = { pick: vi.fn(async () => { throw new Error('ui') }) }
+                const [r] = await register('pesticide', { producer: '' })
+                expect(r.farmerId).toBe(A)
+                expect(r.farmerReview.reasons).toEqual(['applicant-type-unknown'])
+                expect(toasts()).toContain(window.FarmerFormLink.NOTICES.uiFailedReuse)
+            })
+            it('기존 ID 수정은 구분 모름이어도 모달 없음', async () => {
+                setMaster([exact(A, { applicantType: null })])
+                const [r] = await register('pesticide', { producer: '' })
+                window.FarmerCandidatePicker.pick.mockClear()
+                await edit('pesticide', [r], { phone: '010-1234-5678', producer: '' })
+                expect(window.FarmerCandidatePicker.pick).not.toHaveBeenCalled()
+            })
+        })
+
+        describe('정확 일치 여럿(같은 구분 2건)', () => {
+            it.each([
+                ['createdAt이 다름 — 이른 쪽', [exact(B, { createdAt: at(3) }), exact(A, { createdAt: at(2) })]],
+                ['createdAt이 같음 — id 순', [exact(B, { createdAt: at(2) }), exact(A, { createdAt: at(2) })]]
+            ])('%s이 기본, Esc → 그 ID + exact-multiple 표시(Q-b)', async (_, list) => {
+                setMaster(list)
+                const [r] = await register('pesticide', { producer: '' })
+                expect(evOf()).toMatchObject({ reason: 'exact-multiple', autoId: A })
+                expect(r.farmerId).toBe(A)
+                expect(r.farmerReview).toEqual({ reasons: ['exact-multiple'], candidateIds: [A, B] })
+            })
+            it('다른 후보 B 선택 → B, 표시 없음', async () => {
+                setMaster([exact(B, { createdAt: at(3) }), exact(A, { createdAt: at(2) })])
+                answerWith({ choice: B, confirmed: true })
+                const [r] = await register('pesticide', { producer: '' })
+                expect(r.farmerId).toBe(B)
+                expect(r.farmerReview).toBeUndefined()
+            })
+            it('같은 신청인 재접수 → 모달이 다시 뜬다(Q-c, 별칭 없음)', async () => {
+                setMaster([exact(B, { createdAt: at(3) }), exact(A, { createdAt: at(2) })])
+                answerWith({ choice: A, confirmed: true })
+                await register('pesticide', { producer: '' })
+                await register('pesticide', { producer: '', no: '2' })
+                expect(window.FarmerCandidatePicker.pick).toHaveBeenCalledTimes(2)
+                expect(master().every((f) => f.aliases.length === 0)).toBe(true)
+            })
+        })
+
+        it('정확 일치 1건(구분 같음)은 모달 없음(회귀)', async () => {
+            setMaster([exact(A)])
+            const [r] = await register('pesticide', { producer: '' })
+            expect(window.FarmerCandidatePicker.pick).not.toHaveBeenCalled()
+            expect(r.farmerId).toBe(A)
+        })
+
+        it('2026 경계: 23:59:59.999 KST는 모달·필드 없음 / 2027-01-01 00:00 KST는 모달', async () => {
+            setMaster([exact(A, { applicantType: null })])
+            vi.setSystemTime(Date.UTC(2026, 11, 31, 14, 59, 59, 999))
+            const [before] = await register('pesticide', { producer: '' })
+            expect(farmerFields(before)).toEqual([])
+            expect(window.FarmerCandidatePicker.pick).not.toHaveBeenCalled()
+            vi.setSystemTime(Date.UTC(2026, 11, 31, 15, 0, 0))
+            await register('pesticide', { producer: '', no: '60' })
+            expect(window.FarmerCandidatePicker.pick).toHaveBeenCalledTimes(1)
+        })
     })
 
     describe('N2 — picker·동기화 resolve 순서는 실행 trace로 판정', () => {

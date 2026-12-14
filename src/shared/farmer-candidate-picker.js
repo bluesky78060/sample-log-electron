@@ -19,8 +19,13 @@
     const WHY = /** @type {Record<string, string>} */ ({
         'name-only': '이름이 같은 농가가 있습니다. 같은 농가라면 골라 주세요.',
         'producer-name': '같은 이름의 생산자가 있습니다. 같은 생산자라면 골라 주세요.',
-        'applicant-type-mismatch': '이름·전화는 같지만 개인/법인 구분이 다른 농가가 있습니다. 같은 농가라면 골라 주세요.'
+        'applicant-type-mismatch': '이름·전화는 같지만 개인/법인 구분이 다른 농가가 있습니다. 같은 농가라면 골라 주세요.',
+        'applicant-type-unknown': '이름·전화가 같은 농가가 있습니다. 개인/법인 구분을 확인하지 못해 자동으로 연결했습니다 — 맞으면 그대로 저장하세요.',
+        'exact-multiple': '이름·전화가 같은 농가가 여러 건입니다. 가장 먼저 등록된 농가에 자동으로 연결했습니다 — 다른 농가라면 골라 주세요.'
     });
+    const RELATION = /** @type {Record<string, string>} */ ({ same: '구분 같음', unknown: '구분 모름', different: '구분 다름' });
+    // 자동 재사용 화면의 최소 화면 후보 수 — 미달이면 모달 없이 「직원 결정 없음」(§0 (b)(c))
+    const REUSE_MIN = /** @type {Record<string, number>} */ ({ 'applicant-type-unknown': 1, 'exact-multiple': 2 });
 
     /** @param {unknown} digits */
     function maskPhone(digits) {
@@ -128,7 +133,9 @@
 
     /**
      * @typedef {{ choice: string, confirmed: boolean, failed?: true } | { cancelled: true }} PickResult
-     * @param {{ reason: string, views: ReturnType<typeof buildCandidateViews>, returnFocus?: any }} model
+     * choice: 'auto'(직원 결정 없음) | 'new'(새 농가 버튼) | 농가 ID
+     * @param {{ reason: string, views: (ReturnType<typeof buildCandidateViews>[number] & { auto?: boolean,
+     *   typeRelation?: string | null })[], defaultId?: string, returnFocus?: any }} model
      * @param {Document} [doc]
      * @returns {Promise<PickResult>}
      */
@@ -150,10 +157,11 @@
             try {
                 root = build(d, model, finish);
                 d.body.appendChild(root);
-                const first = /** @type {HTMLInputElement | null} */ (root.querySelector('input[type="radio"]'));
+                const first = /** @type {HTMLInputElement | null} */ (root.querySelector('input[type="radio"]:checked')
+                    || root.querySelector('input[type="radio"]'));
                 if (first) first.focus();
             } catch (e) {
-                finish({ choice: 'new', confirmed: false, failed: true });
+                finish({ choice: 'auto', confirmed: false, failed: true });
             }
         });
     }
@@ -201,21 +209,32 @@
             group.appendChild(label);
             return input;
         };
-        option('new', ['새 농가로 등록 (기본)', '후보와 다른 농가면 그대로 저장하세요.'], true);
-        for (const v of model.views) {
-            const lines = [`${v.name}${v.phoneMasked ? ` · ${v.phoneMasked}` : ''}`, v.area,
-                v.lastDate ? `최근 접수 ${v.lastDate}` : '최근 접수 정보 없음'];
+        const defaultId = model.defaultId || 'new';
+        const autoScreen = defaultId !== 'new';
+        const newOption = () => option('new', autoScreen
+            ? ['새 농가로 등록', '위 농가들과 다른 농가면 고르세요.']
+            : ['새 농가로 등록 (기본)', '후보와 다른 농가면 그대로 저장하세요.'], defaultId === 'new');
+        if (!autoScreen) newOption();
+        // 자동 연결 농가를 맨 위에
+        const views = autoScreen ? [...model.views.filter((v) => v.auto), ...model.views.filter((v) => !v.auto)] : model.views;
+        for (const v of views) {
+            const head = `${v.name}${v.phoneMasked ? ` · ${v.phoneMasked}` : ''}`;
+            const lines = [v.auto ? `${head} — 자동 연결 · 가장 먼저 등록 (기본)` : head];
+            if (autoScreen && v.typeRelation && RELATION[v.typeRelation]) lines.push(RELATION[v.typeRelation]);
+            lines.push(v.area, v.lastDate ? `최근 접수 ${v.lastDate}` : '최근 접수 정보 없음');
             if (v.coApplicant) lines.push(`함께 접수한 신청인 ${v.coApplicant}`);
             if (v.counts) lines.push(v.counts);
             lines.push(`농가 ID ${v.id}`);
-            option(v.id, lines, false);
+            option(v.id, lines, v.id === defaultId);
         }
+        if (autoScreen) newOption();
         body.appendChild(why);
         body.appendChild(group);
         const footer = el('div', 'modal-footer', '');
         const back = /** @type {HTMLButtonElement} */ (el('button', 'btn-cancel', '접수 화면으로 돌아가기'));
         back.type = 'button';
-        const ok = /** @type {HTMLButtonElement} */ (el('button', 'btn-confirm', '새 농가로 저장'));
+        const ok = /** @type {HTMLButtonElement} */ (el('button', 'btn-confirm',
+            defaultId === 'new' ? '새 농가로 저장' : '선택한 농가에 묶어서 저장'));
         ok.type = 'button';
         footer.appendChild(back);
         footer.appendChild(ok);
@@ -227,13 +246,13 @@
 
         const selected = () => {
             const c = /** @type {HTMLInputElement | null} */ (group.querySelector('input:checked'));
-            return c ? c.value : 'new';
+            return c ? c.value : defaultId;
         };
         group.addEventListener('change', () => {
             ok.textContent = selected() === 'new' ? '새 농가로 저장' : '선택한 농가에 묶어서 저장';
         });
         const save = () => finish({ choice: selected(), confirmed: true });
-        const dismiss = () => finish({ choice: 'new', confirmed: false });
+        const dismiss = () => finish({ choice: 'auto', confirmed: false });
         ok.addEventListener('click', save);
         back.addEventListener('click', () => finish({ cancelled: true }));
         overlay.addEventListener('click', dismiss);
@@ -252,8 +271,10 @@
     }
 
     /**
-     * 후보를 보여 주고 직원 선택을 받는다. 화면 후보가 0건이면 모달 없이 「새 농가 미확인」.
-     * @param {{ current: { reason: string, candidateIds: string[], basis: string } }} evidence
+     * 후보를 보여 주고 직원 선택을 받는다. 화면 후보가 최소 건수 미만이면 모달 없이 「직원 결정 없음(auto)」 —
+     * 확정이 최신 판정으로 다시 정한다. 처음 선택 = 자동 판정(reuse면 그 농가, new면 새 농가).
+     * @param {{ current: { reason: string, action?: string, autoId?: string | null, candidateIds: string[], basis: string,
+     *   typeRelations?: Record<string, string | null> } }} evidence
      * @param {{ basis: string, readMaster: () => unknown, readRecords?: () => { type: string, log: any }[],
      *   document?: Document, returnFocus?: any }} ctx
      * @returns {Promise<PickResult>}
@@ -261,11 +282,19 @@
     async function pick(evidence, ctx) {
         try {
             const records = ctx.readRecords ? ctx.readRecords() : readRecords();
-            const views = buildCandidateViews(evidence.current.candidateIds, ctx.readMaster(), records, ctx.basis);
-            if (views.length === 0) return { choice: 'new', confirmed: false };
-            return await open({ reason: evidence.current.reason, views, returnFocus: ctx.returnFocus }, ctx.document);
+            const cur = evidence.current;
+            const views = buildCandidateViews(cur.candidateIds, ctx.readMaster(), records, ctx.basis);
+            const reuse = cur.action === 'reuse';
+            const autoId = reuse ? cur.autoId : null;
+            // 자동 농가가 화면에 없으면 기본을 정할 수 없다 — 새 농가를 기본으로 띄우면 Enter가 농가를 쪼갠다
+            if (views.length < (reuse ? REUSE_MIN[cur.reason] || 1 : 1)
+                || (reuse && !views.some((v) => v.id === autoId))) return { choice: 'auto', confirmed: false };
+            const rel = cur.typeRelations || {};
+            const shown = views.map((v) => ({ ...v, auto: v.id === autoId, typeRelation: rel[v.id] ?? null }));
+            return await open({ reason: cur.reason, views: shown, defaultId: autoId || 'new', returnFocus: ctx.returnFocus },
+                ctx.document);
         } catch (e) {
-            return { choice: 'new', confirmed: false, failed: true };
+            return { choice: 'auto', confirmed: false, failed: true };
         }
     }
 

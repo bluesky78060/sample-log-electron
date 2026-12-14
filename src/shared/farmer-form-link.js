@@ -13,11 +13,14 @@
     const FARMER_FIELDS = ['farmerId', 'farmerBasis', 'farmerReview', 'farmerUnlinked', 'farmerExcluded'];
     const NOTICE_REASONS = ['master-corrupt', 'master-unreadable', 'storage-write-failed', 'link-error'];
     const NOTICE = '농가 ID를 연결하지 못했습니다 — 접수는 저장됩니다. 농가 목록 점검이 필요합니다.';
-    // 후보 화면을 띄우는 사유 — 판정이 new이고 후보가 있는 것만(SAMPL-1-193 §0)
+    // 후보 화면을 띄우는 사유(SAMPL-1-193 §0) — new는 후보 1건 이상, reuse는 사유별 최소 화면 후보 수
     const MODAL_REASONS = ['name-only', 'producer-name', 'applicant-type-mismatch'];
+    const REUSE_MODAL_MIN = /** @type {Record<string, number>} */ ({ 'applicant-type-unknown': 1, 'exact-multiple': 2 });
     const NOTICES = {
         uiFailed: '후보 화면을 열지 못해 새 농가로 저장했습니다 — 확인 필요 표시가 남습니다.',
+        uiFailedReuse: '후보 화면을 열지 못해 자동 연결된 농가로 저장했습니다 — 확인 필요 표시가 남습니다.',
         candidateMissing: '고른 농가를 찾지 못해 새 농가로 저장했습니다 — 확인 필요 표시가 남습니다.',
+        candidateMissingReuse: '고른 농가를 찾지 못해 자동 연결된 농가로 저장했습니다 — 확인 필요 표시가 남습니다.',
         choiceStale: '고른 뒤 입력 정보가 바뀌어 선택을 쓰지 않았습니다 — 자동 판정대로 저장했고 확인 필요 표시가 남습니다.',
         aliasFailed: '선택한 농가에 묶어 저장했습니다 — 새 번호는 기록하지 못했습니다.',
         saveFailed: '저장 공간이 부족해 접수를 저장하지 못했습니다.',
@@ -236,10 +239,14 @@
      */
     function noticeFor(out) {
         if (!out) return null;
-        if (out.reason === 'candidate-missing') return { message: NOTICES.candidateMissing, type: 'warning' };
+        if (out.reason === 'candidate-missing') {
+            return { message: out.created ? NOTICES.candidateMissing : NOTICES.candidateMissingReuse, type: 'warning' };
+        }
         if (out.reason === 'choice-stale') return { message: NOTICES.choiceStale, type: 'warning' };
         if (NOTICE_REASONS.includes(out.reason)) return { message: NOTICE, type: 'warning' };
-        if (out.uiFailed && out.status === 'linked' && out.created) return { message: NOTICES.uiFailed, type: 'warning' };
+        if (out.uiFailed && out.status === 'linked') {
+            return { message: out.created ? NOTICES.uiFailed : NOTICES.uiFailedReuse, type: 'warning' };
+        }
         if (out.alias === 'failed') return { message: NOTICES.aliasFailed, type: 'warning' };
         if (out.reason === 'chosen') return { message: `선택한 농가(${out.farmerId})에 묶어 저장했습니다.`, type: 'success' };
         return null;
@@ -304,10 +311,15 @@
      */
     function evidenceOf(preview, newLogs, sampleType) {
         const d = preview && preview.decision;
-        if (!d || preview.status !== 'linked' || !preview.created || d.action !== 'new'
-            || !MODAL_REASONS.includes(d.reason) || d.candidateIds.length === 0) return null;
+        if (!d || preview.status !== 'linked') return null;
+        const isNew = d.action === 'new' && preview.created && MODAL_REASONS.includes(d.reason) && d.candidateIds.length >= 1;
+        // keep(기존 ID)은 결과 reason이 'keep'이라 판정 사유와 다르다 — 그것으로 거른다
+        const isReuse = d.action === 'reuse' && !preview.created && preview.reason === d.reason
+            && d.farmerId && d.candidateIds.length >= (REUSE_MODAL_MIN[d.reason] || Infinity);
+        if (!isNew && !isReuse) return null;
         return {
-            current: { reason: d.reason, candidateIds: d.candidateIds.slice(), basis: d.basis,
+            current: { reason: d.reason, action: d.action, autoId: isReuse ? d.farmerId : null,
+                candidateIds: d.candidateIds.slice(), basis: d.basis, typeRelations: { ...d.typeRelations },
                 signature: linkSignature(newLogs[0], sampleType) },
             prior: priorOf(newLogs)
         };
@@ -341,20 +353,23 @@
             document: ctx.document, returnFocus: ctx.returnFocus
         }, ctx.pick);
         if (picked.cancelled) return null;
-        const choice = { kind: picked.choice === 'new' ? 'new' : 'farmer', confirmed: picked.confirmed === true, evidence,
-            ...(picked.choice === 'new' ? {} : { farmerId: picked.choice }) };
+        // 새 농가 미확인(옛 응답)도 「직원 결정 없음」이다 — 'new'는 버튼을 눌렀을 때만
+        const kind = picked.choice === 'new' && picked.confirmed === true ? 'new'
+            : picked.choice === 'new' || picked.choice === 'auto' ? 'auto' : 'farmer';
+        const choice = { kind, confirmed: kind !== 'auto' && picked.confirmed === true, evidence,
+            ...(kind === 'farmer' ? { farmerId: picked.choice } : {}) };
         return makePrepared(() => linkForSave(newLogs, oldLogs, c, choice), { uiFailed: picked.failed === true });
     }
 
-    /** picker가 없거나 무엇을 던지거나 엉뚱한 값을 줘도 「새 농가 미확인 + 실패」로 끝난다 */
+    /** picker가 없거나 무엇을 던지거나 엉뚱한 값을 줘도 「직원 결정 없음(auto) + 실패」로 끝난다 */
     async function pickSafely(/** @type {any} */ evidence, /** @type {any} */ pctx, /** @type {any} */ pick) {
-        const failed = { choice: 'new', confirmed: false, failed: true };
+        const failed = { choice: 'auto', confirmed: false, failed: true };
         try {
             const fn = pick || (window.FarmerCandidatePicker && window.FarmerCandidatePicker.pick);
             if (typeof fn !== 'function') return failed;
             const r = await fn(evidence, pctx);
             if (r && r.cancelled === true) return { cancelled: true };
-            const okChoice = r && (r.choice === 'new' || evidence.current.candidateIds.includes(r.choice));
+            const okChoice = r && (r.choice === 'new' || r.choice === 'auto' || evidence.current.candidateIds.includes(r.choice));
             return okChoice ? r : failed;
         } catch (e) {
             return failed;
@@ -371,6 +386,6 @@
         return ['farmerReview', 'farmerUnlinked'].filter((k) => data[k] === undefined);
     }
 
-    window.FarmerFormLink = { DEVICE_KEY, FARMER_FIELDS, NOTICE, NOTICES, MODAL_REASONS, getDeviceId, createMergingStore,
+    window.FarmerFormLink = { DEVICE_KEY, FARMER_FIELDS, NOTICE, NOTICES, MODAL_REASONS, REUSE_MODAL_MIN, getDeviceId, createMergingStore,
         keysUnchanged, prepareForSave, prepareInteractive, noticeFor, saveFailureNotice, cloudDeleteFields };
 })();

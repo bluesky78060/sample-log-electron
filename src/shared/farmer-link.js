@@ -24,7 +24,8 @@
     const DATE_PATTERN = /^(\d{4})-(\d{1,2})-(\d{1,2})$/;
     // 저장소가 「쓰기 실패」가 아니라 「마스터를 합칠 수 없음」일 때 던지는 오류 이름 — 별칭 쓰기에서 둘을 가른다
     const MASTER_CONFLICT = 'FarmerMasterConflict';
-    const CHOICE_KINDS = ['new', 'farmer'];
+    // auto = 직원 결정 없음(Esc·바깥·picker 실패) — 확정 때 자동 판정 그대로 + 증거 승계
+    const CHOICE_KINDS = ['new', 'farmer', 'auto'];
 
     function deps() {
         const F = window.FarmerId;
@@ -77,10 +78,12 @@
      * @typedef {{ mode: 'form' | 'import', sampleType: string, year: number, device: string,
      *   store?: FarmerStore, now?: number, randomBytes?: (n: number) => ArrayLike<number>,
      *   logger?: { warn: (...args: unknown[]) => void }, choice?: Choice }} LinkOptions
-     * @typedef {{ kind: 'new' | 'farmer', farmerId?: string, confirmed: boolean,
-     *   evidence: { current: { reason: string, candidateIds: string[], basis: string, signature: string } } }} Choice
+     * @typedef {{ kind: 'new' | 'farmer' | 'auto', farmerId?: string, confirmed: boolean,
+     *   evidence: { current: { reason: string, action?: 'new' | 'reuse', autoId?: string | null,
+     *   candidateIds: string[], basis: string, signature: string } } }} Choice
      *   직원 선택(SAMPL-1-193 §1.4). ID가 없는 그룹에만 쓴다
-     * @typedef {{ reason: string, action: string, candidateIds: string[], basis: string }} Decision 이번 판정만(과거 후보 제외)
+     * @typedef {{ reason: string, action: string, candidateIds: string[], basis: string, farmerId: string | null,
+     *   typeRelations: Record<string, string | null> }} Decision 이번 판정만(과거 후보 제외). farmerId = 자동 판정이 고른 농가
      * @typedef {{ status: 'before' | 'skipped' | 'excluded' | 'linked' | 'held' | 'unlinked', reason: string,
      *   farmerId: string | null, created: boolean, review: string[], records: object[],
      *   decision?: Decision, alias?: 'added' | 'failed' }} GroupResult
@@ -122,8 +125,10 @@
         const c = /** @type {any} */ (v);
         const cur = c && c.evidence && c.evidence.current;
         const ok = typeof c === 'object' && CHOICE_KINDS.includes(c.kind) && typeof c.confirmed === 'boolean'
-            && (c.kind === 'new' || F.isValidFarmerId(c.farmerId))
-            && cur && typeof cur.reason === 'string' && typeof cur.signature === 'string' && BASES.includes(cur.basis)
+            && (c.kind !== 'farmer' || F.isValidFarmerId(c.farmerId)) && (c.kind !== 'auto' || c.confirmed === false)
+            && cur && (cur.action === undefined || cur.action === 'new' || cur.action === 'reuse')
+            && (cur.autoId === undefined || cur.autoId === null || F.isValidFarmerId(cur.autoId))
+            && typeof cur.reason === 'string' && typeof cur.signature === 'string' && BASES.includes(cur.basis)
             && Array.isArray(cur.candidateIds) && cur.candidateIds.every((/** @type {unknown} */ id) => F.isValidFarmerId(id));
         if (!ok) throw new TypeError('FarmerLink: opts.choice 형식 오류');
         return c;
@@ -343,7 +348,9 @@
 
         const decision = R.decideFarmerLink(link, type, batch.master, { mode: o.mode });
         const currentIds = decision.candidates.map((/** @type {any} */ c) => c.id);
-        decided = { reason: decision.reason, action: decision.action, candidateIds: currentIds, basis: link.basis };
+        decided = { reason: decision.reason, action: decision.action, candidateIds: currentIds, basis: link.basis,
+            farmerId: decision.farmerId,
+            typeRelations: Object.fromEntries(decision.candidates.map((/** @type {any} */ c) => [c.id, c.applicantType])) };
         const candidateIds = union(prior.candidateIds, currentIds);
         /** @type {string[]} */
         const current = decision.needsReview ? [decision.reason] : [];
@@ -377,7 +384,7 @@
             const outcome = writeAlias(pick.farmerId, link, records[0], o, batch, R, ids);
             if (outcome === 'conflict') return unlinked('storage-write-failed', true);
             alias = outcome === 'none' ? undefined : outcome;
-        } else if (decision.action === 'new') {
+        } else if (decision.action === 'new' || (pick && pick.forceNew)) {
             if (link.key === null) return unlinked('no-key', false);
             const taken = new Set(batch.master.map((/** @type {any} */ f) => f.id));
             try {
@@ -409,14 +416,16 @@
     }
 
     /**
-     * §1.4 표. 자동 판정이 reuse면 선택을 쓰지 않는다(재사용 우선, 증거 승계).
-     * @param {Choice} choice @param {any} decision @param {string[]} currentIds @param {string} signature @param {string} basis
+     * §1.4 두 표. 미리보기가 new였는데 확정이 reuse면 선택을 쓰지 않는다(재사용 우선, 증거 승계).
+     * 미리보기가 reuse였으면(M1b) 직원 선택이 자동 재사용을 이긴다. auto·미확인은 자동 판정 그대로.
      * 서명(연결 기준·키·구분)이 다르면 고른 ID가 아직 후보여도 쓰지 않는다 — 직원이 본 입력이 아니다(fail-closed, choice-stale).
-     * @returns {{ outcome: 'chosen' | 'confirmed' | 'missing' | 'inherit', farmerId?: string, dropCurrent: boolean, reason?: string }}
+     * @param {Choice} choice @param {any} decision @param {string[]} currentIds @param {string} signature @param {string} basis
+     * @returns {{ outcome: 'chosen' | 'confirmed' | 'missing' | 'inherit', farmerId?: string, dropCurrent: boolean,
+     *   reason?: string, forceNew?: boolean }}
      */
     function applyChoice(choice, decision, currentIds, signature, basis) {
-        if (decision.action !== 'new') return { outcome: 'inherit', dropCurrent: false };
         const ev = choice.evidence.current;
+        if (decision.action !== 'new' && ev.action !== 'reuse') return { outcome: 'inherit', dropCurrent: false };
         const sigOk = ev.signature === signature && ev.basis === basis;
         const sameReason = sigOk && ev.reason === decision.reason;
         if (choice.kind === 'farmer') {
@@ -428,9 +437,12 @@
             }
             return { outcome: 'missing', dropCurrent: false, reason: 'candidate-missing' };
         }
-        if (choice.confirmed && (sameReason || (sigOk && currentIds.length === 0))) {
+        if (choice.kind !== 'new' || !choice.confirmed) return { outcome: 'inherit', dropCurrent: false };
+        if (decision.action === 'new' && (sameReason || (sigOk && currentIds.length === 0))) {
             return { outcome: 'confirmed', dropCurrent: true };
         }
+        // 자동 재사용을 직원이 보고 「새 농가」를 눌렀다 — 사유가 그대로일 때만(바뀌었으면 자동 우선)
+        if (decision.action === 'reuse' && sameReason) return { outcome: 'confirmed', dropCurrent: true, forceNew: true };
         return { outcome: 'inherit', dropCurrent: false };
     }
 

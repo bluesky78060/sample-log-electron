@@ -373,8 +373,8 @@ describe('prepareInteractive — 미리보기·후보 화면 조건 (§0·§1.2)
         ['applicant-type-mismatch', [fm(A, { phoneDigits: '01012345678', applicantType: '법인' })], rec(), '토양', true],
         ['producer-name', [fm(A, { basis: 'producer', name: '박생산', phoneDigits: '', applicantType: null })],
             rec({ producerName: '박생산' }), '잔류농약', true],
-        ['applicant-type-unknown', [fm(A, { phoneDigits: '01012345678', applicantType: null })], rec(), '토양', false],
-        ['exact-multiple', [fm(A, { phoneDigits: '01012345678' }), fm(B, { phoneDigits: '01012345678' })], rec(), '토양', false],
+        ['applicant-type-unknown', [fm(A, { phoneDigits: '01012345678', applicantType: null })], rec(), '토양', true],
+        ['exact-multiple', [fm(A, { phoneDigits: '01012345678' }), fm(B, { phoneDigits: '01012345678' })], rec(), '토양', true],
         ['exact', [fm(A, { phoneDigits: '01012345678' })], rec(), '토양', false],
         ['no-match', [fm(A, { name: '이영희' })], rec(), '토양', false]
     ])('%s → 모달 %s', async (reason, latest, r, sampleType, modal) => {
@@ -397,6 +397,43 @@ describe('prepareInteractive — 미리보기·후보 화면 조건 (§0·§1.2)
         const old = rec({ farmerId: B, farmerBasis: 'applicant' })
         await FFL.prepareInteractive([{ ...old, note: '수정' }], [old], base(s, { pick }))
         expect(pick).not.toHaveBeenCalled()
+    })
+
+    it('M1b 증거: action·autoId가 미리보기 decision과 같다 — 자동 농가는 candidateIds[0]이 아니라 T1이 고른 것', async () => {
+        const X = 'FM-XXXXX-XXXXX'
+        const latest = [fm(X, { phoneDigits: '01012345678', applicantType: '법인', createdAt: '2027-01-01T00:00:00.000Z' }),
+            fm(B, { phoneDigits: '01012345678', applicantType: null, createdAt: '2027-01-03T00:00:00.000Z' })]
+        const s = memStorage({ farmers: JSON.stringify(latest) })
+        const pick = pickNew()
+        await FFL.prepareInteractive([rec()], [], base(s, { pick }))
+        expect(pick.mock.calls[0][0].current).toMatchObject({ reason: 'applicant-type-unknown', action: 'reuse', autoId: B,
+            candidateIds: [X, B], typeRelations: { [X]: 'different', [B]: 'unknown' } })
+        const n = memStorage({ farmers: JSON.stringify([fm(A)]) })
+        const pick2 = pickNew()
+        await FFL.prepareInteractive([rec()], [], base(n, { pick: pick2 }))
+        expect(pick2.mock.calls[0][0].current).toMatchObject({ action: 'new', autoId: null })
+    })
+
+    it('M1b: 기존 ID 수정(keep)은 구분 모름이어도 모달 없음', async () => {
+        const s = memStorage({ farmers: JSON.stringify([fm(A, { phoneDigits: '01012345678', applicantType: null })]) })
+        const pick = pickNew()
+        const old = rec({ farmerId: A, farmerBasis: 'applicant', name: '김철수', phoneNumber: '010-9999-0000' })
+        await FFL.prepareInteractive([{ ...old, phoneNumber: '010-1234-5678' }], [old], base(s, { pick }))
+        expect(pick).not.toHaveBeenCalled()
+    })
+
+    it.each([
+        ['auto', { choice: 'auto', confirmed: false }, (r) => expect(r).toMatchObject({ farmerId: A, created: false })],
+        ['옛 「새 농가 미확인」도 auto', { choice: 'new', confirmed: false }, (r) => expect(r).toMatchObject({ farmerId: A, created: false })],
+        ['「새 농가」 확인', { choice: 'new', confirmed: true }, (r) => expect(r.created).toBe(true)],
+        ['picker 예외', null, (r) => expect(r).toMatchObject({ farmerId: A, created: false, uiFailed: true })]
+    ])('M1b 구분 모름 응답 %s', async (_, answer, check) => {
+        const s = memStorage({ farmers: JSON.stringify([fm(A, { phoneDigits: '01012345678', applicantType: null })]) })
+        const pick = answer ? vi.fn(async () => answer) : vi.fn(async () => { throw new Error('ui') })
+        const p = await FFL.prepareInteractive([rec()], [], base(s, { pick }))
+        const out = p.commit(noop)
+        check(out.result)
+        if (!answer) expect(out.result.notice).toEqual({ message: FFL.NOTICES.uiFailedReuse, type: 'warning' })
     })
 
     it('증거: 현재 후보만 화면으로, 과거 후보는 prior로 분리', async () => {
