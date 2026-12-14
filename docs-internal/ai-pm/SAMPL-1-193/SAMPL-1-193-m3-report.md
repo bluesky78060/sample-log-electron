@@ -20,7 +20,7 @@
 | 저장 오버라이드 | `saveLogs`·`persistRecords`·`onBeforeSave` 오버라이드 없음 | Base `saveLogsLocal`·`afterLocalSave`(batchSave)·`syncCommittedRecords`(삭제)를 그대로 쓴다. 옛 `persistRecords([], removedIds)` = `saveLogs` + 삭제와 같은 효과 |
 | 그룹 | 한 접수 = 채취장소 N행, 같은 `groupId`. 수정은 `editingGroupIds` 멤버를 접수번호 순으로 정렬해 **위치(index)로** 옛 레코드를 잇고, 남는 옛 멤버(`slice(newSlotCount)`)를 클라우드에서 지운다. 삭제 `confirm`이 없다 | 그대로 유지. 옛 멤버 제거를 await 앞(`filter`)에서 commit 안으로 옮겼다 |
 | 제출 가드 | 없었다(동기라 필요 없었음). `submitForm` → `updateSample` 동기 호출 | `submitForm` = `runGuardedSubmit(_submitFormInner)`, 수정은 `return await this._updateSampleInner()`(가드가 먼저 풀리지 않게). 직접 진입 `updateSample`은 가드를 잡는 래퍼. nav 제출 버튼 클릭에 `Promise.resolve(...).catch` 오류 경계(폼 `submit`은 Base에 이미 있음) |
-| 그룹 집합 검사 | 수정은 옛 멤버만 갈아 끼우고 편집을 연 뒤 같은 `groupId`에 붙은 행은 그대로 둔다 | 스냅샷 `groupId`는 **제출 시점 그룹 구성 = 옛 멤버일 때만** 넣는다. 아니면 다시 저장해도 늘 중단되기 때문이다(토양 D2와 같은 이유). 대기 중 붙은 행은 그대로 중단 |
+| 그룹 집합 검사 | 수정은 옛 멤버만 갈아 끼우고 편집을 연 뒤 같은 `groupId`에 붙은 행은 그대로 둔다 | 스냅샷 `groupId`는 **제출 시점 그룹 구성 = 옛 멤버일 때만** 넣는다. 아니면 다시 저장해도 늘 중단되기 때문이다(토양 D2와 같은 이유). 제출 시 집합이 같아 집합 검사를 켠 경우 대기 중 합류는 중단한다. 제출 전에 이미 불일치한 경우에는 추가 합류도 보존하며 저장한다 |
 | 신청인 구분 | 필수 선택(기본 「개인」) — 폼 쪽 구분은 비지 않는다 | §6 Q-c |
 
 ### await 뒤 동기 구간 (코드로 확인)
