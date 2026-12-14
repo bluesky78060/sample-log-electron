@@ -33,7 +33,7 @@
 
 ## 3. 실행 (실제 출력)
 
-- `npm run test:unit` — 28 files, **1268 passed / 1 skipped**
+- `npm run test:unit` — 28 files, **1267 passed / 1 skipped (1268 total)**
 - `npm run typecheck` — 오류 없음
 - `npm run check:docs` — `[OK] 누락 0건`
 
