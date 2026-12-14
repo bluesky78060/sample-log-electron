@@ -7,7 +7,9 @@
 | 커밋 | 내용 |
 | --- | --- |
 | `3431e86` | 중금속 T3 전환(`heavy-metal-script.js` +38/−8) + 시험 21건 + 계획서 「M5 중금속 — 구현 전 판단」 |
-| (이 보고서) | `SAMPL-1-193-m5-report.md` |
+| `d7cf3e2` | 이 보고서 초판 |
+| `bae7a09` | **테스트 봇 재현 결함 수정** — `this.navSubmitBtn` 대입(+5/−1) + 실제 DOM 시험 3건(§12) |
+| (이 정정) | §12 추가, §3·§4·§9·§10·§11 시험 수·e2e 문구 정정 |
 
 다른 4개 폼(토양·수질·퇴비·잔류농약)과 공용 모듈(`BaseSampleManager.js`·`farmer-form-link.js`·`farmer-link.js`·picker)은 건드리지 않았다.
 
@@ -17,6 +19,8 @@
 - 「중금속 T3」 describe를 새로 추가했다.
 
 `docs/`는 재빌드하지 않았다.
+
+> §2~§9의 `heavy-metal-script.js` 줄 번호는 `3431e86` 기준이다. `bae7a09`가 `:27`·`:48-49`에 3줄을 넣어 그 뒤 줄은 +3 밀렸다(§12 줄 번호는 `bae7a09` 기준).
 
 ## 2. 중금속 흐름을 읽고 정한 것 (계획서 반영: plan.md 「M5 중금속 — 구현 전 판단」)
 
@@ -72,7 +76,7 @@
 
 | 명령 | 결과 | 원본 출력 |
 | --- | --- | --- |
-| `npm run test:unit` | `Test Files 28 passed (28)` / `Tests 1330 passed \| 1 skipped (1331)` (M4 1309 → +21) | scratchpad `m5-unit.txt` |
+| `npm run test:unit` | `Test Files 28 passed (28)` / `Tests 1333 passed \| 1 skipped (1334)` (M4 1309 → +24; 결함 수정 뒤) | scratchpad `m5f-unit.txt` (초판 1330은 `m5-unit.txt`) |
 | `npm run typecheck` | `tsc -b tsconfig.json` 종료코드 0, 오류 출력 없음 | scratchpad `m5-tsc.txt` |
 | `npm run check:docs` | `HTML 15개, 참조 143건` / `[OK] 누락 0건` | scratchpad `m5-docs.txt` |
 | `npm run lint` | 실행하지 않았다. `package.json:19`이 `echo "No linting configured"`라 린트가 없다 | — |
@@ -80,7 +84,7 @@
 
 scratchpad는 `/private/tmp/claude-501/-Users-leechanhee-orca-workspaces-sample-log-electron-burrfish/a82e8979-adc5-4561-af43-6e5f86c4be09/scratchpad/`이다.
 
-## 4. 시험 (`farmer-form-wiring.test.js` 「중금속 T3」, 21건)
+## 4. 시험 (`farmer-form-wiring.test.js` 「중금속 T3」, 24건 — 초판 21 + 결함 수정 3)
 
 | 묶음 | 건수 | 내용 |
 | --- | --- | --- |
@@ -186,9 +190,10 @@ M5-2와 M5-3은 이번에 새로 넣은 「대기 중 편집 시작/해제」 �
     - 삭제 → 편집 대상 사라짐 안내.
     - 내용 변경 → 「다른 곳에서 이 접수가 바뀌었습니다」. 쓰기 없음.
 11. 필수값 누락(연락처·분석항목·목적)으로 제출한다 → 기존 안내 토스트, 모달 없음.
-12. 이중 클릭 제출을 폼 submit 버튼과 상단 nav 제출 버튼 각각으로 한다.
+12. 이중 클릭 제출을 상단 nav 제출 버튼과 폼 안 Enter(`requestSubmit`)로 각각 한다. 중금속 폼에는 `button[type=submit]`이 없어 nav가 유일한 제출 버튼이다(초판의 「폼 submit 버튼」은 틀린 표현이었다).
     - 모달 1회·저장 1회.
-    - 모달이 닫힌 뒤 제출 버튼 포커스.
+    - 모달이 떠 있는 동안 nav 제출 버튼이 disabled다(`bae7a09` 이전에는 아니었다 — §12).
+    - 모달이 닫힌 뒤(후보 선택·돌아가기·Esc 모두) 포커스가 nav 제출 버튼으로 돌아온다(`document.activeElement` = `#navSubmitBtn`). 키보드만으로 Esc → 다시 Enter 제출이 이어지는지도 봐 달라.
     - 콘솔에 처리되지 않은 거부가 없다.
 13. 저장 공간 가득(시료 버킷 `setItem` 실패 주입).
     - 신규: 안내 1회, 폼 그대로.
@@ -211,9 +216,9 @@ M5-2와 M5-3은 이번에 새로 넣은 「대기 중 편집 시작/해제」 �
 | M2 토양 | 신규·단건·그룹 수정, 번호 재검사 §1.6.1 | `f58032d`, `64fe764`, `278b6c1` | 26 | 17 KILLED | `/private/tmp/sampl193-m2-code-review-64fe764.md` APPROVED · e2e 61 |
 | M3 수질 | 신규·수정(그룹) | `6c34760`, `341bea8`, `c5c0ea7` | 25 | 14 KILLED | `/private/tmp/sampl193-m3-code-review-341bea8.md` APPROVED · e2e 21 + 회귀 61 |
 | M4 퇴비 | 신규·수정(단건) | `c3cdb40`, `94b282e` | 17 | 10 KILLED | `/private/tmp/sampl193-m4-code-review-94b282e.md` APPROVED · e2e 19 + 회귀 82, 결함 0 |
-| **M5 중금속** | 신규·수정(단건) | `3431e86`, 이 보고서 | 21 | 13 KILLED | **대기** — 리뷰 봇·테스트 봇 |
+| **M5 중금속** | 신규·수정(단건) | `3431e86`, `d7cf3e2`, `bae7a09`(테스트 봇 결함 수정) | 24 | 13 + 3 KILLED | 테스트 봇 1차: 결함 1건(포커스·disabled) → `bae7a09` 수정, **재시험·리뷰 대기** |
 
-- 단위 시험 총계는 M1 1166 → M5 **1330 passed / 1 skipped**이다.
+- 단위 시험 총계는 M1 1166 → M5 **1333 passed / 1 skipped**이다.
 - M0·M1·M1b의 정확한 추가 시험 수는 각 보고서 표를 따른다. 이 표에서 다시 세지 않았다.
 
 ## 11. SAMPL-1-193 전체를 ai-pm에 제출하기 위해 필요한 증거
@@ -224,7 +229,7 @@ M5-2와 M5-3은 이번에 새로 넣은 「대기 중 편집 시작/해제」 �
 | --- | --- | --- |
 | build (`npm run build`) | **미실행** — 작업자는 `docs/` 재빌드 금지. 테스트 봇이 e2e 전에 돌린 출력이 필요하다 | 테스트 봇 산출물(M2~M4 e2e 실행 로그). M5 이후 최신 HEAD 기준 빌드 로그를 새로 받아야 한다 |
 | lint (`npm run lint`) | 린트가 없다(`package.json:19` = `echo "No linting configured"`). STRICT라면 이 echo 출력이 제출물이 된다. 「통과」가 아니라 「없음」으로 적어야 한다 | 실행하면 한 줄 출력 |
-| unit (`npm run test:unit`) | 1330 passed / 1 skipped (1331) | scratchpad `m5-unit.txt` |
+| unit (`npm run test:unit`) | 1333 passed / 1 skipped (1334) | scratchpad `m5f-unit.txt` |
 | typecheck (`npm run typecheck`) | 오류 0 | scratchpad `m5-tsc.txt` |
 | check:docs | `[OK] 누락 0건` | scratchpad `m5-docs.txt`. 단, 빌드 뒤 `docs/` 기준으로 다시 돌려야 한다 |
 | e2e (`npm test`, Playwright) | M2 61 · M3 21+61 · M4 19+82 통과. M5는 미실행 | 테스트 봇 보고. M5 §9 목록 실행 결과가 필요하다 |
@@ -235,3 +240,65 @@ M5-2와 M5-3은 이번에 새로 넣은 「대기 중 편집 시작/해제」 �
 주의할 점:
 - scratchpad와 `/private/tmp`는 재부팅이나 정리 때 사라진다. 제출 전에 필요한 원본 출력은 `docs-internal/ai-pm/SAMPL-1-193/`이나 티켓 notes에 옮겨야 한다. 이 작업은 하지 않았다.
 - `approve_review`는 작성자인 이 작업자가 호출하면 안 된다(self-approval 금지).
+
+## 12. 테스트 봇 재현 결함 수정 (`bae7a09`)
+
+**결함.**
+- 증상: 모달이 닫힌 뒤 포커스가 `BODY`에 남았고, 대기 중 nav 제출 버튼이 disabled 되지 않았다(테스트 봇 e2e 2·4·12·키보드 실패).
+- 원인: 중금속만 `navSubmitBtn`을 `setupTypeSpecificEvents`의 지역 const로 잡고 `this.navSubmitBtn`에 넣지 않았다.
+  - Base `runGuardedSubmit`·`setSubmitBusy`·`requestSubmitFocus`(`BaseSampleManager.js:1587-1616`)는 `this.navSubmitBtn`만 본다.
+  - 폼 안 `button[type=submit]`도 0개라 둘 다 아무것도 하지 않았다.
+- 부모(`94b282e`)부터 있던 누락이다. 중복 저장은 `_submitting` 가드가 막고 있었다.
+- 초판 §7에서 「포커스 순서는 stub 호출 여부로만 본다」고 적었는데, 실제 DOM에서 매니저 속성을 보는 시험이 없어 놓쳤다.
+
+**수정(중금속만, Base·다른 폼 무변경).**
+- 생성자에 `this.navSubmitBtn = null`(`:27`)을 둔다.
+- `cacheElements`에서 `this.navSubmitBtn = document.getElementById('navSubmitBtn')`(`:49`)로 대입한다. 다른 4폼과 같은 위치·방식이다.
+- nav 클릭 핸들러는 `const navSubmitBtn = this.navSubmitBtn`(`:1039`)로 같은 속성을 쓴다. 같은 DOM 요소이므로 충돌은 없다.
+- `initUI`가 `cacheElements`를 먼저 부르고(`BaseSampleManager.js:879`), `setupTypeSpecificEvents`는 그 뒤(`:135`)에 돈다. 순서도 맞다.
+- Base에서 편집 모드 UI(`:1827`, `:1864`)는 `this.navSubmitBtn || getElementById`로 원래 동작했다. 이제 속성 쪽을 탄다.
+- `setSubmitBusy`는 `[this.navSubmitBtn, ...form 안 submit]`을 disabled로 만든다. 중금속은 nav 하나만 대상이 되고, 그것으로 충분하다(제출 경로는 nav 클릭과 폼 `submit` 이벤트뿐).
+- `requestSubmitFocus`는 가드 중이면 해제 뒤로 미루고, `finally`에서 `navSubmitBtn.focus()`를 부른다. disabled 버튼에는 포커스가 가지 않으므로 미루는 설계가 맞다.
+
+**시험(실제 DOM, 3건).**
+- 실제 `index.html`처럼 폼 밖에 nav 버튼을 둔다. 폼 안에는 submit 버튼이 0개인지 단언한다.
+- `initUI()` 뒤 `manager.navSubmitBtn === #navSubmitBtn`인지 본다.
+- nav **클릭**으로 제출한다. 진짜 picker를 쓴다.
+- 대기 중 `disabled === true`인지 본다. 두 번째 클릭을 해도 저장은 1회다.
+- 후보 선택·돌아가기·Esc 각각에서 닫힌 뒤 `disabled === false`이고 `activeElement === nav`인지 본다.
+- 기존 「nav 오류 경계」 시험은 `cacheElements()`를 먼저 부르도록 고쳤다. 수정 뒤에는 핸들러가 속성을 쓰기 때문이다.
+
+**변이(원자료 scratchpad `mut-m5f.json` / `mut-m5f-results.json`, 기준·복원 `198 passed | 1 skipped`)**
+
+| 변이 | 결과 |
+| --- | --- |
+| M5F-1 부모 코드 복원(속성 미대입 + 핸들러 지역 `getElementById`) — 결함 그대로 | KILLED (3) — 새 DOM 시험 3건 |
+| M5F-2 `cacheElements` 대입만 제거 | KILLED (16) — 핸들러가 null을 잡아 nav 시험 전부와 경계 시험이 죽는다 |
+| M5F-3 속성에 다른 버튼 대입 | KILLED (16) |
+
+**5폼 전수 확인**: `rg "navSubmitBtn"` + `index.html`의 `type="submit"` 개수를 봤다.
+
+| 폼 | 생성자 null | `cacheElements` 대입 | 폼 안 submit 버튼 | 판정 |
+| --- | --- | --- | --- | --- |
+| 토양 | `soil-script.js:116` | `:209` | 0 | 정상 |
+| 수질 | `water-script.js:64` | `:101` | 0 | 정상 |
+| 퇴비 | `compost-script.js:69` | `:134` | 0 | 정상 |
+| 잔류농약 | `pesticide-script.js:90` | `:182` | 0 | 정상 |
+| 중금속 | `heavy-metal-script.js:27` | `:49` (`bae7a09`로 추가) | 0 | 수정됨 |
+
+다섯 폼 모두 폼 안 submit 버튼이 없다. 그래서 nav 속성이 가드의 유일한 대상이다. 같은 누락은 다른 폼에서 발견되지 않았다.
+
+**실행**
+
+| 명령 | 결과 |
+| --- | --- |
+| `npm run test:unit` | `Test Files 28 passed (28)` / `Tests 1333 passed \| 1 skipped (1334)` |
+| `npm run typecheck` | 종료코드 0 |
+| `npm run check:docs` | `[OK] 누락 0건` |
+
+원본 출력은 scratchpad `m5f-unit.txt`·`m5f-tsc.txt`·`m5f-docs.txt`에 있다.
+
+**확인하지 못한 것**
+- 실제 브라우저(빌드된 `docs/`)에서의 재시험은 하지 않았다(`docs/` 재빌드 금지). 테스트 봇 e2e 2·4·12·키보드 항 재실행이 필요하다.
+- jsdom의 `disabled` 버튼 클릭 억제와 포커스 동작은 실제 브라우저와 다를 수 있다.
+
