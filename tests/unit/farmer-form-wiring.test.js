@@ -113,7 +113,7 @@ const T = {
             m.getAllSamplingCrops = () => rows.map(() => '')
             m.getAllSampleNames = () => rows.map(() => '지하수')
             m.getAllSamplingNotes = () => rows.map(() => '')
-            m.submitForm()
+            await m.submitForm()
         }
     },
     compost: {
@@ -1251,6 +1251,294 @@ describe('토양 T3 — 후보 선택·번호 재검사(§1.6.1)·대기 중 경
             expect(JSON.stringify(S().sampleLogs)).toBe(before)
             expect(S().cancelEditMode).not.toHaveBeenCalled()
             expect(S().validateAndMarkLogs).not.toHaveBeenCalled()
+        })
+    })
+})
+
+// ── SAMPL-1-193 M3: 수질 후보 선택 ─────────────────────────────────
+describe('수질 T3 — 후보 선택·대기 중 경쟁·가드', () => {
+    const W = () => managers.water
+    const A = 'FM-AAAAA-AAAAA'
+    const fm = (id, over = {}) => ({ id, basis: 'applicant', name: '김철수', phoneDigits: '01099990000', applicantType: '개인',
+        address: '경북 봉화군 봉화읍 내성리 1', aliases: [], mergedInto: null, createdAt: '2027-01-02T00:00:00.000Z', ...over })
+    const setMaster = (list) => localStorage.setItem('farmers', JSON.stringify(list))
+    const bucketKey = () => W().getStorageKey('2027')
+    const bucket = () => JSON.parse(localStorage.getItem(bucketKey()) || '[]')
+    const toasts = () => W().showToast.mock.calls.map((c) => c[0])
+    const farmersWrites = (spy) => spy.mock.calls.filter(([k]) => k === 'farmers').length
+    function deferredPick() {
+        let resolve
+        const pick = vi.fn(() => new Promise((r) => { resolve = r }))
+        window.FarmerCandidatePicker = { pick }
+        return { pick, answer: (v) => resolve(v) }
+    }
+    const answerWith = (v) => { window.FarmerCandidatePicker = { pick: vi.fn(async () => v) } }
+    const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
+    const quotaOn = () => {
+        const real = localStorage.setItem
+        return vi.spyOn(localStorage, 'setItem').mockImplementation((k, v) => {
+            if (k === bucketKey()) throw Object.assign(new Error('full'), { name: 'QuotaExceededError' })
+            return real.call(localStorage, k, v)
+        })
+    }
+    const withCloud = async (fn) => {
+        const cloud = { isEnabled: () => true, batchSave: vi.fn(async () => true), delete: vi.fn(async () => true) }
+        const prev = window.firestoreDb
+        window.firestoreDb = cloud
+        try { await fn(cloud) } finally { window.firestoreDb = prev }
+    }
+
+    async function submitWhileWaiting(p, inject, answer = { choice: A, confirmed: true }) {
+        const d = deferredPick()
+        const m = W()
+        const run = T.water.submit(m, { name: '김철수', phone: '010-1234-5678', ...p })
+        await flush()
+        expect(d.pick).toHaveBeenCalledTimes(1)
+        const setSpy = vi.spyOn(localStorage, 'setItem')
+        inject(m)
+        const snapshot = JSON.stringify(m.sampleLogs)
+        d.answer(answer)
+        await run
+        return { m, setSpy, snapshot }
+    }
+    const expectAborted = ({ m, setSpy, snapshot }, msgPart) => {
+        expect(JSON.stringify(m.sampleLogs)).toBe(snapshot)
+        expect(farmersWrites(setSpy)).toBe(0)
+        expect(setSpy.mock.calls.filter(([k]) => k === bucketKey())).toEqual([])
+        expect(master().find((f) => f.id === A).aliases).toEqual([])
+        if (msgPart) expect(toasts().some((t) => t.includes(msgPart))).toBe(true)
+        expect(m.resetForm).not.toHaveBeenCalled()
+    }
+    async function unlinked(rows) {
+        setMaster([fm(A)])
+        const g = await register('water', { phone: '', rows })
+        expect(g[0].farmerUnlinked).toEqual({ reason: 'no-key' })
+        W().showToast.mockClear()
+        W().resetForm.mockClear()
+        W().showRegistrationResult.mockClear()
+        return g
+    }
+    const openEdit = (g) => {
+        W().editingId = g[0].id
+        W().editingGroupIds = g.length > 1 ? g.map((l) => String(l.id)) : []
+    }
+
+    describe('신규', () => {
+        it('이름만 일치 → 후보 선택 → 모든 행이 그 ID·별칭, 결과 모달은 저장된 레코드로', async () => {
+            setMaster([fm(A)])
+            answerWith({ choice: A, confirmed: true })
+            const rows = await register('water', { rows: 2 })
+            expect(rows.map((r) => r.farmerId)).toEqual([A, A])
+            expect(master()[0].aliases).toEqual([{ name: '김철수', phoneDigits: '01012345678', until: null }])
+            expect(bucket().map((r) => r.farmerId)).toEqual([A, A])
+            expect(W().showRegistrationResult.mock.calls[0][0].farmerId).toBe(A)
+            expect(W().resetForm).toHaveBeenCalledTimes(1)
+        })
+        it('돌아가기 → 저장·마스터 무변경, 폼 보존(초기화 없음), 결과 모달 없음', async () => {
+            setMaster([fm(A)])
+            answerWith({ cancelled: true })
+            const rows = await register('water', {})
+            expect(rows).toEqual([])
+            expect(localStorage.getItem(bucketKey())).toBeNull()
+            expect(master()).toHaveLength(1)
+            expect(W().form.querySelector('[name="name"]').value).toBe('김철수')
+            expect(W().resetForm).not.toHaveBeenCalled()
+            expect(W().showRegistrationResult).not.toHaveBeenCalled()
+        })
+        it('대기 중 연도 전환 → 무쓰기 중단', async () => {
+            setMaster([fm(A)])
+            expectAborted(await submitWhileWaiting({}, (m) => { m.selectedYear = '2028' }), '연도가 바뀌었습니다')
+            W().selectedYear = '2027'
+        })
+        it('대기 중 다른 접수가 같은 번호로 들어와도 막지 않는다(수질은 번호 중복 검사가 원래 없다)', async () => {
+            setMaster([fm(A)])
+            const { m } = await submitWhileWaiting({ no: '7' }, (mm) => {
+                mm.sampleLogs = [...mm.sampleLogs, { id: 'other', groupId: 'g2', receptionNumber: '7', name: '이영희' }]
+            })
+            expect(m.sampleLogs.filter((l) => l.receptionNumber === '7')).toHaveLength(2)
+        })
+        it('시료 용량 초과 → 목록 복원·안내 1회, 폼 보존·결과 모달 없음', async () => {
+            setMaster([fm(A)])
+            answerWith({ choice: A, confirmed: true })
+            quotaOn()
+            const rows = await register('water', {})
+            expect(rows).toEqual([])
+            expect(W().sampleLogs).toEqual([])
+            expect(toasts()).toEqual([window.FarmerFormLink.saveFailureNotice(
+                { newFarmer: false, aliasAdded: true, aliasFailed: false }, true)])
+            expect(W().resetForm).not.toHaveBeenCalled()
+            expect(W().showRegistrationResult).not.toHaveBeenCalled()
+        })
+        it('이중 제출 — 대기 중 submitForm·updateSample 직접 진입 모두 무시, picker 1회·저장 1회, 가드 해제', async () => {
+            setMaster([fm(A)])
+            const d = deferredPick()
+            const p1 = register('water', {})
+            await flush()
+            await W().submitForm()
+            await W().updateSample()
+            expect(d.pick).toHaveBeenCalledTimes(1)
+            d.answer({ choice: 'new', confirmed: true })
+            await p1
+            expect(bucket()).toHaveLength(1)
+            expect(W()._submitting).toBe(false)
+        })
+        it('클라우드: 로컬 저장 뒤 batchSave, 삭제 없음', async () => {
+            await withCloud(async (cloud) => {
+                await register('water', { rows: 2 })
+                expect(cloud.batchSave).toHaveBeenCalledTimes(1)
+                expect(cloud.delete).not.toHaveBeenCalled()
+            })
+        })
+    })
+
+    describe('Q-c — 구분 빈 마스터(토양에서 생성)', () => {
+        it('토양에서 만든 농가가 수질에 오면 접수마다 「구분 모름」 모달, 기본 = 그 농가, Enter → 같은 ID·표시 없음', async () => {
+            const [s] = await register('soil', {})
+            answerWith({ choice: s.farmerId, confirmed: true })
+            const [w1] = await register('water', { no: '10' })
+            const [w2] = await register('water', { no: '20' })
+            expect(window.FarmerCandidatePicker.pick).toHaveBeenCalledTimes(2)
+            const ev = window.FarmerCandidatePicker.pick.mock.calls[0][0].current
+            expect(ev.reason).toBe('applicant-type-unknown')
+            expect(ev.autoId).toBe(s.farmerId)
+            expect([w1.farmerId, w2.farmerId]).toEqual([s.farmerId, s.farmerId])
+            expect(w1.farmerReview).toBeUndefined()
+        })
+        it('Esc → 같은 ID + 확인 표시', async () => {
+            const [s] = await register('soil', {})
+            const [w] = await register('water', { no: '10' })
+            expect(w.farmerId).toBe(s.farmerId)
+            expect(w.farmerReview?.reasons).toEqual(['applicant-type-unknown'])
+        })
+        it('수질에서 만든 농가끼리는 모달 없음', async () => {
+            const [a] = await register('water', {})
+            const [b] = await register('water', { no: '30' })
+            expect(window.FarmerCandidatePicker.pick).not.toHaveBeenCalled()
+            expect(b.farmerId).toBe(a.farmerId)
+        })
+    })
+
+    describe('수정(단건·그룹)', () => {
+        it('그룹: 대기 중 목록을 건드리지 않는다(초안은 목록 밖) → 한 번 적용, id·createdAt 보존', async () => {
+            const g = await unlinked(2)
+            openEdit(g)
+            const before = JSON.stringify(W().sampleLogs)
+            let during
+            const { m } = await submitWhileWaiting({ rows: 2 }, (mm) => { during = JSON.stringify(mm.sampleLogs) })
+            expect(during).toBe(before)
+            expect(m.sampleLogs.map((l) => l.id).sort()).toEqual(g.map((l) => l.id).sort())
+            for (const l of m.sampleLogs) expect(l.farmerId).toBe(A)
+            expect(m.sampleLogs.map((l) => l.createdAt)).toEqual(g.map((l) => l.createdAt))
+            expect(bucket().map((l) => l.farmerId)).toEqual([A, A])
+            expect(m.editingId).toBeNull()
+        })
+        it.each([
+            ['멤버 삭제', (g) => (m) => { m.sampleLogs = m.sampleLogs.filter((l) => l.id !== g[1].id) }, '다른 곳에서 이 접수가 바뀌었습니다'],
+            ['같은 ID 내용 변경', (g) => (m) => { m.sampleLogs = m.sampleLogs.map((l) => (l.id === g[1].id ? { ...l, sampleNote: '다른 창' } : l)) }, '다른 곳에서 이 접수가 바뀌었습니다'],
+            ['같은 그룹 멤버 증가', (g) => (m) => { m.sampleLogs = [...m.sampleLogs, { ...g[0], id: 'other-window' }] }, '다른 곳에서 이 접수가 바뀌었습니다'],
+            ['연도 전환', () => (m) => { m.selectedYear = '2028' }, '연도가 바뀌었습니다']
+        ])('그룹 대기 중 %s → 무쓰기 중단, 편집 유지', async (_, make, msg) => {
+            const g = await unlinked(2)
+            openEdit(g)
+            const r = await submitWhileWaiting({ rows: 2 }, make(g))
+            expectAborted(r, msg)
+            expect(r.m.editingId).toBe(g[0].id)
+            W().selectedYear = '2027'
+        })
+        it('수정 대기 중 updateSample 직접 진입은 가드에 막힌다 — picker 1회·적용 1회', async () => {
+            const g = await unlinked(2)
+            openEdit(g)
+            const d = deferredPick()
+            const run = T.water.submit(W(), { name: '김철수', phone: '010-1234-5678', rows: 2 })
+            await flush()
+            await W().updateSample()
+            expect(d.pick).toHaveBeenCalledTimes(1)
+            d.answer({ choice: A, confirmed: true })
+            await run
+            expect(W().sampleLogs.map((l) => l.id).sort()).toEqual(g.map((l) => l.id).sort())
+            expect(W()._submitting).toBe(false)
+        })
+        it('단건(1행 그룹) 대기 중 같은 그룹 행 증가 → 중단(F1)', async () => {
+            const [g] = await unlinked(1)
+            openEdit([g])
+            expectAborted(await submitWhileWaiting({}, (m) => { m.sampleLogs = [...m.sampleLogs, { ...g, id: 'other-window' }] }),
+                '다른 곳에서 이 접수가 바뀌었습니다')
+        })
+        it('단건 대상 삭제 → 편집 대상 사라짐 안내', async () => {
+            const [g] = await unlinked(1)
+            openEdit([g])
+            expectAborted(await submitWhileWaiting({}, (m) => { m.sampleLogs = [] }),
+                window.BaseSampleManager.EDIT_TARGET_MISSING_MESSAGE)
+        })
+        it('앞쪽 다른 행이 지워져도 대상은 ID로 찾아 바르게 적용', async () => {
+            const other = await register('water', { name: '이영희', phone: '010-3333-4444', no: '5' })
+            const g = await unlinked(2)
+            openEdit(g)
+            const { m } = await submitWhileWaiting({ rows: 2 }, (mm) => { mm.sampleLogs = mm.sampleLogs.filter((l) => l.id !== other[0].id) })
+            expect(m.sampleLogs.map((l) => l.id).sort()).toEqual(g.map((l) => l.id).sort())
+            for (const l of m.sampleLogs) expect(l.farmerId).toBe(A)
+        })
+        it('경계: 편집을 연 뒤(제출 전) 같은 그룹에 붙은 행은 막지 않고 그대로 둔다', async () => {
+            const [g] = await unlinked(1)
+            openEdit([g])
+            W().sampleLogs.push({ ...g, id: 'joined-before-submit' })
+            answerWith({ choice: A, confirmed: true })
+            await T.water.submit(W(), { name: '김철수', phone: '010-1234-5678' })
+            expect(W().sampleLogs.find((l) => l.id === g.id).farmerId).toBe(A)
+            expect(W().sampleLogs.find((l) => l.id === 'joined-before-submit').farmerId).toBeUndefined()
+            expect(W().editingId).toBeNull()
+        })
+        it('groupId 없는 옛 단건은 집합 검사 대상이 아니다(경계)', async () => {
+            const [g] = await unlinked(1)
+            const legacy = { ...g }
+            delete legacy.groupId
+            W().sampleLogs = [legacy]
+            openEdit([legacy])
+            const { m } = await submitWhileWaiting({}, (mm) => { mm.sampleLogs = [...mm.sampleLogs, { ...legacy, id: 'unrelated' }] })
+            expect(m.sampleLogs.find((l) => l.id === legacy.id).farmerId).toBe(A)
+        })
+        it('돌아가기 → 원본·저장소 그대로, 편집 상태 유지', async () => {
+            const g = await unlinked(2)
+            openEdit(g)
+            const before = JSON.stringify(W().sampleLogs)
+            const stored = localStorage.getItem(bucketKey())
+            answerWith({ cancelled: true })
+            await T.water.submit(W(), { name: '김철수', phone: '010-1234-5678', rows: 2 })
+            expect(JSON.stringify(W().sampleLogs)).toBe(before)
+            expect(localStorage.getItem(bucketKey())).toBe(stored)
+            expect(W().editingId).toBe(g[0].id)
+            expect(W().resetForm).not.toHaveBeenCalled()
+        })
+        it('축소(2→1) → 선택 → 줄어든 멤버만 클라우드 삭제', async () => {
+            const g = await unlinked(2)
+            openEdit(g)
+            await withCloud(async (cloud) => {
+                answerWith({ choice: A, confirmed: true })
+                await T.water.submit(W(), { name: '김철수', phone: '010-1234-5678', rows: 1 })
+                const kept = [...g].sort((a, b) => (parseInt(a.receptionNumber, 10) || 0) - (parseInt(b.receptionNumber, 10) || 0))
+                expect(W().sampleLogs.map((l) => l.id)).toEqual([kept[0].id])
+                expect(cloud.delete.mock.calls.map((c) => c[2])).toEqual([String(kept[1].id)])
+            })
+        })
+        it('시료 용량 초과 → 목록을 적용 전으로, 편집 유지', async () => {
+            const g = await unlinked(2)
+            openEdit(g)
+            const before = JSON.stringify(W().sampleLogs)
+            answerWith({ choice: A, confirmed: true })
+            quotaOn()
+            await T.water.submit(W(), { name: '김철수', phone: '010-1234-5678', rows: 2 })
+            expect(JSON.stringify(W().sampleLogs)).toBe(before)
+            expect(W().editingId).toBe(g[0].id)
+            expect(W().resetForm).not.toHaveBeenCalled()
+        })
+        it('키 불변 수정(이미 연결) → 모달 없음', async () => {
+            const g = await register('water', { rows: 2 })
+            openEdit(g)
+            const pick = vi.fn()
+            window.FarmerCandidatePicker = { pick }
+            await T.water.submit(W(), { name: '김철수', phone: '010-1234-5678', rows: 2 })
+            expect(pick).not.toHaveBeenCalled()
+            expect(W().sampleLogs.map((l) => l.farmerId)).toEqual(g.map((l) => l.farmerId))
         })
     })
 })

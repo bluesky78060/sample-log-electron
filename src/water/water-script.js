@@ -337,12 +337,17 @@ class WaterSampleManager extends window.BaseSampleManager {
     // ========================================
     // 오버라이드: 폼 제출
     // ========================================
+    // 후보 선택을 기다리는 비동기 제출 — 가드는 runGuardedSubmit 하나가 소유한다 (SAMPL-1-193 §4.1)
     submitForm() {
+        return this.runGuardedSubmit(() => this._submitFormInner());
+    }
+
+    async _submitFormInner() {
         if (this.editingId) {
-            this.updateSample();
-            return;
+            return await this._updateSampleInner();
         }
 
+        const snap = this.captureSaveSnapshot('new');
         const formData = new FormData(this.form);
         const samplingLocations = this.getAllSamplingLocations();
         const samplingCrops = this.getAllSamplingCrops();
@@ -388,10 +393,13 @@ class WaterSampleManager extends window.BaseSampleManager {
             };
             newLogs.push(data);
         }
-        newLogs = this.linkFarmerRecords(newLogs);
-        this.sampleLogs.push(...newLogs);
-
-        this.saveLogs();
+        const prepared = await this.linkFarmerRecordsInteractive(newLogs);
+        if (!prepared) return; // 접수 화면으로 돌아가기 — 폼 그대로
+        const saved = this.commitFarmerSave(prepared, snap, (records) => {
+            newLogs = records;
+            this.sampleLogs.push(...records);
+        });
+        if (!saved) return;
 
         const totalCount = samplingLocations.length;
         this.showToast(`시료 ${totalCount}건이 등록되었습니다.`, 'success');
@@ -732,7 +740,12 @@ class WaterSampleManager extends window.BaseSampleManager {
     //  - 그룹 멤버(이전에 한 번의 접수로 만들어진 N개 행) 전체를 새 입력값으로 재생성
     //  - 기존 createdAt/isComplete/testResult 등 행별 보존 필드는 매칭하여 유지
     // ========================================
+    /** 직접 진입용 — 가드를 잡는 얇은 래퍼. submitForm 안에서는 _updateSampleInner를 부른다 */
     updateSample() {
+        return this.runGuardedSubmit(() => this._updateSampleInner());
+    }
+
+    async _updateSampleInner() {
         const formData = new FormData(this.form);
         // String 정규화: 숫자형 id 레코드에서도 조회되도록 (SAMPL-1-147)
         const log = this.sampleLogs.find(l => String(l.id) === String(this.editingId));
@@ -760,6 +773,13 @@ class WaterSampleManager extends window.BaseSampleManager {
             : [log];
         const oldById = new Map(oldMembers.map(m => [String(m.id), m]));
         const groupId = log.groupId || oldMembers[0]?.groupId || this.generateId();
+        // 스냅샷은 await 전에. 그룹 집합은 지금 목록이 옛 멤버와 같을 때만 본다 — 편집을 연 뒤 붙은 행은
+        // 이 저장이 건드리지 않으므로(적용은 oldById만 뺀다) 집합 검사는 영구 중단만 만든다
+        const nowGroupIds = log.groupId
+            ? this.sampleLogs.filter(l => l.groupId === log.groupId).map(l => String(l.id)).sort() : [];
+        const sameSet = JSON.stringify(nowGroupIds) === JSON.stringify([...oldById.keys()].sort());
+        const snap = this.captureSaveSnapshot(oldMembers.length > 1 ? 'group-edit' : 'edit', oldMembers,
+            log.id, log.groupId && sameSet ? log.groupId : null);
 
         const commonData = {
             ...this.collectCommonFormData(formData),
@@ -774,8 +794,7 @@ class WaterSampleManager extends window.BaseSampleManager {
             return na - nb;
         });
 
-        // 기존 그룹 멤버 제거 (로컬). Firestore 측 잔류 방지를 위해 시료수 축소분은 명시 삭제
-        this.sampleLogs = this.sampleLogs.filter(l => !oldById.has(String(l.id)));
+        // 초안은 목록 밖에서 만든다 — 옛 멤버는 commit 안에서 뺀다. 시료수 축소분은 클라우드에서 명시 삭제
         const newSlotCount = samplingLocations.length;
         // 축소된 그룹 멤버(잔여 슬롯) ID 수집 — persistRecords가 개별 삭제 처리 (L1 Phase 3 P3-C)
         const removedIds = oldOrdered.slice(newSlotCount).map(o => String(o.id));
@@ -817,9 +836,14 @@ class WaterSampleManager extends window.BaseSampleManager {
             rebuilt.push(data);
         }
         // 늘어난 행은 옛 레코드가 없어 farmer 필드가 없다 — 그룹 전체를 함께 넘겨 같은 ID를 받게 한다
-        this.sampleLogs.push(...this.linkFarmerRecords(rebuilt, oldMembers));
+        const prepared = await this.linkFarmerRecordsInteractive(rebuilt, oldMembers);
+        if (!prepared) return; // 돌아가기 — 폼·편집 상태 그대로
+        const saved = this.commitFarmerSave(prepared, snap, (records) => {
+            this.sampleLogs = this.sampleLogs.filter(l => !oldById.has(String(l.id)));
+            this.sampleLogs.push(...records);
+        }, removedIds);
+        if (!saved) return;
 
-        this.persistRecords([], removedIds);
         if (typeof this.filterAndRenderLogs === 'function') {
             this.filterAndRenderLogs();
         }
@@ -1366,7 +1390,10 @@ class WaterSampleManager extends window.BaseSampleManager {
         if (this.navSubmitBtn) {
             this.navSubmitBtn.addEventListener('click', () => {
                 if (this.form.checkValidity()) {
-                    this.submitForm();
+                    Promise.resolve(this.submitForm()).catch((err) => {
+                        (window.logger?.error || console.error)('[submitForm] 저장 실패:', err);
+                        this.showToast('저장 중 오류가 발생했습니다. 다시 시도해 주세요.', 'error');
+                    });
                 } else {
                     this.form.reportValidity();
                 }
