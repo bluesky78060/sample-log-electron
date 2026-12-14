@@ -927,3 +927,330 @@ describe('잔류농약 T3 — 후보 선택·별칭·대기 중 경쟁', () => {
         })
     })
 })
+
+// ── SAMPL-1-193 M2: 토양 후보 선택 ─────────────────────────────────
+describe('토양 T3 — 후보 선택·번호 재검사(§1.6.1)·대기 중 경쟁', () => {
+    const S = () => managers.soil
+    const A = 'FM-AAAAA-AAAAA'
+    const fm = (id, over = {}) => ({ id, basis: 'applicant', name: '김철수', phoneDigits: '01099990000', applicantType: '개인',
+        address: '경북 봉화군 봉화읍 내성리 1', aliases: [], mergedInto: null, createdAt: '2027-01-02T00:00:00.000Z', ...over })
+    const setMaster = (list) => localStorage.setItem('farmers', JSON.stringify(list))
+    const bucketKey = () => S().getStorageKey('2027')
+    const bucket = () => JSON.parse(localStorage.getItem(bucketKey()) || '[]')
+    const toasts = () => S().showToast.mock.calls.map((c) => c[0])
+    const farmersWrites = (spy) => spy.mock.calls.filter(([k]) => k === 'farmers').length
+    function deferredPick() {
+        let resolve
+        const pick = vi.fn(() => new Promise((r) => { resolve = r }))
+        window.FarmerCandidatePicker = { pick }
+        return { pick, answer: (v) => resolve(v) }
+    }
+    const answerWith = (v) => { window.FarmerCandidatePicker = { pick: vi.fn(async () => v) } }
+    const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
+    const other = (over = {}) => ({ id: 'other-' + Math.random().toString(36).slice(2), groupId: 'other-group',
+        receptionNumber: '100', landClass1: '논', name: '이영희', ...over })
+    beforeEach(() => { S().landClass1Select = { value: '논' } })
+
+    /** 제출하고 picker 앞에서 멈춘다 → inject → 답 */
+    async function submitWhileWaiting(p, inject, answer = { choice: A, confirmed: true }) {
+        const d = deferredPick()
+        const m = S()
+        const run = T.soil.submit(m, { name: '김철수', phone: '010-1234-5678', ...p })
+        await flush()
+        expect(d.pick).toHaveBeenCalledTimes(1)
+        const setSpy = vi.spyOn(localStorage, 'setItem')
+        inject(m)
+        const snapshot = JSON.stringify(m.sampleLogs)
+        d.answer(answer)
+        await run
+        return { m, setSpy, snapshot }
+    }
+    const expectAborted = ({ m, setSpy, snapshot }, msgPart) => {
+        expect(JSON.stringify(m.sampleLogs)).toBe(snapshot)
+        expect(farmersWrites(setSpy)).toBe(0)
+        expect(setSpy.mock.calls.filter(([k]) => k === bucketKey())).toEqual([])
+        expect(master().find((f) => f.id === A).aliases).toEqual([])
+        if (msgPart) expect(toasts().some((t) => t.includes(msgPart))).toBe(true)
+        expect(m.cancelEditMode).not.toHaveBeenCalled()
+        expect(m.runVerificationForModal).not.toHaveBeenCalled()
+    }
+    /** 키 없이 저장된(미연결) 묶음 → 번호를 채워 수정하면 이름만 일치 모달 */
+    async function unlinked(rows) {
+        setMaster([fm(A)])
+        const g = await register('soil', { phone: '', rows })
+        expect(g[0].farmerUnlinked).toEqual({ reason: 'no-key' })
+        S().showToast.mockClear()
+        S().runVerificationForModal.mockClear()
+        return g
+    }
+    const openEdit = (g) => {
+        S().editingId = g.length > 1 ? null : g[0].id
+        S().editingGroupIds = g.length > 1 ? g.map((l) => String(l.id)) : []
+    }
+
+    describe('신규', () => {
+        it('이름만 일치 → 후보 선택 → 모든 필지가 그 ID·별칭, 주소 검증은 저장 뒤', async () => {
+            setMaster([fm(A)])
+            answerWith({ choice: A, confirmed: true })
+            const rows = await register('soil', { rows: 2 })
+            expect(rows.map((r) => r.farmerId)).toEqual([A, A])
+            expect(master()[0].aliases).toEqual([{ name: '김철수', phoneDigits: '01012345678', until: null }])
+            expect(bucket().map((r) => r.farmerId)).toEqual([A, A])
+            expect(S().runVerificationForModal).toHaveBeenCalledTimes(1)
+            expect(S().runVerificationForModal.mock.calls[0][0].map((r) => r.id)).toEqual(rows.map((r) => r.id))
+        })
+        it('돌아가기 → 저장·마스터 무변경, 폼·필지 보존, 결과 모달·검증 없음', async () => {
+            setMaster([fm(A)])
+            answerWith({ cancelled: true })
+            const rows = await register('soil', {})
+            expect(rows).toEqual([])
+            expect(localStorage.getItem(bucketKey())).toBeNull()
+            expect(master()).toHaveLength(1)
+            expect(S().form.querySelector('[name="name"]').value).toBe('김철수')
+            expect(S().addParcel).not.toHaveBeenCalled()
+            expect(S().showRegistrationResult).not.toHaveBeenCalled()
+            expect(S().runVerificationForModal).not.toHaveBeenCalled()
+        })
+        it('대기 중 다른 접수가 같은 번호(같은 경지구분)를 차지 → 무쓰기 중단, 자동 재부여 없음', async () => {
+            setMaster([fm(A)])
+            const r = await submitWhileWaiting({ no: '100' }, (m) => { m.sampleLogs = [...m.sampleLogs, other()] })
+            expectAborted(r, '기다리는 동안 접수번호 100')
+            expect(S().receptionNumberInput.value).toBe('')
+            expect(S().form.querySelector('[name="receptionNumber"]').value).toBe('100')
+        })
+        it('대기 중 하위번호(100-1)로 차지해도 기준번호로 충돌', async () => {
+            setMaster([fm(A)])
+            expectAborted(await submitWhileWaiting({ no: '100' },
+                (m) => { m.sampleLogs = [...m.sampleLogs, other({ receptionNumber: '100-1' })] }), '접수번호 100')
+        })
+        it('경계: 다른 경지구분·F번호·다른 번호는 충돌이 아니다 → 저장', async () => {
+            setMaster([fm(A)])
+            const { m } = await submitWhileWaiting({ no: '100' }, (mm) => {
+                mm.sampleLogs = [...mm.sampleLogs, other({ landClass1: '밭' }), other({ receptionNumber: 'F100' }),
+                    other({ receptionNumber: '101' })]
+            })
+            expect(m.sampleLogs.filter((l) => l.name === '김철수').map((l) => l.farmerId)).toEqual([A])
+        })
+        it('대기 중 연도 전환 → 중단', async () => {
+            setMaster([fm(A)])
+            expectAborted(await submitWhileWaiting({}, (m) => { m.selectedYear = '2028' }), '연도가 바뀌었습니다')
+            S().selectedYear = '2027'
+        })
+        it('시료 용량 초과 → 목록 복원·별칭 안내 1회, 폼 보존, 결과 모달·검증 없음', async () => {
+            setMaster([fm(A)])
+            answerWith({ choice: A, confirmed: true })
+            const real = localStorage.setItem
+            vi.spyOn(localStorage, 'setItem').mockImplementation((k, v) => {
+                if (k === bucketKey()) throw Object.assign(new Error('full'), { name: 'QuotaExceededError' })
+                return real.call(localStorage, k, v)
+            })
+            const rows = await register('soil', {})
+            expect(rows).toEqual([])
+            expect(S().sampleLogs).toEqual([])
+            expect(toasts()).toEqual([window.FarmerFormLink.saveFailureNotice(
+                { newFarmer: false, aliasAdded: true, aliasFailed: false }, true)])
+            expect(S().addParcel).not.toHaveBeenCalled()
+            expect(S().runVerificationForModal).not.toHaveBeenCalled()
+            expect(S().showRegistrationResult).not.toHaveBeenCalled()
+        })
+        it('저장 후 sessionStorage 실패는 저장 실패가 아니다', async () => {
+            const ss = vi.fn(() => { throw new Error('blocked') })
+            vi.stubGlobal('sessionStorage', { setItem: ss })
+            try {
+                const rows = await register('soil', {})
+                expect(ss).toHaveBeenCalled()
+                expect(rows).toHaveLength(1)
+                expect(bucket()).toHaveLength(1)
+                expect(S().runVerificationForModal).toHaveBeenCalledTimes(1)
+                expect(toasts()).toContain('1건의 시료가 접수되었습니다.')
+            } finally { vi.unstubAllGlobals() }
+        })
+        it('이중 제출 — 대기 중 다시 눌러도 picker 1회·저장 1회, 끝나면 가드 해제', async () => {
+            setMaster([fm(A)])
+            const d = deferredPick()
+            const p1 = register('soil', {})
+            await flush()
+            await S().submitForm()
+            expect(d.pick).toHaveBeenCalledTimes(1)
+            d.answer({ choice: 'new', confirmed: true })
+            await p1
+            expect(bucket()).toHaveLength(1)
+            expect(S()._submitting).toBe(false)
+        })
+        it('클라우드 쓰기는 로컬 저장 뒤 이번 레코드만(id 포함), 삭제 없음', async () => {
+            const save = vi.fn(async () => true)
+            const del = vi.fn(async () => true)
+            const prev = window.firestoreDb
+            window.firestoreDb = { isEnabled: () => true, save, delete: del }
+            try {
+                const rows = await register('soil', { rows: 2 })
+                expect(save.mock.calls.map((c) => c[2]).sort()).toEqual(rows.map((r) => String(r.id)).sort())
+                expect(save.mock.calls.every((c) => c[0] === 'soil' && c[1] === 2027)).toBe(true)
+                expect(del).not.toHaveBeenCalled()
+            } finally { window.firestoreDb = prev }
+        })
+    })
+
+    describe('Q-c — 구분 입력이 없는 토양의 「구분 모름」 반복', () => {
+        it('구분이 있는 마스터(다른 시료에서 생성)와 같은 신청인 → 접수마다 모달, 기본 = 그 농가', async () => {
+            setMaster([fm(A, { phoneDigits: '01012345678' })])
+            answerWith({ choice: A, confirmed: true })
+            const [r1] = await register('soil', {})
+            const [r2] = await register('soil', { no: '200' })
+            expect(window.FarmerCandidatePicker.pick).toHaveBeenCalledTimes(2)
+            const ev = window.FarmerCandidatePicker.pick.mock.calls[0][0].current
+            expect(ev.reason).toBe('applicant-type-unknown')
+            expect(ev.autoId).toBe(A)
+            expect([r1.farmerId, r2.farmerId]).toEqual([A, A])
+            expect(r1.farmerReview).toBeUndefined()
+        })
+        it('Esc → 같은 ID + 확인 표시(지금 동작과 같다)', async () => {
+            setMaster([fm(A, { phoneDigits: '01012345678' })])
+            const [r] = await register('soil', {})
+            expect(r.farmerId).toBe(A)
+            expect(r.farmerReview?.reasons).toEqual(['applicant-type-unknown'])
+        })
+        it('토양에서 처음 만든 농가(구분 없음)끼리는 모달 없음', async () => {
+            const [r1] = await register('soil', {})
+            const [r2] = await register('soil', { no: '200' })
+            expect(window.FarmerCandidatePicker.pick).not.toHaveBeenCalled()
+            expect(r2.farmerId).toBe(r1.farmerId)
+        })
+    })
+
+    describe('단건 수정', () => {
+        it('대기 중 다른 접수가 같은 번호 차지 → 중단 / 자기 레코드는 제외', async () => {
+            const [g] = await unlinked(1)
+            openEdit([g])
+            expectAborted(await submitWhileWaiting({ no: g.receptionNumber },
+                (m) => { m.sampleLogs = [...m.sampleLogs, other({ receptionNumber: g.receptionNumber })] }),
+            `기다리는 동안 접수번호 ${g.receptionNumber}`)
+        })
+        it('경계: 번호 그대로·충돌 없음 → 그 레코드만 ID로 찾아 교체, addressVerified 초기화', async () => {
+            const lead = await register('soil', { name: '이영희', phone: '010-3333-4444', no: '5' })
+            const [g] = await unlinked(1)
+            S().sampleLogs.find((l) => l.id === g.id).addressVerified = true
+            const before = S().sampleLogs.find((l) => l.id === g.id)
+            openEdit([before])
+            const { m } = await submitWhileWaiting({ no: g.receptionNumber },
+                (mm) => { mm.sampleLogs = mm.sampleLogs.filter((l) => l.id !== lead[0].id) })
+            const saved = m.sampleLogs.find((l) => l.id === g.id)
+            expect(saved.farmerId).toBe(A)
+            expect(saved.addressVerified).toBeUndefined()
+            expect(m.sampleLogs.map((l) => l.id)).toEqual([g.id])
+            expect(m.cancelEditMode).toHaveBeenCalled()
+        })
+        it('경계: 편집을 연 뒤(제출 전) 같은 그룹에 행이 붙어도 단건 저장은 그 행만 바꾸고 막히지 않는다', async () => {
+            const [g] = await unlinked(1)
+            openEdit([g])
+            S().sampleLogs.push({ ...g, id: 'joined-before-submit', receptionNumber: '99' })
+            answerWith({ choice: A, confirmed: true })
+            await T.soil.submit(S(), { name: '김철수', phone: '010-1234-5678', no: g.receptionNumber })
+            expect(S().sampleLogs.find((l) => l.id === g.id).farmerId).toBe(A)
+            expect(S().sampleLogs.find((l) => l.id === 'joined-before-submit').farmerId).toBeUndefined()
+            expect(S().cancelEditMode).toHaveBeenCalled()
+        })
+        it('대상 삭제 → 편집 대상 사라짐 안내', async () => {
+            const [g] = await unlinked(1)
+            openEdit([g])
+            expectAborted(await submitWhileWaiting({ no: g.receptionNumber }, (m) => { m.sampleLogs = [] }),
+                window.BaseSampleManager.EDIT_TARGET_MISSING_MESSAGE)
+        })
+        it('대상 내용 변경 → 중단', async () => {
+            const [g] = await unlinked(1)
+            openEdit([g])
+            expectAborted(await submitWhileWaiting({ no: g.receptionNumber },
+                (m) => { m.sampleLogs = m.sampleLogs.map((l) => ({ ...l, note: '다른 창' })) }), '다른 곳에서 이 접수가 바뀌었습니다')
+        })
+        it('돌아가기 → 원본·저장소 그대로, 편집 상태 유지', async () => {
+            const [g] = await unlinked(1)
+            openEdit([g])
+            const before = JSON.stringify(S().sampleLogs)
+            const stored = localStorage.getItem(bucketKey())
+            answerWith({ cancelled: true })
+            await T.soil.submit(S(), { name: '김철수', phone: '010-1234-5678', no: g.receptionNumber })
+            expect(JSON.stringify(S().sampleLogs)).toBe(before)
+            expect(localStorage.getItem(bucketKey())).toBe(stored)
+            expect(S().editingId).toBe(g.id)
+        })
+    })
+
+    describe('그룹 수정', () => {
+        it('대기 중 목록을 건드리지 않는다(초안은 목록 밖) → 후보 선택 후 한 번 적용', async () => {
+            const g = await unlinked(2)
+            openEdit(g)
+            const before = JSON.stringify(S().sampleLogs)
+            let during
+            const { m } = await submitWhileWaiting({ rows: 2, no: g[0].receptionNumber }, (mm) => { during = JSON.stringify(mm.sampleLogs) })
+            expect(during).toBe(before)
+            expect(m.sampleLogs.map((l) => l.id).sort()).toEqual(g.map((l) => l.id).sort())
+            for (const l of m.sampleLogs) expect(l.farmerId).toBe(A)
+            expect(bucket().map((l) => l.farmerId)).toEqual([A, A])
+        })
+        it('대기 중 다른 접수가 같은 번호 차지 → 중단 / 자기 그룹 번호는 제외', async () => {
+            const g = await unlinked(2)
+            openEdit(g)
+            expectAborted(await submitWhileWaiting({ rows: 2, no: g[0].receptionNumber },
+                (m) => { m.sampleLogs = [...m.sampleLogs, other({ receptionNumber: g[1].receptionNumber })] }),
+            `기다리는 동안 접수번호 ${g[1].receptionNumber}`)
+        })
+        it('대기 중 같은 그룹 멤버 증가 → 중단', async () => {
+            const g = await unlinked(2)
+            openEdit(g)
+            expectAborted(await submitWhileWaiting({ rows: 2, no: g[0].receptionNumber },
+                (m) => { m.sampleLogs = [...m.sampleLogs, { ...g[0], id: 'other-window', receptionNumber: '99' }] }),
+            '다른 곳에서 이 접수가 바뀌었습니다')
+        })
+        it('편집을 연 뒤(제출 전) 붙은 같은 그룹 멤버는 막지 않는다 — 지금처럼 그룹째 갈아 끼운다(경계)', async () => {
+            const g = await unlinked(2)
+            openEdit(g)
+            S().sampleLogs.push({ ...g[0], id: 'joined-before-submit', receptionNumber: '99' })
+            answerWith({ choice: A, confirmed: true })
+            await T.soil.submit(S(), { name: '김철수', phone: '010-1234-5678', rows: 2, no: g[0].receptionNumber })
+            expect(S().sampleLogs.map((l) => l.id).sort()).toEqual(g.map((l) => l.id).sort())
+            expect(S().cancelEditMode).toHaveBeenCalled()
+        })
+        it('삭제 확인 취소 → 모달·쓰기 없음, 목록 그대로', async () => {
+            const g = await unlinked(2)
+            openEdit(g)
+            vi.spyOn(window, 'confirm').mockReturnValue(false)
+            const pick = vi.fn()
+            window.FarmerCandidatePicker = { pick }
+            const before = JSON.stringify(S().sampleLogs)
+            await T.soil.submit(S(), { name: '김철수', phone: '010-1234-5678', rows: 1, no: g[0].receptionNumber })
+            expect(pick).not.toHaveBeenCalled()
+            expect(JSON.stringify(S().sampleLogs)).toBe(before)
+        })
+        it('축소 확인 → 선택 → 줄어든 멤버는 클라우드에서 지운다', async () => {
+            const g = await unlinked(2)
+            openEdit(g)
+            vi.spyOn(window, 'confirm').mockReturnValue(true)
+            const save = vi.fn(async () => true)
+            const del = vi.fn(async () => true)
+            const prev = window.firestoreDb
+            window.firestoreDb = { isEnabled: () => true, save, delete: del }
+            try {
+                answerWith({ choice: A, confirmed: true })
+                await T.soil.submit(S(), { name: '김철수', phone: '010-1234-5678', rows: 1, no: g[0].receptionNumber })
+                expect(S().sampleLogs.map((l) => l.id)).toEqual([g[0].id])
+                expect(del.mock.calls.map((c) => c[2])).toEqual([String(g[1].id)])
+                expect(save.mock.calls.map((c) => c[2])).toEqual([String(g[0].id)])
+            } finally { window.firestoreDb = prev }
+        })
+        it('시료 용량 초과 → 목록을 적용 전으로, 편집 상태 유지', async () => {
+            const g = await unlinked(2)
+            openEdit(g)
+            const before = JSON.stringify(S().sampleLogs)
+            answerWith({ choice: A, confirmed: true })
+            const real = localStorage.setItem
+            vi.spyOn(localStorage, 'setItem').mockImplementation((k, v) => {
+                if (k === bucketKey()) throw Object.assign(new Error('full'), { name: 'QuotaExceededError' })
+                return real.call(localStorage, k, v)
+            })
+            await T.soil.submit(S(), { name: '김철수', phone: '010-1234-5678', rows: 2, no: g[0].receptionNumber })
+            expect(JSON.stringify(S().sampleLogs)).toBe(before)
+            expect(S().cancelEditMode).not.toHaveBeenCalled()
+            expect(S().validateAndMarkLogs).not.toHaveBeenCalled()
+        })
+    })
+})

@@ -1520,12 +1520,22 @@ class BaseSampleManager {
      * 로컬 저장이 실패하면 메모리 목록을 적용 전으로 되돌린다. 안내는 한 번만 띄운다.
      * @param {any} prepared @param {any} snap @param {(records: Array) => void} applyRecords 목록에 반영(동기)
      * @param {Array<string>} [removedIds] 클라우드에서 지울 id
+     * @param {(() => { ok: true } | { ok: false, reason: string, message?: string }) | null} [extraValidate] 타입별 재검사(토양 번호 §1.6.1)
      * @returns {boolean} 저장됐는가
      */
-    commitFarmerSave(prepared, snap, applyRecords, removedIds = []) {
+    commitFarmerSave(prepared, snap, applyRecords, removedIds = [], extraValidate = null) {
+        /** @type {string | null} */ let abortMessage = null;
+        /** @type {Array} */ let applied = [];
         const out = prepared.commit({
-            validate: () => this.validateSnapshot(snap),
+            validate: () => {
+                const v = this.validateSnapshot(snap);
+                if (!v.ok || !extraValidate) return v;
+                const x = extraValidate();
+                if (!x.ok) abortMessage = x.message || null;
+                return x;
+            },
             apply: (records) => {
+                applied = records;
                 const before = this.sampleLogs.slice();
                 let ok = false;
                 let quota = false;
@@ -1545,6 +1555,7 @@ class BaseSampleManager {
         });
         if (out.aborted) {
             if (out.aborted === 'target-missing') this.notifyEditTargetMissing('submitForm', { reason: 'target-missing' });
+            else if (abortMessage) this.showToast(abortMessage, 'warning');
             else this.showToast(BaseSampleManager.SNAPSHOT_ABORT_MESSAGES[out.aborted]
                 || BaseSampleManager.SNAPSHOT_ABORT_MESSAGES['target-changed'], 'error');
             return false;
@@ -1563,7 +1574,7 @@ class BaseSampleManager {
             // 저장 후 훅 실패는 시료 저장 실패가 아니다(§1.7)
             (window.logger?.warn || console.warn)('[FarmerFormLink] 저장 후 처리 실패', { error: e?.name });
         }
-        this.deleteCloudRecords(removedIds);
+        this.syncCommittedRecords(applied, removedIds);
         const n = out.result?.notice;
         if (n) this.showToast(n.message, n.type);
         return true;
@@ -1619,6 +1630,14 @@ class BaseSampleManager {
      */
     persistRecords(newLogs = [], removedIds = []) {
         this.saveLogs();
+        this.deleteCloudRecords(removedIds);
+    }
+
+    /**
+     * commitFarmerSave 로컬 저장 성공 뒤 클라우드 반영. 기본은 afterLocalSave의 batchSave가 쓰기를 맡으므로 삭제만.
+     * @param {Array} records @param {Array<string>} removedIds
+     */
+    syncCommittedRecords(records, removedIds = []) {
         this.deleteCloudRecords(removedIds);
     }
 
