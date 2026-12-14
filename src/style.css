@@ -6678,3 +6678,74 @@ select {
         --primary-dark: #A3C0AA;
     }
 }
+
+/* =============================================
+   공용 날짜 입력 (SAMPL-1-194, src/shared/date-field.js)
+   ============================================= */
+.date-field {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+}
+
+.date-field > .date-field-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding-right: 2.25rem !important;
+    font-variant-numeric: tabular-nums;
+}
+
+.date-field-btn {
+    position: absolute;
+    right: 0.25rem;
+    top: 50%;
+    transform: translateY(-50%);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--gray-500);
+    cursor: pointer;
+}
+
+.date-field-btn .material-icons-outlined {
+    font-size: 1.125rem;
+}
+
+.date-field-btn:hover,
+.date-field-btn:focus-visible {
+    color: var(--gray-700);
+    background: var(--gray-100);
+}
+
+.date-field-btn:focus-visible {
+    outline: 2px solid var(--primary-hover);
+    outline-offset: 1px;
+}
+
+.date-field-btn[hidden] {
+    display: none;
+}
+
+/* showPicker() 의 기준점 — 보이지 않지만 렌더링은 돼야 한다(display:none 이면 Chromium 이 거부) */
+.date-field > input.date-field-picker {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    border: 0;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.date-field-input.date-field-invalid {
+    border-color: var(--danger) !important;
+}

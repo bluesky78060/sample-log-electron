@@ -20,6 +20,8 @@ import '../shared/sanitize.js';
 import '../shared/constants.js';
 import '../shared/utils.js';
 import '../shared/toast.js';
+// 년-월-일 날짜 입력 (SAMPL-1-194) — 페이지 스크립트보다 먼저 data-date-field 칸을 바꾼다
+import '../shared/date-field.js';
 import '../shared/address.js';
 import '../shared/address-parser.js';
 import '../shared/theme.js';

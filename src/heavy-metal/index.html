@@ -206,7 +206,7 @@
                                     </div>
                                     <div class="form-field">
                                         <label for="date">접수일자</label>
-                                        <input type="date" id="date" name="date" required>
+                                        <input type="date" data-date-field id="date" name="date" required>
                                     </div>
                                 </div>
                                 <div class="form-row">
@@ -288,7 +288,7 @@
                                 <div class="form-row">
                                     <div class="form-field">
                                         <label for="samplingDate">시료 채취일 <span class="required">*</span></label>
-                                        <input type="date" id="samplingDate" name="samplingDate" required>
+                                        <input type="date" data-date-field id="samplingDate" name="samplingDate" required>
                                     </div>
                                     <div class="form-field">
                                         <label for="sampleCount">시료수</label>
@@ -569,11 +569,11 @@
                         </label>
                         <div class="search-input-row">
                             <div class="search-input-wrapper">
-                                <input type="date" id="searchDateFromInput" class="search-input" title="시작일">
+                                <input type="date" data-date-field id="searchDateFromInput" class="search-input" title="시작일">
                             </div>
                             <span class="date-range-separator">~</span>
                             <div class="search-input-wrapper">
-                                <input type="date" id="searchDateToInput" class="search-input" title="종료일">
+                                <input type="date" data-date-field id="searchDateToInput" class="search-input" title="종료일">
                             </div>
                             <button type="button" id="clearSearchDate" class="btn-clear-field">초기화</button>
                         </div>
@@ -762,7 +762,7 @@
                 <p id="mailDateInfo" class="mail-date-info">선택한 0건의 우편발송일자를 입력하세요.</p>
                 <div class="form-field">
                     <label for="mailDateInput">발송일자</label>
-                    <input type="date" id="mailDateInput" class="mail-date-input">
+                    <input type="date" data-date-field id="mailDateInput" class="mail-date-input">
                 </div>
             </div>
             <div class="modal-footer">
@@ -791,7 +791,7 @@
                         <div class="import-field-row">
                             <div class="import-field">
                                 <label for="importDate">접수일자 <span class="required">*</span></label>
-                                <input type="date" id="importDate" required>
+                                <input type="date" data-date-field id="importDate" required>
                             </div>
                             <div class="import-field">
                                 <label for="importName">의뢰인 성명</label>
@@ -886,7 +886,7 @@
                 </div>
                 <div class="hm-test-date-row">
                     <label for="hmTestDate">검사일자</label>
-                    <input type="date" id="hmTestDate" class="hm-input">
+                    <input type="date" data-date-field id="hmTestDate" class="hm-input">
                 </div>
                 <div class="hm-fields-wrapper">
                     <table class="hm-fields-table">

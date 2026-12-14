@@ -1589,6 +1589,8 @@ class BaseSampleManager {
             this.log('제출이 이미 진행 중 — 무시');
             return;
         }
+        // 날짜칸의 잘못된 글자는 FormData 로 그대로 나간다 — 제출 버튼이 native 검증을 거치지 않는 타입(heavy-metal)도 여기서 막는다 (SAMPL-1-194)
+        if (window.DateField && !window.DateField.reportInvalid(this.form)) return;
         this._submitting = true;
         this.setSubmitBusy(true);
         try {

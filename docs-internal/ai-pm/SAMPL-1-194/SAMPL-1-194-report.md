@@ -1,6 +1,7 @@
 # SAMPL-1-194 접수일자 표시 순서 월/일/년 → 년/월/일 — 조사·선택지 보고
 
-- 상태: **조사 완료, 코드 변경 없음. 소유자 결정 대기.**
+- 상태: **구현 완료(로컬 커밋, push 안 함). 리뷰·테스트 봇 대기.** 소유자 결정 「1번」 = §4 (b) 공용 컴포넌트, 날짜 입력칸 전부, 순서 yyyy-mm-dd.
+- 구현 기준: origin/main `fae0699` (T3 #51 포함) 위로 리베이스. 구현 내역은 §9 부터.
 - 요청 원문: 「현재 접수 일자 순서가 월/일/년도 로 되어 있는데 이걸 년도/월/일 로 수정해줘」
 - 기준: origin/main `0366f2c` (v1.18.0), Electron 39.2.6
 
@@ -94,3 +95,138 @@ Chromium 이 로케일로 정한다. 앱 코드가 정하지 않으므로 「표
 
 Electron 메인에서 `app.commandLine.appendSwitch('lang', X)` 후 `BrowserWindow` 에 `data:` URL 로 `<input type="date" value="2026-12-14">` 를 로드하고
 `webContents.capturePage()` 로 PNG 를 찍어 육안 확인. 입력칸 내부는 closed shadow root 라 DOM 으로는 순서를 읽을 수 없다.
+
+---
+
+## 9. 구현 내역 (2026-12-14)
+
+**방식**: 원래 `<input type="date">` 요소를 버리지 않고 `data-date-field` 속성만 붙였다. `src/shared/date-field.js` 가 페이지 스크립트보다 먼저
+그 요소를 `type="text"` 로 바꾸고 `<span class="date-field">` 로 감싸 달력 버튼과 숨은 `type="date"`(showPicker 기준점)를 붙인다.
+id·name·required·`<label for>` 는 같은 요소에 그대로 남는다. 화면 글자가 곧 ISO(`yyyy-mm-dd`)이므로 FormData 도 ISO 다.
+
+- 입력: `inputmode=numeric`, `placeholder=yyyy-mm-dd`, `maxlength=10`. 숫자만 치면 `2026-12-14` 로 하이픈이 들어간다. 커서는 숫자 개수 기준으로 유지.
+  `2026.1.5`·`2026/12/14`·`2026. 12. 14.` 붙여넣기는 포커스 이탈(change) 때 `2026-01-05` 처럼 두 자리로 채운다.
+- 검증: 월·말일·윤년(1900 평년, 2000·2024 윤년) 검사. 틀리면 change 에서 빨간 테두리 + `aria-invalid` + `setCustomValidity` + 기존 `showToast(…, 'error')`.
+  입력 중에는 빨간 표시를 하지 않는다. `min`/`max` 속성도 customError 로 흡수(현재 HTML 에는 min/max 가 없다 — 아래 표).
+- 제출 차단: requestSubmit/checkValidity 경로(토양·잔류농약·수질·퇴비)는 customValidity 로 native 검증이 막는다.
+  **중금속은 nav 버튼이 native 검증 없이 `submitForm()` 을 바로 부른다** → `BaseSampleManager.runGuardedSubmit` 첫머리에 `DateField.reportInvalid(this.form)` 2줄을 넣어
+  5타입 공통으로 첫 잘못된 날짜칸에 포커스 + 토스트 후 저장 중단(T3 후보 모달은 이 뒤에 열리므로 영향 없음).
+- 달력: 버튼(`aria-label="<라벨> 달력에서 선택"`, `type=button`)이 숨은 date 칸의 `showPicker()` 를 연다. 미지원 환경은 버튼 숨김. 키보드 `Alt+↓` 로도 연다.
+  고르면 입력칸에 ISO 가 들어가고 `input`·`change` 가 한 번씩 나간다(흙토람·수질분석 일괄 검사일자의 change 리스너가 그대로 동작).
+- 동적 생성: `type=date` 를 만드는 JS 는 rg 로 0건. 그래도 MutationObserver 로 나중에 붙는 `data-date-field` 칸을 바꾼다.
+- 스타일: `src/style.css` 끝에 `.date-field*` 추가. 색은 `--gray-*`·`--danger`·`--primary-hover` 토큰만 써서 다크모드에서 토큰이 뒤집힌다.
+  폼별 다크모드 규칙(퇴비·잔류농약)은 이미 `input[type="text"]` 를 같이 잡고 있어 그대로 적용된다. 툴바 폭(`.toolbar-input`)만 `[data-date-field]` 를 추가(130→140px).
+- CSP/XSS: `innerHTML` 없음. 아이콘은 `textContent` 로 넣는 material-icons(`calendar_today`, 기존 폰트). 인라인 스크립트·스타일 추가 없음.
+
+### 변경 파일
+
+| 파일 | 변경 |
+| --- | --- |
+| `src/shared/date-field.js` (신규) | 공용 날짜 입력 모듈 `window.DateField` |
+| `src/{soil,water,compost,heavy-metal,pesticide,water-analysis,heuktoram}/index.html` | `type="date"` 37곳에 `data-date-field` 속성만 추가 |
+| 위 7곳 `*-entry.js` | `import '../shared/date-field.js'` (toast 다음, 페이지 스크립트 전) |
+| `src/shared/BaseSampleManager.js` | `runGuardedSubmit` 날짜 가드 2줄 |
+| `src/style.css`, `src/{water-analysis,heuktoram}/*-style.css` | 컴포넌트 스타일, 툴바 폭 |
+| `types/globals.d.ts` | `DateField` 전역 선언 |
+| `tests/unit/date-field.test.js` (신규) | 단위 79건 |
+| `tests/e2e/date-field.spec.js` (신규) | e2e 33건 |
+
+`*-script.js` 변경 **0건**. 저장·정렬·검색 비교·farmer-form-link 날짜 처리 변경 0건. `src/water/index.html.backup` 미변경.
+
+## 10. 기존 의존 점검 (rg 전수)
+
+| 의존 | 위치 | 새 칸에서 | 처리 |
+| --- | --- | --- | --- |
+| `el.value = log.date` (편집 채우기) | `BaseSampleManager.populateCommonFields`, 각 스크립트 `paTestDate`·`caTestDate`·`productionDate`·검색 필터 복원 | 동작 | 인스턴스 `value` setter: 유효 ISO 만 받고 그 외는 `''`(native 와 같음). 단 `2026.12.14` 같은 완성 날짜는 ISO 로 받아들인다(native 는 `''` — 옛 기록이 편집 시 날짜를 잃던 것보다 낫다) |
+| `.value` 읽기 (검색 기간·발송일·가져오기 접수일·검사일·채취일·일괄 검사일) | 5폼 스크립트·water-analysis·heuktoram | 동작 | getter: 완성된 실제 날짜만, 아니면 `''`(native 와 같음 → 기존 `|| today`·`if (!testDate) return` 폴백 그대로) |
+| `valueAsDate = new Date()` (오늘 자동 채움) | soil/water/compost/pesticide 스크립트, `BaseSampleManager.resetForm`, `excel-import-manager`(#importDate), `utils.setTodayDate` | **text 에서는 native 가 InvalidStateError** | 인스턴스 `valueAsDate`/`valueAsNumber` 정의로 흡수. native 와 같게 **UTC 기준**(KST 0~9시엔 전날 — 기존 동작 유지, §12) |
+| `FormData.get('date')`/`get('productionDate')` | `collectCommonFormData`, compost | 원 글자가 나감 | 화면 글자 = ISO. 잘못된 글자는 customValidity + `runGuardedSubmit` 가드가 저장 전에 막는다 |
+| `required` | 접수일자 5곳·`#importDate`·`#samplingDate` | 동작(native valueMissing) | 그대로 |
+| `min`/`max` | HTML·JS 모두 **0건**(보고서 §4 의 「검색 필터 min/max」는 실제로 없었다) | — | 속성이 생기면 customError 로 검사, 달력에도 전달 |
+| `change` 리스너 | `#bulkTestDate`(water-analysis·heuktoram) | 시점 변화: native 는 완성 즉시, text 는 포커스 이탈·Enter·달력 선택 시 | 값이 미완성이면 `''` 라 기존 `if (!testDate) return` 가 막는다 |
+| `form.reset()` | 5폼 `resetForm` | 동작 | reset 뒤 잘못 표시 해제 |
+| `type === 'date'` 비교·`input[type=date]` 순회 | JS 0건 | — | — |
+| CSS `input[type="date"]` | style.css 전역 radius, 퇴비·잔류농약 다크, `.search-input[type=date]`, `.toolbar-input[type=date]` | text 규칙이 같은 묶음에 있어 적용 | 툴바 폭만 추가 |
+| Enter·Esc | 폼 안 Enter = 암묵 제출(date 와 같음) → requestSubmit 검증/가드 통과. Esc 는 칸에서 처리하지 않음(모달 닫기 리스너 그대로) | 동작 | 실제 달력 팝업 안의 Esc 는 소유자 확인(§13) |
+
+## 11. 시험
+
+- **단위** `tests/unit/date-field.test.js` 79건: isValidISO(윤년·말일·형식 16), 마스크(19 + normalizeFinal 4), 부착·라벨·버튼·이중 부착·MutationObserver,
+  입력(숫자·하이픈·붙여넣기·뒤에서 지우기·가운데 편집 커서·미완성), 잘못된 날짜 4종(표시·안내·checkValidity), 윤년 정상, 고치면 해제, reportInvalid,
+  required, min/max, value 왕복·빈 값·null·쓰레기·옛 구분자, valueAsDate/valueAsNumber(UTC·null·TypeError), form.reset, 달력 버튼(showPicker 호출·min 전달·input/change 1회씩·Alt+↓·비활성·throw 시 포커스),
+  **7개 화면 index.html 을 jsdom 에 올려** 모든 date 칸이 `data-date-field` 이고 바뀌며 `.value` 가 ISO 로 읽히는지·접수일자 FormData ISO·entry import 순서, `runGuardedSubmit` 가드.
+- **전체 단위** 29파일 1412 통과 / 1 skip(기존). **tsc** 통과. **check:docs** 누락 0건(docs 는 재빌드하지 않았으므로 기존 산출물 대상).
+- **e2e (로컬 실측, docs 미변경)**: `vite build --outDir <scratchpad>` 로 임시 빌드해 별도 포트(8911)로 서빙, 임시 설정으로 실행.
+  - 신규 `tests/e2e/date-field.spec.js` **33/33 통과**.
+  - 기존 e2e 전체 포함 **523 통과 / 4 skip / 0 실패**. 기존 e2e 는 수정할 곳이 **없었다** — `type=date` 를 단언하는 곳이 없고 `fill('#samplingDate'…)`·`fill('#searchDateFromInput'…)`·`inputValue` 는 text 에서도 같게 동작했다.
+  - 임시 설정 파일은 지웠다. 테스트 봇은 `npm run build` 후 `npm test` 로 다시 돌려야 한다.
+
+### 변이 실행 (제품 코드, `tests/unit/date-field.test.js` 기준)
+
+| 변이 | 결과 |
+| --- | --- |
+| M1 말일 검사 제거 | KILLED (7 failed) |
+| M2 윤년 계산 틀림 | KILLED (11 failed) |
+| M3 value getter 가 미완성 글자 반환 | KILLED (7 failed) |
+| M4 setter 정규화·검증 없음 | KILLED (2 failed) |
+| M5 valueAsDate 로컬 날짜 | KILLED (8 failed) |
+| M6 하이픈 자동 삽입 없음 | KILLED (17 failed) |
+| M7 input 마스크 미적용 | KILLED (9 failed) |
+| M8 change 에서 안내 없음 | KILLED (4 failed) |
+| M9 setCustomValidity 없음 | KILLED (3 failed) |
+| M10 min 검사 제거 | KILLED (1 failed) |
+| M11 runGuardedSubmit 날짜 가드 제거 | KILLED (1 failed) |
+| M12 picker 선택 시 change 미발생 | KILLED (1 failed) |
+| M13 type=text 전환 안 함 | KILLED (24 failed) |
+| M14 마지막 칸 패딩 없음(normalizeFinal) | KILLED (2 failed) |
+| M15 커서 복원 없음 | KILLED (1 failed) |
+| M16 reportInvalid 항상 통과 | KILLED (2 failed) |
+| M17 reset 후 재검증 없음 | KILLED (1 failed) |
+| M18 showPicker 미지원도 버튼 표시 | KILLED (1 failed) |
+| M19 구분자 월 패딩 없음 | KILLED (4 failed) |
+| M20 이중 부착 방지 없음 | KILLED (시험이 끝나지 않음 — MutationObserver 무한 재부착, 수동 중단) |
+| M21 picker 에 min 미전달 | KILLED (1 failed, rc=1) |
+| M22 Alt+↓ 미지원 | KILLED (1 failed, rc=1) |
+| M23 MutationObserver 없음 | KILLED (1 failed, rc=1) |
+| M24 soil 엔트리 import 제거 | KILLED (1 failed, rc=1) |
+| M25 compost 생산일자 data-date-field 제거 | KILLED (1 failed, rc=1) |
+| M26 label 대신 고정 aria-label | KILLED (1 failed, rc=1) |
+
+26/26 KILLED. 매 변이 뒤 원본 복구 확인(단위 79 통과, `*.mutbak` 0).
+
+## 12. 못 한 것 / 알려진 차이
+
+- `npm run build`(docs 재빌드) 안 함 — 지시대로 테스트 봇 몫. 커밋에 docs/ 없음 → **PR 전 docs 재빌드·함께 커밋 필요**(check:docs·pre-push).
+- 리뷰(code-reviewer·codex·적대적) 안 함 — 작성자 자기 승인 금지. ai-pm submit_test/approve_review 도 하지 않았다.
+- 「오늘」 자동 채움이 UTC 기준이라 KST 0~9시에는 전날이 들어간다 — **native 시절과 같은 기존 동작**이라 바꾸지 않았다(다른 `toISOString()` 기반 today 폴백과 어긋나지 않게). 고치려면 별도 티켓.
+- `change` 시점이 native(완성 즉시)와 다르다(포커스 이탈·Enter·달력 선택). 일괄 검사일자는 완성 후 Tab/Enter 해야 전체 적용된다.
+- 달력 버튼이 Tab 순서에 하나씩 추가된다(입력칸 → 달력 버튼).
+- 실제 달력 팝업은 자동화로 조작하지 못했다(숨은 picker 의 change 로 대체 시험). 다크모드는 토큰 사용만 확인, 화면 대조는 못 했다.
+- Windows·Electron 실기 확인 못 함(macOS Chromium headless 만).
+
+## 13. 테스트 봇용 e2e 목록 (빌드 후)
+
+`npm run build && npm test` 로 기존 전체 + `tests/e2e/date-field.spec.js` 가 돈다. 추가로 보면 좋은 것:
+
+1. 폼별(토양·수질·퇴비·중금속·잔류농약) 접수일자: `type=text`·placeholder·달력 버튼 aria-label·오늘 ISO 채움 — spec 포함.
+2. 숫자만 입력 → 저장 → localStorage `date` 가 ISO — spec 포함(5폼).
+3. 잘못된 날짜(`20260230`) → 저장 안 됨·`aria-invalid` → 고치면 저장 — spec 포함(중금속 경로는 runGuardedSubmit 가드).
+4. 붙여넣기 `2026.1.5` → 이탈 시 `2026-01-05` — spec 포함.
+5. 달력: 숨은 picker change → 칸 반영 — spec 포함. 실제 팝업은 사람 확인.
+6. 검색기간(토양) 입력 → 필터 결과까지(현재 spec 은 값 형식만, 필터 결과 단언은 기존 `search-filter.spec.js`).
+7. 발송일 `#mailDateInput`: 목록에서 체크 → 발송일 모달 → `20261214` 입력 → 저장된 `mailDate` 가 ISO 인지(**spec 미포함, 추가 권장**).
+8. 엑셀 가져오기 `#importDate` 기본값 오늘·변경 후 가져온 레코드 `date` ISO(**미포함**).
+9. 분석 모달 `#paTestDate`/`#analysisTestDate`/`#caTestDate`/`#hmTestDate` 저장 후 다시 열면 같은 ISO(**미포함**).
+10. 퇴비 `#productionDate`·중금속 `#samplingDate` 저장 ISO(중금속은 spec 의 fill 로 간접 포함).
+11. 다크모드(`data-theme=dark`)에서 입력칸·달력 아이콘 대비 스크린샷 — 가능한 범위에서.
+12. T3 후보 선택 모달 흐름(같은 이름·전화 농가 → 후보 화면 → 선택/새 농가 → 저장)이 날짜칸 변경 후에도 같은지 — 기존 farmer e2e 로 523 통과에 포함됐으나, 날짜를 잘못 넣은 상태에서 제출하면 **후보 모달이 열리지 않고** 날짜칸에 포커스가 가는지 추가 권장.
+13. Tab 순서(접수번호 → 접수일자 → 달력 버튼 → 다음 칸)와 Enter 제출.
+
+## 14. 소유자 확인 체크리스트
+
+- [ ] Windows 설치본(Squirrel)에서 접수일자 칸이 `2026-12-14` 로 보이고 숫자 입력이 되는지.
+- [ ] 달력 버튼 → 팝업이 칸 아래에 뜨는지, 팝업에서 고른 날짜가 들어가는지, 팝업 안 Esc 가 모달(발송일·가져오기)까지 닫지 않는지.
+- [ ] 브라우저별 웹(Chrome·Edge·Safari): Safari 는 `showPicker` 지원 버전에 따라 버튼이 숨을 수 있다(그때는 직접 입력).
+- [ ] 다크모드에서 칸·아이콘이 읽히는지.
+- [ ] 일괄 검사일자(수질분석·흙토람): 입력 후 Enter/Tab 해야 전체 적용되는 것이 괜찮은지.
+- [ ] 밤 0~9시 「오늘」 자동값이 전날로 들어가는 기존 동작(§12)을 따로 고칠지.

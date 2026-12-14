@@ -64,6 +64,8 @@ declare global {
     var FarmerFormLink: any;
     /** 농가 후보 선택 화면 (SAMPL-1-193) */
     var FarmerCandidatePicker: any;
+    /** 공용 년-월-일 날짜 입력 (SAMPL-1-194) */
+    var DateField: any;
     var compostManager: any;
     var pesticideManager: any;
     var heuktoramManager: any;
@@ -104,6 +106,8 @@ declare global {
         FarmerFormLink: any;
         /** 농가 후보 선택 화면 (SAMPL-1-193) */
         FarmerCandidatePicker: any;
+        /** 공용 년-월-일 날짜 입력 (SAMPL-1-194) */
+        DateField: any;
         PreviewTable: any;
         waterManager: any;
         compostManager: any;
