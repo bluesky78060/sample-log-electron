@@ -24,6 +24,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
         };
         this.currentRegistrationData = null;
         this.pendingMailDateIndices = [];
+        this.navSubmitBtn = null;
 
         // 경상북도 지역명
         this.GYEONGBUK_REGION_NAMES = [
@@ -44,6 +45,8 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
         this.tableBody = document.getElementById('logTableBody');
         this.emptyState = document.getElementById('emptyState');
         this.recordCountEl = document.getElementById('recordCount');
+        // Base 제출 가드(setSubmitBusy·requestSubmitFocus)가 쓴다 — 폼에 submit 버튼이 없어 nav가 유일한 제출 버튼
+        this.navSubmitBtn = document.getElementById('navSubmitBtn');
     }
 
     // ========================================
@@ -1033,7 +1036,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
         }
 
         // 네비게이션 바 제출/취소 버튼
-        const navSubmitBtn = document.getElementById('navSubmitBtn');
+        const navSubmitBtn = this.navSubmitBtn;
         const navResetBtn = document.getElementById('navResetBtn');
         if (navSubmitBtn) navSubmitBtn.addEventListener('click', () => {
             Promise.resolve(this.submitForm()).catch((err) => {

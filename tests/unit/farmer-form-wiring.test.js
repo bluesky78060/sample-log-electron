@@ -1918,6 +1918,7 @@ describe('중금속 T3 — 원본 사본·snap.mode·후보 선택·대기 중 �
     describe('nav 제출 버튼 — 오류 경계', () => {
         it('submitForm이 거부되면 오류 안내 1회, 처리되지 않은 거부 없음', async () => {
             document.body.innerHTML = '<button id="navSubmitBtn"></button>'
+            H().cacheElements()
             // nav 버튼 배선은 함수 앞부분에 있다. 뒤쪽의 화면 의존(주소 자동완성·엑셀 등)은 시험 환경에서 던지므로 삼킨다
             try { H().setupTypeSpecificEvents() } catch { /* 위 주석 */ }
             H().submitForm = vi.fn(() => Promise.reject(new Error('boom')))
@@ -1931,6 +1932,61 @@ describe('중금속 T3 — 원본 사본·snap.mode·후보 선택·대기 중 �
             expect(toasts()).toEqual(['저장 중 오류가 발생했습니다. 다시 시도해 주세요.'])
             expect(err).toHaveBeenCalled()
             delete H().submitForm
+        })
+    })
+
+    describe('실제 DOM 배선 — nav가 유일한 제출 버튼: initUI가 속성에 붙이고, 대기 중 disabled·닫힌 뒤 포커스', () => {
+        let realPicker
+        beforeAll(async () => {
+            // 다른 describe가 이미 import했을 수 있다 — 모듈을 다시 실행해 진짜 picker를 잡는다
+            vi.resetModules()
+            await import('../../src/shared/farmer-candidate-picker.js')
+            realPicker = window.FarmerCandidatePicker
+        })
+        const dialog = () => document.querySelector('[role="dialog"]')
+        async function openViaNav() {
+            const m = H()
+            const { purpose, ...common } = COMMON
+            setForm(m, { ...common, name: '김철수', phoneNumber: '010-1234-5678', applicantType: '개인',
+                receptionNumber: '1', samplingLocation: '밭', cropName: '사과', samplingDate: '2027-01-04',
+                treeAge: '', sampleCount: '1' },
+            '<input type="checkbox" name="analysisItems" value="Cd" checked><input type="radio" name="purpose" value="일반" checked>')
+            m.form.id = 'sampleForm'
+            // 실제 index.html처럼 폼 밖 nav, 폼 안에는 submit 버튼이 없다
+            document.body.insertAdjacentHTML('beforeend', '<button type="button" id="navSubmitBtn">접수</button>')
+            try { m.initUI() } catch { /* 목록·페이지네이션 DOM은 없다 — cacheElements는 첫 줄에서 끝났다 */ }
+            try { m.setupTypeSpecificEvents() } catch { /* nav 배선 뒤쪽의 화면 의존 */ }
+            expect(m.form.querySelectorAll('button[type="submit"]')).toHaveLength(0)
+            const nav = document.getElementById('navSubmitBtn')
+            expect(m.navSubmitBtn).toBe(nav)
+            window.FarmerCandidatePicker = { pick: (ev, ctx) => realPicker.pick(ev, { ...ctx, readRecords: () => [] }) }
+            const save = vi.spyOn(m, 'commitFarmerSave')
+            nav.focus()
+            nav.click()
+            await flush()
+            expect(dialog()).not.toBeNull()
+            expect(nav.disabled).toBe(true)
+            nav.click() // disabled 버튼은 클릭이 가지 않고, 가더라도 가드가 막는다
+            await flush()
+            return { m, nav, save }
+        }
+        it.each([
+            ['후보 선택 저장', () => {
+                dialog().querySelector(`input[type="radio"][value="${A}"]`).click()
+                dialog().querySelector('.btn-confirm').click()
+            }, 1],
+            ['돌아가기', () => dialog().querySelector('.btn-cancel').click(), 0],
+            ['Esc', () => dialog().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), 1]
+        ])('%s → 버튼 다시 활성, 포커스가 nav 제출 버튼으로', async (_, act, commits) => {
+            setMaster([fm(A)])
+            const { m, nav, save } = await openViaNav()
+            act()
+            for (let i = 0; i < 5 && m._submitting; i++) await flush()
+            expect(m._submitting).toBe(false)
+            expect(dialog()).toBeNull()
+            expect(save).toHaveBeenCalledTimes(commits)
+            expect(nav.disabled).toBe(false)
+            expect(document.activeElement).toBe(nav)
         })
     })
 
