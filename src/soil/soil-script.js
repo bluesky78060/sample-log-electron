@@ -553,45 +553,49 @@ class SoilSampleManager extends window.BaseSampleManager {
     }
 
     // ========================================
-    // Override: saveLogs (soil-specific: sessionStorage)
+    // Override: 로컬 저장 (soil-specific: in-place id, 배치 동기화 없음, sessionStorage)
+    // saveLogs는 Base 그대로 — saveLogsLocal → afterLocalSave (SAMPL-1-193 §1.7)
     // ========================================
 
-    async saveLogs() {
+    /** @returns {boolean} 용량 초과면 false, 그 밖의 예외는 던진다 */
+    saveLogsLocal() {
         const yearStorageKey = this.getStorageKey(this.selectedYear);
         this.listViewStale = true;
         this._firebaseCache.delete(this.selectedYear);  // PER-9: 캐시 무효화
 
-        // ID가 없는 항목에 ID 추가 (in-place)
-        // 배열을 새 복사본으로 교체하지 않고 제자리에서 id만 보충한다. 복사본 교체 시
-        // 외부(예: runVerificationForModal에 넘긴 newLogs)에 보관된 log 참조가 고아가 되어
-        // 이후 mutation(addressVerified 등)이 실제 sampleLogs에 반영되지 않는 문제가 있었다.
-        // (필지 검증 빨강 표시 유실 근본 차단)
+        // ID 보충은 제자리에서 — 복사본으로 바꾸면 밖에 넘긴 log 참조(runVerificationForModal 등)가
+        // 고아가 되어 addressVerified 표시가 유실된다
         this.sampleLogs.forEach(item => {
             if (!item.id) item.id = this.generateId();
         });
 
-        // 로컬 저장 (Firebase는 개별 변경 시 호출자에서 직접 처리)
         try {
             localStorage.setItem(yearStorageKey, JSON.stringify(this.sampleLogs));
             this.log('로컬 저장 완료:', this.sampleLogs.length, '건');
+            return true;
         } catch (e) {
             if (e.name === 'QuotaExceededError' || e.code === 22) {
                 (window.logger?.warn || console.warn)('localStorage 용량 초과:', e);
-                this.showToast('저장 공간이 부족합니다. 오래된 연도의 데이터를 정리해 주세요.', 'error');
-                return;
+                return false;
             }
             throw e;
         }
+    }
 
-        // 자동 저장 실행
+    /** Firebase는 호출자가 변경분만 개별 저장한다(persistRecords·syncCommittedRecords) */
+    afterLocalSave() {
         const autoSaveEnabled = localStorage.getItem('soilAutoSaveEnabled') === 'true';
         if (autoSaveEnabled && (window.isElectron ? this.FileAPI?.autoSavePath : this.autoSaveFileHandle)) {
             this.autoSaveToFile();
         }
-
         this.updateRecordCount();
-
         sessionStorage.setItem('lastSaveTime', new Date().toISOString());
+    }
+
+    /** @param {Array} records @param {Array<string>} removedIds */
+    syncCommittedRecords(records, removedIds = []) {
+        if (removedIds.length) this.firebaseDeleteRecords(removedIds);
+        if (records.length) this.firebaseSaveRecords(records);
     }
 
     // ========================================
@@ -2169,20 +2173,21 @@ class SoilSampleManager extends window.BaseSampleManager {
 
 
     async submitForm() {
-        // ⚠️ **이중 제출을 막는다** (SAMPL-1-167, 독립 리뷰 MAJOR).
-        //    이 메서드는 클라우드 확인 때문에 async가 됐다. 그 사이(최대 4초)에
-        //    담당자가 버튼을 다시 누르면 **같은 번호로 두 건이 등록된다** —
-        //    이 티켓이 없애려던 바로 그 중복을, 이 티켓의 수정이 만들어내는 셈이다.
-        if (this._submitting) {
-            this.log('제출이 이미 진행 중 — 무시');
-            return;
-        }
-        this._submitting = true;
-        try {
-            return await this._submitFormInner();
-        } finally {
-            this._submitting = false;
-        }
+        // 이중 제출은 같은 번호 두 건을 만든다(SAMPL-1-167). 가드는 runGuardedSubmit 하나가 소유한다 (SAMPL-1-193)
+        return this.runGuardedSubmit(() => this._submitFormInner());
+    }
+
+    /**
+     * 후보 선택을 기다린 뒤 접수번호를 로컬 최신 목록으로 다시 본다(§1.6.1). 클라우드는 다시 묻지 않는다.
+     * 자동 재부여하지 않는다 — 마스터 쓰기 전에 중단하고 폼을 둔다.
+     * @param {Array<string>} numbers @param {string} landClass1 @param {{ids?: Array<string|number>, groupId?: string}} [exclude]
+     * @returns {{ ok: true } | { ok: false, reason: string, message: string }}
+     */
+    recheckReceptionNumbers(numbers, landClass1, exclude = {}) {
+        const dup = this.findDuplicateReceptionNumbers(numbers, this.sampleLogs, landClass1, exclude);
+        if (dup.length === 0) return { ok: true };
+        return { ok: false, reason: 'reception-duplicate',
+            message: `기다리는 동안 접수번호 ${dup.join(', ')}이(가) 다른 접수에 쓰였습니다. 다른 번호로 바꿔 주세요.` };
     }
 
     async _submitFormInner() {
@@ -2225,6 +2230,15 @@ class SoilSampleManager extends window.BaseSampleManager {
             }
 
             const groupId = oldGroupLogs[0]?.groupId;
+            // 스냅샷은 첫 await 전에. 그룹 집합은 지금 목록 기준 — 편집을 연 뒤 붙은 멤버까지 넣어야
+            // 대기와 무관한 차이로 매번 중단되지 않는다(적용은 지금처럼 그 멤버도 갈아 끼운다)
+            const groupMembers = groupId ? this.sampleLogs.filter(l => l.groupId === groupId) : oldGroupLogs;
+            const snap = this.captureSaveSnapshot('group-edit', groupMembers, oldGroupLogs[0].id, groupId || null);
+            const editNumbersToCheck = validParcels.map((_, index) => {
+                const num = baseNumber + index;
+                return isFillNumber ? `F${num}` : String(num);
+            });
+            const editingIdsNow = [...this.editingGroupIds];
 
             // 🚨 **수정 경로에는 중복 검사가 아예 없었다** (SAMPL-1-168).
             //    클라우드는커녕 같은 기기의 로컬 레코드와 겹쳐도 조용히 저장됐다.
@@ -2234,10 +2248,6 @@ class SoilSampleManager extends window.BaseSampleManager {
             //       기존 그룹 레코드를 지우므로, 그 뒤에 두면 막고 돌아갈 때
             //       담당자의 접수가 사라진 채로 남는다.
             {
-                const editNumbersToCheck = validParcels.map((_, index) => {
-                    const num = baseNumber + index;
-                    return isFillNumber ? `F${num}` : String(num);
-                });
                 const yearStorageKey = this.getStorageKey(this.selectedYear);
                 const localLogs = SampleUtils.safeParseJSON(yearStorageKey, []);
 
@@ -2260,7 +2270,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                     editNumbersToCheck,
                     editPool,
                     commonData.landClass1,
-                    { ids: this.editingGroupIds, groupId }
+                    { ids: editingIdsNow, groupId }
                 );
 
                 // ⚠️ 신규 등록과 달리 **자동으로 다른 번호를 부여하지 않는다.**
@@ -2277,10 +2287,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                 }
             }
 
-            // 기존 그룹 레코드 모두 제거
-            this.sampleLogs = this.sampleLogs.filter(l => l.groupId !== groupId);
-
-            // 새 레코드 생성 (필지 수 × 작물 수에 맞춰)
+            // 새 레코드는 목록 밖에서 만든다 — 선택을 기다리는 동안·취소 때 목록이 그대로여야 한다 (SAMPL-1-193 §4.1)
             const newLogs = [];
             // 🚨 옛 레코드는 **위치(필지·작물)로 짝지어야 한다.**
             //    예전에는 `oldGroupLogs[existingLogIdx++]`로 새 레코드 순서를 따라
@@ -2379,9 +2386,7 @@ class SoilSampleManager extends window.BaseSampleManager {
 
             newLogs.forEach(log => {
                 delete log.addressVerified; // 주소 편집 시 검증 초기화
-                this.sampleLogs.push(log);
             });
-            // localStorage 먼저(ID 할당 보장) + Firebase 삭제분 제거/새 레코드 저장 — persistRecords (L1 Phase 3 P3-C)
             const newIds = new Set(newLogs.map(l => l.id));
             const removedIds = oldGroupLogs.filter(l => !newIds.has(l.id)).map(l => l.id);
 
@@ -2401,16 +2406,20 @@ class SoilSampleManager extends window.BaseSampleManager {
                 : '빈 필지 주소 또는 빈 작물명이 있으면 해당 항목이 제외됩니다.';
             if (removedIds.length > 0 &&
                 !confirm(`기존 ${oldGroupLogs.length}건 중 ${removedIds.length}건이 삭제됩니다. (${removeReason}) 계속하시겠습니까?`)) {
-                this.sampleLogs = this.sampleLogs.filter(l => l.groupId !== groupId);  // 방금 추가한 새 레코드 제거
-                this.sampleLogs.push(...oldGroupLogs);                                 // 원본 그룹 복원
-                this.filterAndRenderLogs();
-                return;
+                return; // 목록을 건드리기 전이라 되돌릴 것이 없다
             }
-            // 농가 연결은 마스터를 먼저 쓰므로 취소할 수 있는 확인 뒤에 한다 (SAMPL-1-190)
-            const linkedLogs = this.linkFarmerRecords(newLogs, oldGroupLogs);
-            this.sampleLogs = this.sampleLogs.filter(l => l.groupId !== groupId);
-            this.sampleLogs.push(...linkedLogs);
-            this.persistRecords(linkedLogs, removedIds);
+            // 농가 선택은 취소할 수 있는 확인 뒤에 (SAMPL-1-190). await 뒤에는 commit까지 동기
+            const prepared = await this.linkFarmerRecordsInteractive(newLogs, oldGroupLogs);
+            if (!prepared) return; // 접수 화면으로 돌아가기 — 폼·편집 상태 그대로
+            let linkedLogs = newLogs;
+            const saved = this.commitFarmerSave(prepared, snap, (records) => {
+                linkedLogs = records;
+                const oldIds = new Set(snap.memberIds);
+                this.sampleLogs = this.sampleLogs.filter(l => !oldIds.has(String(l.id)));
+                this.sampleLogs.push(...records);
+            }, removedIds,
+            () => this.recheckReceptionNumbers(editNumbersToCheck, commonData.landClass1, { ids: editingIdsNow, groupId }));
+            if (!saved) return;
             this.filterAndRenderLogs();
             this.validateAndMarkLogs(linkedLogs).catch(err => // 그룹 수정 후 재검증 (백그라운드)
                 (window.logger?.error || console.error)('VWORLD 재검증 오류:', err)
@@ -2431,12 +2440,19 @@ class SoilSampleManager extends window.BaseSampleManager {
             }
 
             const existingLog = this.sampleLogs[logIndex];
+            const editId = String(existingLog.id);
+            // 한 행짜리 그룹일 때만 그룹 집합을 본다 — 이미 여럿이면 이 저장은 그 행 하나만 바꾼다
+            const soleGroupId = existingLog.groupId
+                && this.sampleLogs.filter(l => l.groupId === existingLog.groupId).length === 1 ? existingLog.groupId : null;
+            const snap = this.captureSaveSnapshot('edit', [existingLog], editId, soleGroupId);
+            const editedNumber = String(formData.get('receptionNumber') || '').trim();
+            const editedLandClass1 = formData.get('landClass1') || existingLog.landClass1 || LAND_CLASS1_DEFAULT;
+            const numberExclude = { ids: [editId], groupId: existingLog.groupId };
 
             // 🚨 **단일 수정도 접수번호를 폼에서 다시 읽는다** (아래 `receptionNumber:` 참조).
             //    `collectCommonFormData`에 번호가 없다는 이유로 "단일 수정은 번호를 못 바꾼다"고
             //    판단했는데 **틀렸다** — 독립 리뷰가 잡았다. 그룹과 똑같이 검사해야 한다.
             {
-                const editedNumber = String(formData.get('receptionNumber') || '').trim();
                 if (editedNumber) {
                     const yearStorageKey = this.getStorageKey(this.selectedYear);
                     const localLogs = SampleUtils.safeParseJSON(yearStorageKey, []);
@@ -2453,12 +2469,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                     // `5-1`(하위필지·분할)로 열렸을 수 있으므로 **기준번호로 맞춰** 비교한다.
                     // 풀 쪽도 기준번호로 보므로 한쪽만 원문이면 겹침을 통째로 놓친다.
                     const editedBase = editedNumber.split('-')[0];
-                    const dup = this.findDuplicateReceptionNumbers(
-                        [editedBase],
-                        editPool,
-                        formData.get('landClass1') || existingLog.landClass1 || LAND_CLASS1_DEFAULT,
-                        { ids: [this.editingId], groupId: existingLog.groupId }
-                    );
+                    const dup = this.findDuplicateReceptionNumbers([editedBase], editPool, editedLandClass1, numberExclude);
                     if (dup.length > 0) {
                         // 그룹과 같은 이유로 자동 재부여하지 않는다 — 이미 접수된 건의
                         // 번호를 말없이 바꾸면 분석결과 매칭 키가 어긋난다.
@@ -2505,10 +2516,20 @@ class SoilSampleManager extends window.BaseSampleManager {
                 updatedLog.cropsDisplay = firstParcel.crops.map(c => c.name).join(', ') || '-';
             }
 
-            delete updatedLog.addressVerified; // 주소 편집 시 검증 초기화
-            const [linkedLog] = this.linkFarmerRecords([updatedLog], [existingLog]);
-            this.sampleLogs[logIndex] = linkedLog;
-            this.persistRecords([linkedLog]); // localStorage + Firebase 개별 저장 (L1 Phase 3 P3-C)
+            delete updatedLog.addressVerified; // 주소 편집 시 검증 초기화 (초안에만)
+            const prepared = await this.linkFarmerRecordsInteractive([updatedLog], [existingLog]);
+            if (!prepared) return;
+            let linkedLog = updatedLog;
+            const saved = this.commitFarmerSave(prepared, snap, (records) => {
+                linkedLog = records[0];
+                // 대기 중 목록이 바뀌었을 수 있다 — 캡처한 logIndex가 아니라 ID로 다시 찾는다
+                const i = this.sampleLogs.findIndex(l => String(l.id) === editId);
+                this.sampleLogs[i] = linkedLog;
+            }, [],
+            () => editedNumber
+                ? this.recheckReceptionNumbers([editedNumber.split('-')[0]], editedLandClass1, numberExclude)
+                : { ok: true });
+            if (!saved) return;
             this.filterAndRenderLogs();
             this.validateAndMarkLogs([linkedLog]).catch(err => // 편집 후 재검증 (백그라운드)
                 (window.logger?.error || console.error)('VWORLD 재검증 오류:', err)
@@ -2531,6 +2552,7 @@ class SoilSampleManager extends window.BaseSampleManager {
             return isFillNumber ? `F${num}` : String(num);
         });
 
+        const snap = this.captureSaveSnapshot('new');
         const yearStorageKey = this.getStorageKey(this.selectedYear);
         const localLogs = SampleUtils.safeParseJSON(yearStorageKey, []);
 
@@ -2633,9 +2655,13 @@ class SoilSampleManager extends window.BaseSampleManager {
             }
         });
 
-        newLogs = this.linkFarmerRecords(newLogs);
-        newLogs.forEach(log => this.sampleLogs.push(log));
-        this.persistRecords(newLogs); // localStorage + Firebase 개별 저장 (L1 Phase 3 P3-C)
+        const prepared = await this.linkFarmerRecordsInteractive(newLogs);
+        if (!prepared) return;
+        const saved = this.commitFarmerSave(prepared, snap, (records) => {
+            newLogs = records;
+            this.sampleLogs.push(...records);
+        }, [], () => this.recheckReceptionNumbers(numbersToCheck, currentLandClass1));
+        if (!saved) return; // 주소 검증·결과 모달은 로컬 저장 성공 뒤에만
         this.filterAndRenderLogs();
         this.form.reset();
         // yearSelect 복원: form.reset()이 yearSelect를 첫 옵션(2025)으로 되돌리므로 복원

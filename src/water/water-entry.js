@@ -33,6 +33,7 @@ import '../shared/farmer-id.js';
 import '../shared/farmer-registry.js';
 import '../shared/farmer-link.js';
 import '../shared/farmer-form-link.js';
+import '../shared/farmer-candidate-picker.js';
 import '../shared/BaseSampleManager.js';
 import '../shared/excel-import-manager.js';
 

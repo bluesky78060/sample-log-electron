@@ -502,7 +502,12 @@ class CompostSampleManager extends window.BaseSampleManager {
     // Override: 폼 제출
     // ========================================
 
+    // 후보 선택을 기다리는 비동기 제출 — 가드는 runGuardedSubmit 하나가 소유한다 (SAMPL-1-193 §4.1)
     submitForm() {
+        return this.runGuardedSubmit(() => this._submitFormInner());
+    }
+
+    async _submitFormInner() {
         const formData = new FormData(this.form);
 
         // 축종 (기타 선택 시 입력값 사용)
@@ -520,8 +525,10 @@ class CompostSampleManager extends window.BaseSampleManager {
                 this.notifyEditTargetMissing('submitForm');
                 return;
             }
-            const before = { ...log };
-            Object.assign(log, this.collectCommonFormData(formData), {
+            // 원본은 commit 전까지 건드리지 않는다 — 사본에 폼 값을 얹어 기다린다(대기·취소 중 원본 오염 방지)
+            const snap = this.captureSaveSnapshot('edit', [log], log.id, null);
+            const editId = String(log.id);
+            const draft = Object.assign({ ...log }, this.collectCommonFormData(formData), {
                 receptionNumber: formData.get('receptionNumber'),
                 farmName: formData.get('farmName'),
                 farmAddress: formData.get('farmAddressFull'),
@@ -534,10 +541,15 @@ class CompostSampleManager extends window.BaseSampleManager {
                 rawMaterials: formData.get('rawMaterials'),
                 updatedAt: new Date().toISOString()
             });
-            // 제자리 수정이지만 연결 결과는 필드를 지울 수도 있어 교체한다
-            this.sampleLogs[this.sampleLogs.indexOf(log)] = this.linkFarmerRecords([log], [before])[0];
+            const prepared = await this.linkFarmerRecordsInteractive([draft], [log]);
+            if (!prepared) return; // 돌아가기 — 폼·편집 상태 그대로
+            const saved = this.commitFarmerSave(prepared, snap, (records) => {
+                // 대기 중 목록이 바뀌었을 수 있다 — ID로 다시 찾는다
+                const i = this.sampleLogs.findIndex(l => String(l.id) === editId);
+                this.sampleLogs[i] = records[0];
+            });
+            if (!saved) return;
 
-            this.saveLogs();
             this.showToast('수정이 완료되었습니다.', 'success');
             this.resetForm();
             this.receptionNumberInput.value = this.generateNextReceptionNumber();
@@ -571,9 +583,15 @@ class CompostSampleManager extends window.BaseSampleManager {
                 updatedAt: new Date().toISOString()
             };
 
-            const [linked] = this.linkFarmerRecords([data]);
-            this.sampleLogs.push(linked);
-            this.saveLogs();
+            const snap = this.captureSaveSnapshot('new');
+            const prepared = await this.linkFarmerRecordsInteractive([data]);
+            if (!prepared) return;
+            let linked = data;
+            const saved = this.commitFarmerSave(prepared, snap, (records) => {
+                linked = records[0];
+                this.sampleLogs.push(linked);
+            });
+            if (!saved) return;
 
             this.showToast('시료가 등록되었습니다.', 'success');
             this.showRegistrationResult(linked);
@@ -788,7 +806,10 @@ class CompostSampleManager extends window.BaseSampleManager {
         if (this.navSubmitBtn) {
             this.navSubmitBtn.addEventListener('click', () => {
                 if (this.form.checkValidity()) {
-                    this.submitForm();
+                    Promise.resolve(this.submitForm()).catch((err) => {
+                        (window.logger?.error || console.error)('[submitForm] 저장 실패:', err);
+                        this.showToast('저장 중 오류가 발생했습니다. 다시 시도해 주세요.', 'error');
+                    });
                 } else {
                     this.form.reportValidity();
                 }

@@ -24,6 +24,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
         };
         this.currentRegistrationData = null;
         this.pendingMailDateIndices = [];
+        this.navSubmitBtn = null;
 
         // 경상북도 지역명
         this.GYEONGBUK_REGION_NAMES = [
@@ -44,6 +45,8 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
         this.tableBody = document.getElementById('logTableBody');
         this.emptyState = document.getElementById('emptyState');
         this.recordCountEl = document.getElementById('recordCount');
+        // Base 제출 가드(setSubmitBusy·requestSubmitFocus)가 쓴다 — 폼에 submit 버튼이 없어 nav가 유일한 제출 버튼
+        this.navSubmitBtn = document.getElementById('navSubmitBtn');
     }
 
     // ========================================
@@ -297,7 +300,12 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
     // ========================================
     // 오버라이드: 폼 제출
     // ========================================
+    // 후보 선택을 기다리는 비동기 제출 — 가드는 runGuardedSubmit 하나가 소유한다 (SAMPL-1-193 §4.1)
     submitForm() {
+        return this.runGuardedSubmit(() => this._submitFormInner());
+    }
+
+    async _submitFormInner() {
         const showToast = window.showToast;
 
         // 필수 필드 검증
@@ -358,19 +366,33 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
             updatedAt: new Date().toISOString()
         };
 
-        const [linked] = this.linkFarmerRecords([data], existing ? [existing] : []);
-        if (this.editingId) {
-            this.sampleLogs[editIdx] = linked;
+        // 대기 중 편집 상태·목록이 바뀔 수 있다 — 갈래는 snap.mode, 자리는 원본 id로 다시 찾는다
+        const snap = existing
+            ? this.captureSaveSnapshot('edit', [existing], existing.id, null)
+            : this.captureSaveSnapshot('new');
+        const editId = existing ? String(existing.id) : null;
+        const prepared = await this.linkFarmerRecordsInteractive([data], existing ? [existing] : []);
+        if (!prepared) return; // 돌아가기 — 폼·편집 상태 그대로
+        let linked = data;
+        const saved = this.commitFarmerSave(prepared, snap, (records) => {
+            linked = records[0];
+            if (snap.mode === 'edit') {
+                const i = this.sampleLogs.findIndex(l => String(l.id) === editId);
+                this.sampleLogs[i] = linked;
+            } else {
+                this.sampleLogs.push(linked);
+            }
+        });
+        if (!saved) return;
+
+        if (snap.mode === 'edit') {
             showToast('접수 정보가 수정되었습니다.', 'success');
             this.editingId = null;
         } else {
-            this.sampleLogs.push(linked);
             showToast('접수가 등록되었습니다.', 'success');
             this.showRegistrationResult(linked);
         }
 
-        this.listViewStale = true;
-        this.saveLogs();
         this.resetForm();
         this.filterAndRenderLogs();
     }
@@ -1014,9 +1036,14 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
         }
 
         // 네비게이션 바 제출/취소 버튼
-        const navSubmitBtn = document.getElementById('navSubmitBtn');
+        const navSubmitBtn = this.navSubmitBtn;
         const navResetBtn = document.getElementById('navResetBtn');
-        if (navSubmitBtn) navSubmitBtn.addEventListener('click', () => this.submitForm());
+        if (navSubmitBtn) navSubmitBtn.addEventListener('click', () => {
+            Promise.resolve(this.submitForm()).catch((err) => {
+                (window.logger?.error || console.error)('[submitForm] 저장 실패:', err);
+                this.showToast('저장 중 오류가 발생했습니다. 다시 시도해 주세요.', 'error');
+            });
+        });
         if (navResetBtn) navResetBtn.addEventListener('click', () => this.resetForm());
 
         // ========================================

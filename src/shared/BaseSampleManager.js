@@ -22,6 +22,14 @@ class BaseSampleManager {
      */
     static EDIT_TARGET_MISSING_MESSAGE = '수정할 데이터를 찾을 수 없습니다. 다른 연도의 데이터일 수 있습니다.';
 
+    static FARMER_LINK_FAILED_NOTICE = '농가 ID를 연결하지 못했습니다 — 접수는 저장됩니다. 농가 목록 점검이 필요합니다.';
+
+    /** 모달 대기 뒤 재검증 실패 안내 (SAMPL-1-193 §1.6) */
+    static SNAPSHOT_ABORT_MESSAGES = {
+        'year-changed': '기다리는 동안 연도가 바뀌었습니다. 다시 저장해 주세요.',
+        'target-changed': '다른 곳에서 이 접수가 바뀌었습니다. 다시 저장해 주세요.'
+    };
+
     /**
      * 분석결과 입력/저장 경로 전용 문구 (SAMPL-1-148)
      * "입력할"은 모달 열기(조회)와 저장 양쪽에서 성립한다.
@@ -241,6 +249,19 @@ class BaseSampleManager {
      * 데이터 저장
      */
     async saveLogs() {
+        if (!this.saveLogsLocal()) {
+            this.showToast('저장 공간이 부족합니다. 오래된 연도의 데이터를 정리해 주세요.', 'error');
+            return;
+        }
+        this.afterLocalSave();
+    }
+
+    /**
+     * 연도 버킷 로컬 저장만 — 동기 영수증(SAMPL-1-193 §1.7). 용량 초과면 false, 그 밖의 예외는 던진다.
+     * 토스트를 띄우지 않는다(안내는 호출자가 한 번 고른다).
+     * @returns {boolean}
+     */
+    saveLogsLocal() {
         this.listViewStale = true;  // PER-5: 데이터 변경 시 목록 리렌더 필요
         this._firebaseCache.delete(this.selectedYear);  // PER-9: 캐시 무효화
         // 저장 전 hook (서브클래스에서 데이터 가공)
@@ -255,19 +276,21 @@ class BaseSampleManager {
             id: item.id || this.generateId()
         }));
 
-        // 로컬 저장 먼저 (UI 블로킹 방지)
         try {
             localStorage.setItem(yearStorageKey, JSON.stringify(this.sampleLogs));
             this.log('💾 로컬 저장 완료:', this.sampleLogs.length, '건');
+            return true;
         } catch (e) {
             if (e.name === 'QuotaExceededError' || e.code === 22) {
                 (window.logger?.warn || console.warn)('localStorage 용량 초과:', e);
-                this.showToast('저장 공간이 부족합니다. 오래된 연도의 데이터를 정리해 주세요.', 'error');
-                return;
+                return false;
             }
             throw e;
         }
+    }
 
+    /** 로컬 저장이 끝난 뒤의 클라우드·자동저장·화면 후속 (saveLogs 후반부) */
+    afterLocalSave() {
         // Firebase 백그라운드 동기화 (UI 비블로킹 — 실패 시 토스트 + online 재시도)
         // 주의: batchSave는 실패 시 throw가 아닌 false 반환 → 반환값 검사 필수
         // 빈 배열은 batchSave가 false를 반환하므로 호출 생략
@@ -1048,7 +1071,11 @@ class BaseSampleManager {
         if (this.form) {
             this.form.addEventListener('submit', (e) => {
                 e.preventDefault();
-                this.submitForm();
+                // 비동기 제출의 오류 경계 — 예외가 처리되지 않은 Promise로 사라지지 않게
+                Promise.resolve(this.submitForm()).catch((err) => {
+                    (window.logger?.error || console.error)('[submitForm] 저장 실패:', err);
+                    this.showToast('저장 중 오류가 발생했습니다. 다시 시도해 주세요.', 'error');
+                });
             });
 
             // 취소 버튼
@@ -1411,6 +1438,183 @@ class BaseSampleManager {
         return out.records;
     }
 
+    /**
+     * 후보 선택이 있는 농가 연결의 준비 단계 (SAMPL-1-193 §1.2). 마스터·시료를 쓰지 않는다.
+     * 취소면 null. 아니면 Prepared — await 직후 곧바로 commitFarmerSave로 넘긴다(사이에 await 금지).
+     * @param {Array} newLogs @param {Array} [oldLogs]
+     */
+    async linkFarmerRecordsInteractive(newLogs, oldLogs = []) {
+        const FFL = window.FarmerFormLink;
+        if (!FFL || typeof FFL.prepareInteractive !== 'function') {
+            (window.logger?.warn || console.warn)('[FarmerFormLink] 모듈이 없어 농가 연결을 건너뜀', { reason: 'module-missing' });
+            return BaseSampleManager.passThroughPrepared(newLogs);
+        }
+        return FFL.prepareInteractive(newLogs, oldLogs, {
+            sampleType: this.sampleType,
+            year: parseInt(this.selectedYear, 10),
+            now: this.farmerClock(),
+            returnFocus: { focus: () => this.requestSubmitFocus() }
+        });
+    }
+
+    /** 연결 서비스가 없을 때 — 원래 레코드를 그대로 저장하는 Prepared(§3 연결 서비스 실패) */
+    static passThroughPrepared(newLogs) {
+        let used = false;
+        return {
+            commit(hooks) {
+                if (used) throw new Error('이미 commit한 Prepared입니다');
+                used = true;
+                const v = hooks.validate();
+                if (!v || v.ok !== true) return { aborted: (v && v.reason) || 'invalid' };
+                const applied = hooks.apply(newLogs);
+                return {
+                    result: { records: newLogs, status: 'error', reason: 'module-missing',
+                        notice: { message: BaseSampleManager.FARMER_LINK_FAILED_NOTICE, type: 'warning' } },
+                    masterReceipt: { newFarmer: false, aliasAdded: false, aliasFailed: false },
+                    localSaved: !!(applied && applied.localSaved === true),
+                    localQuota: !!(applied && applied.quota === true)
+                };
+            }
+        };
+    }
+
+    /**
+     * 제출 시 대상 스냅샷(§1.6). await 전에 잡는다.
+     * @param {'new' | 'edit' | 'group-edit'} mode @param {Array} [oldMembers] @param {string|null} [editId] @param {string|null} [groupId]
+     */
+    captureSaveSnapshot(mode, oldMembers = [], editId = null, groupId = null) {
+        const memberPrints = {};
+        for (const m of oldMembers) memberPrints[String(m.id)] = JSON.stringify(m);
+        return {
+            year: String(this.selectedYear), mode,
+            editId: editId === null || editId === undefined ? null : String(editId),
+            groupId: groupId || null,
+            memberIds: oldMembers.map(m => String(m.id)).sort(),
+            memberPrints
+        };
+    }
+
+    /**
+     * 모달 대기 뒤 대상 재검증(§1.6). 쓰기 전에 commit 안에서 부른다.
+     * @returns {{ ok: true } | { ok: false, reason: string }}
+     */
+    validateSnapshot(snap) {
+        if (String(this.selectedYear) !== snap.year) return { ok: false, reason: 'year-changed' };
+        if (snap.mode === 'new') return { ok: true };
+        const byId = new Map(this.sampleLogs.map(l => [String(l.id), l]));
+        if (snap.editId && !byId.has(snap.editId)) return { ok: false, reason: 'target-missing' };
+        for (const id of snap.memberIds) {
+            const cur = byId.get(id);
+            if (!cur || JSON.stringify(cur) !== snap.memberPrints[id]) return { ok: false, reason: 'target-changed' };
+        }
+        // 1행 그룹도 대기 중 같은 groupId 멤버가 늘 수 있다 — 모드가 아니라 groupId로 집합을 본다
+        if (snap.groupId) {
+            const now = this.sampleLogs.filter(l => l.groupId === snap.groupId).map(l => String(l.id)).sort();
+            if (JSON.stringify(now) !== JSON.stringify(snap.memberIds)) return { ok: false, reason: 'target-changed' };
+        }
+        return { ok: true };
+    }
+
+    /**
+     * 동기 구간에서 [재검증 → 확정 → 적용(ID 기준) → 로컬 저장]을 끝낸다(§1.2·§1.7).
+     * 로컬 저장이 실패하면 메모리 목록을 적용 전으로 되돌린다. 안내는 한 번만 띄운다.
+     * @param {any} prepared @param {any} snap @param {(records: Array) => void} applyRecords 목록에 반영(동기)
+     * @param {Array<string>} [removedIds] 클라우드에서 지울 id
+     * @param {(() => { ok: true } | { ok: false, reason: string, message?: string }) | null} [extraValidate] 타입별 재검사(토양 번호 §1.6.1)
+     * @returns {boolean} 저장됐는가
+     */
+    commitFarmerSave(prepared, snap, applyRecords, removedIds = [], extraValidate = null) {
+        /** @type {string | null} */ let abortMessage = null;
+        /** @type {Array} */ let applied = [];
+        const out = prepared.commit({
+            validate: () => {
+                const v = this.validateSnapshot(snap);
+                if (!v.ok || !extraValidate) return v;
+                const x = extraValidate();
+                if (!x.ok) abortMessage = x.message || null;
+                return x;
+            },
+            apply: (records) => {
+                applied = records;
+                const before = this.sampleLogs.slice();
+                let ok = false;
+                let quota = false;
+                try {
+                    applyRecords(records);
+                    ok = this.saveLogsLocal() === true;
+                    quota = !ok; // saveLogsLocal은 용량 초과만 false, 그 밖은 던진다
+                } catch (e) {
+                    (window.logger?.error || console.error)('[FarmerFormLink] 시료 로컬 저장 실패', { error: e?.name });
+                }
+                if (!ok) {
+                    this.sampleLogs = before;
+                    return { localSaved: false, quota };
+                }
+                return { localSaved: true };
+            }
+        });
+        if (out.aborted) {
+            if (out.aborted === 'target-missing') this.notifyEditTargetMissing('submitForm', { reason: 'target-missing' });
+            else if (abortMessage) this.showToast(abortMessage, 'warning');
+            else this.showToast(BaseSampleManager.SNAPSHOT_ABORT_MESSAGES[out.aborted]
+                || BaseSampleManager.SNAPSHOT_ABORT_MESSAGES['target-changed'], 'error');
+            return false;
+        }
+        if (!out.localSaved) {
+            const msg = window.FarmerFormLink?.saveFailureNotice?.(out.masterReceipt, out.localQuota === true)
+                || (out.localQuota === true
+                    ? '저장 공간이 부족해 접수를 저장하지 못했습니다. 공간을 정리한 뒤 다시 저장해 주세요.'
+                    : '접수를 저장하지 못했습니다. 저장소 접근 상태를 확인한 뒤 다시 시도해 주세요.');
+            this.showToast(msg, 'error');
+            return false;
+        }
+        try {
+            this.afterLocalSave();
+        } catch (e) {
+            // 저장 후 훅 실패는 시료 저장 실패가 아니다(§1.7)
+            (window.logger?.warn || console.warn)('[FarmerFormLink] 저장 후 처리 실패', { error: e?.name });
+        }
+        this.syncCommittedRecords(applied, removedIds);
+        const n = out.result?.notice;
+        if (n) this.showToast(n.message, n.type);
+        return true;
+    }
+
+    /**
+     * 비동기 제출의 중복 방지 — 가드는 이 메서드 하나가 소유한다(§4.1). 모든 종료 경로에서 푼다.
+     * @param {() => Promise<any>} run
+     */
+    async runGuardedSubmit(run) {
+        if (this._submitting) {
+            this.log('제출이 이미 진행 중 — 무시');
+            return;
+        }
+        this._submitting = true;
+        this.setSubmitBusy(true);
+        try {
+            return await run();
+        } finally {
+            this._submitting = false;
+            this.setSubmitBusy(false);
+            if (this._focusAfterSubmit) {
+                this._focusAfterSubmit = false;
+                this.navSubmitBtn?.focus?.();
+            }
+        }
+    }
+
+    /** 후보 화면이 닫히며 돌려줄 포커스 — 가드 중엔 버튼이 disabled라 해제 뒤로 미룬다 */
+    requestSubmitFocus() {
+        if (this._submitting) this._focusAfterSubmit = true;
+        else this.navSubmitBtn?.focus?.();
+    }
+
+    /** @param {boolean} busy */
+    setSubmitBusy(busy) {
+        const buttons = [this.navSubmitBtn, ...(this.form?.querySelectorAll?.('button[type="submit"]') || [])];
+        for (const b of buttons) if (b) b.disabled = busy;
+    }
+
     /** 농가 마스터 createdAt 시계 — 시험에서 바꾼다 */
     farmerClock() {
         return Date.now();
@@ -1426,6 +1630,19 @@ class BaseSampleManager {
      */
     persistRecords(newLogs = [], removedIds = []) {
         this.saveLogs();
+        this.deleteCloudRecords(removedIds);
+    }
+
+    /**
+     * commitFarmerSave 로컬 저장 성공 뒤 클라우드 반영. 기본은 afterLocalSave의 batchSave가 쓰기를 맡으므로 삭제만.
+     * @param {Array} records @param {Array<string>} removedIds
+     */
+    syncCommittedRecords(records, removedIds = []) {
+        this.deleteCloudRecords(removedIds);
+    }
+
+    /** @param {Array<string>} removedIds */
+    deleteCloudRecords(removedIds = []) {
         if (removedIds.length && window.firestoreDb?.isEnabled?.()) {
             const year = parseInt(this.selectedYear, 10);
             removedIds.forEach(id => window.firestoreDb.delete(this.moduleKey, year, String(id))

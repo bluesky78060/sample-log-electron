@@ -1,5 +1,15 @@
 import { describe, it, expect, vi } from 'vitest'
 
+/** 경고에 개인정보가 없다 — 숫자 조각은 난수 UUID에도 나오므로 전화 전체와 필드 이름으로 본다 */
+function expectNoPii(calls) {
+    expect(JSON.stringify(calls)).not.toMatch(/김철수|010-?1234-?5678|010-?9999-?0000/)
+    for (const args of calls) {
+        for (const a of args) {
+            if (a && typeof a === 'object') expect(Object.keys(a).filter((k) => /name|phone|key|address/i.test(k))).toEqual([])
+        }
+    }
+}
+
 // 농가 연결 서비스 (SAMPL-1-189). 계약: docs-internal/ai-pm/SAMPL-1-189/SAMPL-1-189-plan.md
 await import('../../src/shared/farmer-id.js')
 await import('../../src/shared/farmer-registry.js')
@@ -706,5 +716,375 @@ describe('비정상 입력·옵션은 던진다', () => {
         const r = L.linkGroup([rec()], rest)
         expect(JSON.parse(String(localStorage.getItem('farmers')))[0].id).toBe(r.farmerId)
         localStorage.removeItem('farmers')
+    })
+})
+
+describe('T3 선택(opts.choice) — SAMPL-1-193 §1.4', () => {
+    const A = 'FM-AAAAA-AAAAA'
+    const B = 'FM-BBBBB-BBBBB'
+    const X = 'FM-XXXXX-XXXXX'
+    // 이름만 같은 기존 농가(번호 다름)
+    const other = (id, over = {}) => master(id, { phoneDigits: '01099990000', ...over })
+    const input = (over = {}) => rec({ applicantType: '개인', ...over })
+    const sigOf = (r) => {
+        const l = F.resolveFarmerLink(r, '토양')
+        return `${l.basis}\u0000${l.key}\u0000${r.applicantType || ''}`
+    }
+    /** 미리보기(쓰기 없음)로 증거를 만든다 */
+    function evidence(records, store) {
+        const r = L.linkGroup(records, opts({ store: { read: () => store.read(), write() {} } }))
+        const d = r.decision
+        return { current: { reason: d.reason, candidateIds: d.candidateIds, basis: d.basis, signature: sigOf(records[0]) } }
+    }
+    const roundTrip = (x) => JSON.parse(JSON.stringify(x))
+
+    it('decision은 이번 판정의 후보만 — 레코드의 과거 후보와 섞이지 않는다', () => {
+        const store = memoryStore([other(B)])
+        const r = L.linkGroup([input({ farmerReview: { reasons: ['name-only'], candidateIds: [A] } })], opts({ store }))
+        expect(r.decision).toEqual({ reason: 'name-only', action: 'new', candidateIds: [B], basis: 'applicant',
+            farmerId: null, typeRelations: { [B]: 'same' } })
+        expect(r.records[0].farmerReview.candidateIds.sort()).toEqual([A, B])
+    })
+
+    it('choice 없음 = 기존 필드·동작 그대로(alias 필드 없음)', () => {
+        const store = memoryStore([other(A)])
+        const r = L.linkGroup([input()], opts({ store }))
+        expect(r).toMatchObject({ status: 'linked', reason: 'name-only', created: true })
+        expect(r.alias).toBeUndefined()
+        expect(r.records[0].farmerReview).toEqual({ reasons: ['name-only'], candidateIds: [A] })
+    })
+
+    it('후보 선택(같은 사유) → 고른 ID, 이번 사유 제거, 별칭 추가(현재 값 불변, updatedAt)', () => {
+        const store = memoryStore([other(A)])
+        const recs = [input(), input()]
+        const ev = evidence(recs, store)
+        const r = roundTrip(L.linkGroup(recs, opts({ store, choice: { kind: 'farmer', farmerId: A, confirmed: true, evidence: ev } })))
+        expect(r).toMatchObject({ status: 'linked', reason: 'chosen', farmerId: A, created: false, alias: 'added' })
+        for (const x of r.records) {
+            expect(x.farmerId).toBe(A)
+            expect(x.farmerBasis).toBe('applicant')
+            expect(x.farmerReview).toBeUndefined()
+        }
+        const m = store.data[0]
+        expect(m).toMatchObject({ name: '김철수', phoneDigits: '01099990000', updatedAt: new Date(NOW).toISOString() })
+        expect(m.aliases).toEqual([{ name: '김철수', phoneDigits: '01012345678', until: null }])
+        expect(store.data).toHaveLength(1)
+    })
+
+    it('과거·현재 같은 사유가 겹치면 이번 확인은 이번 것만 지운다(과거 사유·후보 보존)', () => {
+        const store = memoryStore([other(A)])
+        const recs = [input({ farmerReview: { reasons: ['name-only'], candidateIds: [X] } })]
+        const ev = evidence(recs, store)
+        const r = L.linkGroup(recs, opts({ store, choice: { kind: 'new', confirmed: true, evidence: ev } }))
+        expect(r.created).toBe(true)
+        expect(r.records[0].farmerReview).toEqual({ reasons: ['name-only'], candidateIds: [X] })
+    })
+
+    it('「새 농가」 확인 → 새 ID, 이번 표시 없음 / 미확인(Esc) → 새 ID + 이번 사유·후보', () => {
+        const store = memoryStore([other(A)])
+        const ev = evidence([input()], store)
+        const ok = L.linkGroup([input()], opts({ store, choice: { kind: 'new', confirmed: true, evidence: ev } }))
+        expect(ok.created).toBe(true)
+        expect(ok.records[0].farmerReview).toBeUndefined()
+        const esc = L.linkGroup([input()], opts({ store: memoryStore([other(A)]),
+            choice: { kind: 'new', confirmed: false, evidence: ev } }))
+        expect(esc.records[0].farmerReview).toEqual({ reasons: ['name-only'], candidateIds: [A] })
+    })
+
+    it('마지막 후보가 사라짐 → 후보 선택은 새 ID + 증거 승계 + candidate-missing, 확인은 표시 없음', () => {
+        const store = memoryStore([other(A)])
+        const ev = evidence([input()], store)
+        store.data = []
+        const chosen = L.linkGroup([input()], opts({ store, choice: { kind: 'farmer', farmerId: A, confirmed: true, evidence: ev } }))
+        expect(chosen).toMatchObject({ status: 'linked', reason: 'candidate-missing', created: true })
+        expect(chosen.records[0].farmerReview).toEqual({ reasons: ['name-only'], candidateIds: [A] })
+        store.data = []
+        const esc = L.linkGroup([input()], opts({ store, choice: { kind: 'new', confirmed: false, evidence: ev } }))
+        expect(esc.records[0].farmerReview).toEqual({ reasons: ['name-only'], candidateIds: [A] })
+        store.data = []
+        const conf = L.linkGroup([input()], opts({ store, choice: { kind: 'new', confirmed: true, evidence: ev } }))
+        expect(conf.records[0].farmerReview).toBeUndefined()
+    })
+
+    it('사유 전이(name-only → applicant-type-mismatch): 고른 ID면 연결하되 새 사유 유지 / 새 농가 확인은 새 사유 + 승계', () => {
+        const store = memoryStore([other(A)])
+        const ev = evidence([input()], store)
+        // 그사이 다른 창이 A에 입력 번호를 별칭으로 더했고 A는 법인
+        store.data = [other(A, { applicantType: '법인', aliases: [{ name: '김철수', phoneDigits: '01012345678', until: null }] })]
+        const chosen = L.linkGroup([input()], opts({ store, choice: { kind: 'farmer', farmerId: A, confirmed: true, evidence: ev } }))
+        expect(chosen.farmerId).toBe(A)
+        expect(chosen.records[0].farmerReview.reasons).toEqual(expect.arrayContaining(['applicant-type-mismatch']))
+        const conf = L.linkGroup([input()], opts({ store, choice: { kind: 'new', confirmed: true, evidence: ev } }))
+        expect(conf.created).toBe(true)
+        expect(conf.records[0].farmerReview.reasons.sort()).toEqual(['applicant-type-mismatch', 'name-only'])
+    })
+
+    it('그사이 정확 일치가 생기면 자동 재사용 우선 — 선택 무시, 증거 승계', () => {
+        const store = memoryStore([other(A)])
+        const ev = evidence([input()], store)
+        store.data.push(master(B))
+        const r = L.linkGroup([input()], opts({ store, choice: { kind: 'new', confirmed: true, evidence: ev } }))
+        expect(r).toMatchObject({ status: 'linked', reason: 'exact', farmerId: B, created: false })
+        expect(r.records[0].farmerReview).toEqual({ reasons: ['name-only'], candidateIds: [A, B] })
+    })
+
+    it('마스터 손상·mergedInto → 미연결 + 증거 승계', () => {
+        for (const bad of [[{ id: 'broken' }], [other(A, { mergedInto: B })]]) {
+            const ev = evidence([input()], memoryStore([other(A)]))
+            const r = L.linkGroup([input()], opts({ store: memoryStore(bad),
+                choice: { kind: 'farmer', farmerId: A, confirmed: true, evidence: ev } }))
+            expect(r).toMatchObject({ status: 'unlinked', reason: 'master-corrupt' })
+            expect(r.records[0].farmerReview).toEqual({ reasons: ['name-only'], candidateIds: [A] })
+        }
+    })
+
+    it('새 농가 쓰기 실패 → 미연결 + 증거 승계', () => {
+        const ev = evidence([input()], memoryStore([other(A)]))
+        const r = L.linkGroup([input()], opts({ store: memoryStore([other(A)], { failWrite: true }),
+            choice: { kind: 'new', confirmed: true, evidence: ev } }))
+        expect(r).toMatchObject({ status: 'unlinked', reason: 'storage-write-failed' })
+        expect(r.records[0].farmerReview).toEqual({ reasons: ['name-only'], candidateIds: [A] })
+    })
+
+    it('별칭 쓰기 예외 → 연결 유지 + alias-write-failed 경고(개인정보 없음)', () => {
+        const store = memoryStore([other(A)], { failWrite: true })
+        const ev = evidence([input()], store)
+        const logger = spyLogger()
+        const r = L.linkGroup([input()], opts({ store, logger, choice: { kind: 'farmer', farmerId: A, confirmed: true, evidence: ev } }))
+        expect(r).toMatchObject({ status: 'linked', farmerId: A, alias: 'failed' })
+        expect(logger.warn.mock.calls.map((c) => c[1].reason)).toEqual(['alias-write-failed'])
+        expectNoPii(logger.warn.mock.calls)
+    })
+
+    it('별칭 쓰기에서 마스터를 합칠 수 없음(MASTER_CONFLICT) → 미연결 storage-write-failed + 승계', () => {
+        const store = memoryStore([other(A)])
+        const ev = evidence([input()], store)
+        store.write = () => { const e = new Error('x'); e.name = L.MASTER_CONFLICT; throw e }
+        const r = L.linkGroup([input()], opts({ store, choice: { kind: 'farmer', farmerId: A, confirmed: true, evidence: ev } }))
+        expect(r).toMatchObject({ status: 'unlinked', reason: 'storage-write-failed' })
+        expect(r.records[0].farmerReview).toEqual({ reasons: ['name-only'], candidateIds: [A] })
+    })
+
+    it('생산자·구분 불일치 선택은 별칭을 만들지 않는다(같은 키)', () => {
+        const prod = master(A, { basis: 'producer', name: '박생산', phoneDigits: '', applicantType: null })
+        const store = memoryStore([prod])
+        const recs = [input({ producerName: '박생산' })]
+        const l = F.resolveFarmerLink(recs[0], '잔류농약')
+        const pre = L.linkGroup(recs, opts({ sampleType: '잔류농약', store: { read: () => store.read(), write() {} } }))
+        const ev = { current: { ...pre.decision, signature: `${l.basis}\u0000${l.key}\u0000개인` } }
+        delete ev.current.action
+        const r = L.linkGroup(recs, opts({ sampleType: '잔류농약', store,
+            choice: { kind: 'farmer', farmerId: A, confirmed: true, evidence: ev } }))
+        expect(r).toMatchObject({ farmerId: A, reason: 'chosen' })
+        expect(r.alias).toBeUndefined()
+        expect(store.writes).toBe(0)
+    })
+
+    it('서명이 다르면 고른 ID가 아직 후보여도 쓰지 않는다(choice-stale — 새 ID + 현재 사유 + 증거 승계)', () => {
+        const store = memoryStore([other(A)])
+        const ev = evidence([input()], store)
+        ev.current.signature = 'applicant\u0000다른|01000000000\u0000개인'
+        const r = L.linkGroup([input()], opts({ store, choice: { kind: 'farmer', farmerId: A, confirmed: true, evidence: ev } }))
+        expect(r).toMatchObject({ reason: 'choice-stale', created: true })
+        expect(r.farmerId).not.toBe(A)
+        expect(r.records[0].farmerReview).toEqual({ reasons: ['name-only'], candidateIds: [A] })
+    })
+
+    it('기존 ID가 있는 그룹에는 선택을 쓰지 않는다(keep)', () => {
+        const store = memoryStore([other(A), master(B)])
+        const ev = evidence([input()], memoryStore([other(A)]))
+        const r = L.linkGroup([input({ farmerId: B, farmerBasis: 'applicant' })],
+            opts({ store, choice: { kind: 'farmer', farmerId: A, confirmed: true, evidence: ev } }))
+        expect(r).toMatchObject({ reason: 'keep', farmerId: B })
+    })
+
+    it('형식이 틀린 choice는 던진다', () => {
+        expect(() => L.linkGroup([input()], opts({ choice: { kind: 'farmer', farmerId: 'x', confirmed: true,
+            evidence: { current: { reason: 'name-only', candidateIds: [], basis: 'applicant', signature: '' } } } }))).toThrow(TypeError)
+    })
+})
+
+describe('M1b — 미리보기가 reuse였던 선택(§1.4 둘째 표)', () => {
+    const A = 'FM-AAAAA-AAAAA'
+    const B = 'FM-BBBBB-BBBBB'
+    const X = 'FM-XXXXX-XXXXX'
+    const input = (over = {}) => rec({ applicantType: '개인', ...over })
+    const at = (d) => `2027-01-0${d}T00:00:00.000Z`
+    const sigOf = (r) => {
+        const l = F.resolveFarmerLink(r, '토양')
+        return `${l.basis}\u0000${l.key}\u0000${r.applicantType || ''}`
+    }
+    /** 미리보기(쓰기 없음) → FarmerFormLink가 만드는 것과 같은 증거 */
+    function preview(store, records = [input()]) {
+        const r = L.linkGroup(records, opts({ store: { read: () => store.read(), write() {} } }))
+        const d = r.decision
+        return { r, ev: { current: { reason: d.reason, action: d.action, autoId: d.action === 'reuse' ? d.farmerId : null,
+            candidateIds: d.candidateIds, basis: d.basis, signature: sigOf(records[0]) } } }
+    }
+    const roundTrip = (x) => JSON.parse(JSON.stringify(x))
+    const link = (store, choice, records = [input()]) => L.linkGroup(records, opts({ store, choice }))
+    const unknownStore = () => memoryStore([master(A, { applicantType: null })])
+    const multiStore = () => memoryStore([master(B, { createdAt: at(3) }), master(A, { createdAt: at(2) })])
+
+    it('decision.farmerId = registry 규칙(같은 구분 우선 → byAge, 같은 시각은 id 순)', () => {
+        expect(preview(multiStore()).r.decision).toMatchObject({ action: 'reuse', reason: 'exact-multiple', farmerId: A })
+        const tie = memoryStore([master(B, { createdAt: at(2) }), master(A, { createdAt: at(2) })])
+        expect(preview(tie).r.decision.farmerId).toBe(A)
+        // 더 이른 구분 다른 X가 candidateIds[0] — 자동 농가는 구분 모름 B
+        const mixed = memoryStore([master(X, { applicantType: '법인', createdAt: at(1) }), master(B, { applicantType: null, createdAt: at(3) })])
+        const d = preview(mixed).r.decision
+        expect(d).toMatchObject({ reason: 'applicant-type-unknown', farmerId: B, candidateIds: [X, B] })
+        expect(d.typeRelations).toEqual({ [X]: 'different', [B]: 'unknown' })
+    })
+
+    describe('구분 모름(b)', () => {
+        it('자동 농가 확인 → 같은 ID, 이번 표시 제거(Q-a), 마스터 쓰기 없음', () => {
+            const store = unknownStore()
+            const { ev } = preview(store)
+            const r = link(store, { kind: 'farmer', farmerId: A, confirmed: true, evidence: ev })
+            expect(r).toMatchObject({ status: 'linked', farmerId: A, created: false, reason: 'chosen' })
+            expect(r.alias).toBeUndefined()
+            expect(roundTrip(r.records)[0].farmerReview).toBeUndefined()
+            expect(store.writes).toBe(0)
+        })
+        it('auto(Esc) → 같은 ID + 구분 모름 표시 유지', () => {
+            const store = unknownStore()
+            const r = link(store, { kind: 'auto', confirmed: false, evidence: preview(store).ev })
+            expect(r).toMatchObject({ farmerId: A, created: false })
+            expect(r.records[0].farmerReview).toEqual({ reasons: ['applicant-type-unknown'], candidateIds: [A] })
+            expect(store.writes).toBe(0)
+        })
+        it('「새 농가」 확인 → 새 ID, 이번 표시 없음', () => {
+            const store = unknownStore()
+            const r = link(store, { kind: 'new', confirmed: true, evidence: preview(store).ev })
+            expect(r.created).toBe(true)
+            expect(r.farmerId).not.toBe(A)
+            expect(r.records[0].farmerReview).toBeUndefined()
+            expect(store.data).toHaveLength(2)
+        })
+        it('새 농가 미확인(옛 picker 값)은 auto와 같다 — 새 ID를 만들지 않는다', () => {
+            const store = unknownStore()
+            const r = link(store, { kind: 'new', confirmed: false, evidence: preview(store).ev })
+            expect(r).toMatchObject({ farmerId: A, created: false })
+        })
+        it('auto는 confirmed=true일 수 없다', () => {
+            const store = unknownStore()
+            expect(() => link(store, { kind: 'auto', confirmed: true, evidence: preview(store).ev })).toThrow(TypeError)
+        })
+    })
+
+    describe('정확 일치 여럿(c)', () => {
+        it('auto → 가장 이른 A + exact-multiple 표시가 새로 남음(Q-b). choice 없음(T1)은 표시 없음', () => {
+            const store = multiStore()
+            const plain = link(multiStore(), undefined)
+            expect(plain.farmerId).toBe(A)
+            expect(plain.records[0].farmerReview).toBeUndefined()
+            const r = link(store, { kind: 'auto', confirmed: false, evidence: preview(store).ev })
+            expect(r).toMatchObject({ farmerId: A, created: false })
+            expect(r.records[0].farmerReview).toEqual({ reasons: ['exact-multiple'], candidateIds: [A, B] })
+        })
+        it('다른 후보 B 선택 → B(자동 재사용을 이김), 별칭·쓰기 없음', () => {
+            const store = multiStore()
+            const r = link(store, { kind: 'farmer', farmerId: B, confirmed: true, evidence: preview(store).ev })
+            expect(r).toMatchObject({ farmerId: B, reason: 'chosen', created: false })
+            expect(r.records[0].farmerReview).toBeUndefined()
+            expect(store.writes).toBe(0)
+            expect(store.data.find((f) => f.id === B).aliases).toEqual([])
+        })
+        it('별칭 키로 일치한 후보 선택도 별칭을 다시 쓰지 않는다', () => {
+            const aliasB = master(B, { phoneDigits: '01055556666', createdAt: at(3),
+                aliases: [{ name: '김철수', phoneDigits: '01012345678', until: null }] })
+            const store = memoryStore([aliasB, master(A, { createdAt: at(2) })])
+            const { ev } = preview(store)
+            expect(ev.current).toMatchObject({ reason: 'exact-multiple', autoId: A })
+            const raw = JSON.stringify(store.data)
+            const r = link(store, { kind: 'farmer', farmerId: B, confirmed: true, evidence: ev })
+            expect(r).toMatchObject({ farmerId: B, reason: 'chosen' })
+            expect(r.alias).toBeUndefined()
+            expect(store.writes).toBe(0)
+            expect(JSON.stringify(store.data)).toBe(raw)
+        })
+        it('사유 전이(B 삭제 → exact): 고른 A는 연결하되 직원이 본 exact-multiple은 승계 / 「새 농가」는 자동 우선', () => {
+            const store = multiStore()
+            const { ev } = preview(store)
+            store.data = store.data.filter((f) => f.id !== B)
+            const r = link(store, { kind: 'farmer', farmerId: A, confirmed: true, evidence: ev })
+            expect(r).toMatchObject({ farmerId: A, reason: 'chosen', created: false })
+            expect(r.records[0].farmerReview).toEqual({ reasons: ['exact-multiple'], candidateIds: [A, B] })
+            const n = link(store, { kind: 'new', confirmed: true, evidence: ev })
+            expect(n).toMatchObject({ farmerId: A, created: false })
+            expect(n.records[0].farmerReview.reasons).toEqual(['exact-multiple'])
+        })
+        it('고른 B가 사라짐 → 새 판정(자동 A) + candidate-missing + 증거 승계, 새 농가 없음', () => {
+            const store = memoryStore([master(B, { createdAt: at(3) }), master(A, { createdAt: at(2) }), master(X, { createdAt: at(4) })])
+            const { ev } = preview(store)
+            store.data = store.data.filter((f) => f.id !== B)
+            const r = link(store, { kind: 'farmer', farmerId: B, confirmed: true, evidence: ev })
+            expect(r).toMatchObject({ farmerId: A, created: false, reason: 'candidate-missing' })
+            expect(r.records[0].farmerReview.reasons).toEqual(['exact-multiple'])
+            expect(store.writes).toBe(0)
+        })
+    })
+
+    describe('N2 — reuse가 new로 바뀜', () => {
+        /** 미리보기: A 구분 null → unknown. 대기 중 A가 법인으로 → mismatch, 후보 [A] 그대로 */
+        function retyped() {
+            const store = unknownStore()
+            const { ev } = preview(store)
+            store.data = [{ ...store.data[0], applicantType: '법인' }]
+            return { store, ev }
+        }
+        it('고른 A가 여전히 후보 → A 연결, 새 사유 mismatch 유지 + 이전 증거, chosen(후보 소실 아님)', () => {
+            const { store, ev } = retyped()
+            const r = link(store, { kind: 'farmer', farmerId: A, confirmed: true, evidence: ev })
+            expect(r).toMatchObject({ farmerId: A, created: false, reason: 'chosen' })
+            expect(r.records[0].farmerReview.reasons.sort()).toEqual(['applicant-type-mismatch', 'applicant-type-unknown'])
+        })
+        it('「새 농가」 확인 → 새 ID + 새 사유 + 증거 / auto → 새 ID + 새 사유 + 증거', () => {
+            for (const choice of [{ kind: 'new', confirmed: true }, { kind: 'auto', confirmed: false }]) {
+                const { store, ev } = retyped()
+                const r = link(store, { ...choice, evidence: ev })
+                expect(r.created).toBe(true)
+                expect(r.farmerId).not.toBe(A)
+                expect(r.records[0].farmerReview.reasons.sort()).toEqual(['applicant-type-mismatch', 'applicant-type-unknown'])
+            }
+        })
+        it('A 삭제·B(개인) 생김 → 최신 reuse/exact: 고른 A는 B 자동 연결 + candidate-missing + 이전 증거', () => {
+            const store = unknownStore()
+            const { ev } = preview(store)
+            store.data = [master(B)]
+            const r = link(store, { kind: 'farmer', farmerId: A, confirmed: true, evidence: ev })
+            expect(r).toMatchObject({ farmerId: B, created: false, reason: 'candidate-missing' })
+            expect(r.records[0].farmerReview).toEqual({ reasons: ['applicant-type-unknown'], candidateIds: [A, B] })
+        })
+    })
+
+    describe('N1 — 화면 후보 0건(auto)인데 최신 판정은 다른 결과', () => {
+        it('다른 정확 일치 B로 reuse → B 재사용, created=false, 이전 증거 보존, 마스터 쓰기 0', () => {
+            const store = unknownStore()
+            const { ev } = preview(store)
+            store.data = [master(B)]
+            const r = link(store, { kind: 'auto', confirmed: false, evidence: ev })
+            expect(r).toMatchObject({ farmerId: B, created: false })
+            expect(r.records[0].farmerReview).toEqual({ reasons: ['applicant-type-unknown'], candidateIds: [A, B] })
+            expect(store.writes).toBe(0)
+        })
+        it('후보가 모두 사라져 no-match → 새 ID + 증거 승계', () => {
+            const store = unknownStore()
+            const { ev } = preview(store)
+            store.data = []
+            const r = link(store, { kind: 'auto', confirmed: false, evidence: ev })
+            expect(r.created).toBe(true)
+            expect(r.records[0].farmerReview).toEqual({ reasons: ['applicant-type-unknown'], candidateIds: [A] })
+        })
+    })
+
+    it('미리보기 new → 확정 reuse는 여전히 자동 우선(선택 무시, 회귀)', () => {
+        const store = memoryStore([master(A, { phoneDigits: '01099990000' })])
+        const { ev } = preview(store)
+        expect(ev.current.action).toBe('new')
+        store.data = [...store.data, master(B)]
+        const r = link(store, { kind: 'farmer', farmerId: A, confirmed: true, evidence: ev })
+        expect(r).toMatchObject({ farmerId: B, created: false })
     })
 })
