@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
 // 후보 선택 화면 (SAMPL-1-193 §2). 모든 이름·전화·주소는 합성값이다.
 await import('../../src/shared/farmer-candidate-picker.js')
@@ -10,7 +10,14 @@ const farmer = (id, over = {}) => ({ id, basis: 'applicant', name: '김철수', 
     applicantType: '개인', address: '경북 봉화군 봉화읍 내성리 1', aliases: [], mergedInto: null,
     createdAt: '2027-01-02T00:00:00.000Z', ...over })
 
-beforeEach(() => { document.body.innerHTML = '<button id="submit">저장</button>' })
+beforeEach(() => {
+    document.body.innerHTML = '<button id="submit">저장</button>'
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(Date.UTC(2027, 0, 5, 1, 0, 0))
+})
+afterEach(() => { vi.useRealTimers() })
+/** 바깥 클릭 무시 창이 지난 뒤 */
+const afterGrace = () => vi.setSystemTime(Date.now() + P.OUTSIDE_CLICK_GRACE_MS)
 
 describe('마스킹', () => {
     it('전화: 빈 값·1~3자리·4자리 이상', () => {
@@ -152,6 +159,7 @@ describe('화면', () => {
         key(o.root, 'Escape')
         await expect(o.p).resolves.toEqual({ choice: 'auto', confirmed: false })
         o = openPicker([farmer(ID_A)])
+        afterGrace()
         o.root.querySelector('.modal-overlay').click()
         await expect(o.p).resolves.toEqual({ choice: 'auto', confirmed: false })
         o = openPicker([farmer(ID_A)])
@@ -260,6 +268,7 @@ describe('M1b — 자동 재사용 화면((b) 구분 모름·(c) 정확 일치 �
         key(o.root, 'Escape')
         await expect(o.p).resolves.toEqual({ choice: 'auto', confirmed: false })
         o = multi()
+        afterGrace()
         o.root.querySelector('.modal-overlay').click()
         await expect(o.p).resolves.toEqual({ choice: 'auto', confirmed: false })
     })
@@ -317,6 +326,42 @@ describe('M1b — 자동 재사용 화면((b) 구분 모름·(c) 정확 일치 �
         const { p, root } = openPicker([farmer(ID_A)], { action: 'new', autoId: null })
         expect(checked(root).value).toBe('new')
         expect(root.textContent).not.toContain('자동 연결')
+        key(root, 'Escape')
+        await expect(p).resolves.toEqual({ choice: 'auto', confirmed: false })
+    })
+})
+
+describe('바깥 클릭 무시 창 — 제출 더블클릭의 둘째 클릭', () => {
+    it('400~500ms 사이의 상수', () => {
+        expect(P.OUTSIDE_CLICK_GRACE_MS).toBeGreaterThanOrEqual(400)
+        expect(P.OUTSIDE_CLICK_GRACE_MS).toBeLessThanOrEqual(500)
+    })
+    it('열린 직후 바깥 클릭은 무시 — 모달이 남는다. 창이 지나면 Esc와 같다', async () => {
+        const { p, root } = openPicker([farmer(ID_A)])
+        root.querySelector('.modal-overlay').click()
+        vi.setSystemTime(Date.now() + P.OUTSIDE_CLICK_GRACE_MS - 1)
+        root.querySelector('.modal-overlay').click()
+        expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+        vi.setSystemTime(Date.now() + 1)
+        root.querySelector('.modal-overlay').click()
+        await expect(p).resolves.toEqual({ choice: 'auto', confirmed: false })
+        expect(document.querySelector('[role="dialog"]')).toBeNull()
+    })
+    it.each([
+        ['Esc', (root) => key(root, 'Escape'), { choice: 'auto', confirmed: false }],
+        ['돌아가기', (root) => root.querySelector('.btn-cancel').click(), { cancelled: true }],
+        ['확인 버튼', (root) => root.querySelector('.btn-confirm').click(), { choice: 'new', confirmed: true }],
+        ['Enter', (root) => key(root.querySelector('input'), 'Enter'), { choice: 'new', confirmed: true }]
+    ])('%s는 열린 직후에도 즉시 동작', async (_, act, want) => {
+        const { p, root } = openPicker([farmer(ID_A)])
+        act(root)
+        await expect(p).resolves.toEqual(want)
+    })
+    it('자동 재사용 화면에서도 열린 직후 바깥 클릭은 무시', async () => {
+        const { p, root } = openPicker([farmer(ID_A, { applicantType: null })], { reason: 'applicant-type-unknown',
+            ids: [ID_A], action: 'reuse', autoId: ID_A })
+        root.querySelector('.modal-overlay').click()
+        expect(document.querySelector('[role="dialog"]')).not.toBeNull()
         key(root, 'Escape')
         await expect(p).resolves.toEqual({ choice: 'auto', confirmed: false })
     })

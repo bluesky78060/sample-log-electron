@@ -23,6 +23,8 @@
         'applicant-type-unknown': '이름·전화가 같은 농가가 있습니다. 개인/법인 구분을 확인하지 못해 자동으로 연결했습니다 — 맞으면 그대로 저장하세요.',
         'exact-multiple': '이름·전화가 같은 농가가 여러 건입니다. 가장 먼저 등록된 농가에 자동으로 연결했습니다 — 다른 농가라면 골라 주세요.'
     });
+    // 제출 더블클릭의 둘째 클릭이 막 열린 오버레이에 닿아 「바깥 = Esc」로 저장되던 것을 막는다(e2e 관찰). 키·버튼은 즉시
+    const OUTSIDE_CLICK_GRACE_MS = 450;
     const RELATION = /** @type {Record<string, string>} */ ({ same: '구분 같음', unknown: '구분 모름', different: '구분 다름' });
     // 자동 재사용 화면의 최소 화면 후보 수 — 미달이면 모달 없이 「직원 결정 없음」(§0 (b)(c))
     const REUSE_MIN = /** @type {Record<string, number>} */ ({ 'applicant-type-unknown': 1, 'exact-multiple': 2 });
@@ -255,7 +257,11 @@
         const dismiss = () => finish({ choice: 'auto', confirmed: false });
         ok.addEventListener('click', save);
         back.addEventListener('click', () => finish({ cancelled: true }));
-        overlay.addEventListener('click', dismiss);
+        const openedAt = Date.now();
+        overlay.addEventListener('click', () => {
+            if (Date.now() - openedAt < OUTSIDE_CLICK_GRACE_MS) return;
+            dismiss();
+        });
         root.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') { e.preventDefault(); dismiss(); return; }
             if (e.key === 'Enter' && e.target !== back) { e.preventDefault(); save(); return; }
@@ -298,5 +304,5 @@
         }
     }
 
-    window.FarmerCandidatePicker = { pick, open, buildCandidateViews, readRecords, maskPhone, maskName, regionOf };
+    window.FarmerCandidatePicker = { OUTSIDE_CLICK_GRACE_MS, pick, open, buildCandidateViews, readRecords, maskPhone, maskName, regionOf };
 })();
