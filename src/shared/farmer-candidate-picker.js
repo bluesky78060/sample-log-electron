@@ -257,9 +257,17 @@
         const dismiss = () => finish({ choice: 'auto', confirmed: false });
         ok.addEventListener('click', save);
         back.addEventListener('click', () => finish({ cancelled: true }));
-        const openedAt = Date.now();
+        // 벽시계(Date)는 시각 보정으로 앞뒤로 뛴다 — 경과는 단조 시계로 잰다
+        const openedAt = performance.now();
+        const inGrace = () => performance.now() - openedAt < OUTSIDE_CLICK_GRACE_MS;
+        // 무시하는 클릭이 포커스를 BODY 로 빼면 Esc·Tab 이 모달에 닿지 않는다
+        overlay.addEventListener('mousedown', (e) => { if (inGrace()) e.preventDefault(); });
         overlay.addEventListener('click', () => {
-            if (Date.now() - openedAt < OUTSIDE_CLICK_GRACE_MS) return;
+            if (inGrace()) {
+                const r = /** @type {HTMLElement | null} */ (group.querySelector('input:checked') || group.querySelector('input'));
+                if (r && !root.contains(d.activeElement)) r.focus();
+                return;
+            }
             dismiss();
         });
         root.addEventListener('keydown', (e) => {

@@ -12,12 +12,12 @@ const farmer = (id, over = {}) => ({ id, basis: 'applicant', name: '김철수', 
 
 beforeEach(() => {
     document.body.innerHTML = '<button id="submit">저장</button>'
-    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.useFakeTimers({ toFake: ['Date', 'performance'] })
     vi.setSystemTime(Date.UTC(2027, 0, 5, 1, 0, 0))
 })
 afterEach(() => { vi.useRealTimers() })
 /** 바깥 클릭 무시 창이 지난 뒤 */
-const afterGrace = () => vi.setSystemTime(Date.now() + P.OUTSIDE_CLICK_GRACE_MS)
+const afterGrace = () => vi.advanceTimersByTime(P.OUTSIDE_CLICK_GRACE_MS)
 
 describe('마스킹', () => {
     it('전화: 빈 값·1~3자리·4자리 이상', () => {
@@ -339,10 +339,10 @@ describe('바깥 클릭 무시 창 — 제출 더블클릭의 둘째 클릭', ()
     it('열린 직후 바깥 클릭은 무시 — 모달이 남는다. 창이 지나면 Esc와 같다', async () => {
         const { p, root } = openPicker([farmer(ID_A)])
         root.querySelector('.modal-overlay').click()
-        vi.setSystemTime(Date.now() + P.OUTSIDE_CLICK_GRACE_MS - 1)
+        vi.advanceTimersByTime(P.OUTSIDE_CLICK_GRACE_MS - 1)
         root.querySelector('.modal-overlay').click()
         expect(document.querySelector('[role="dialog"]')).not.toBeNull()
-        vi.setSystemTime(Date.now() + 1)
+        vi.advanceTimersByTime(1)
         root.querySelector('.modal-overlay').click()
         await expect(p).resolves.toEqual({ choice: 'auto', confirmed: false })
         expect(document.querySelector('[role="dialog"]')).toBeNull()
@@ -364,5 +364,56 @@ describe('바깥 클릭 무시 창 — 제출 더블클릭의 둘째 클릭', ()
         expect(document.querySelector('[role="dialog"]')).not.toBeNull()
         key(root, 'Escape')
         await expect(p).resolves.toEqual({ choice: 'auto', confirmed: false })
+    })
+    // 리뷰 재현: 경과는 advanceTimersByTime(단조), 벽시계 보정은 setSystemTime
+    it('60ms 경과 + 시스템 시각 +1000ms 보정 → 닫히지 않는다', () => {
+        const { root } = openPicker([farmer(ID_A)])
+        vi.advanceTimersByTime(60)
+        vi.setSystemTime(Date.now() + 1000)
+        root.querySelector('.modal-overlay').click()
+        expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+    })
+    it('500ms 경과 + 시스템 시각 -1시간 보정 → 닫힌다', async () => {
+        const { p, root } = openPicker([farmer(ID_A)])
+        vi.advanceTimersByTime(500)
+        vi.setSystemTime(Date.now() - 3600 * 1000)
+        root.querySelector('.modal-overlay').click()
+        await expect(p).resolves.toEqual({ choice: 'auto', confirmed: false })
+    })
+})
+
+describe('무시 구간의 바깥 클릭이 포커스를 모달 밖으로 빼지 않는다', () => {
+    const mousedown = (el) => {
+        const e = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+        el.dispatchEvent(e)
+        return e
+    }
+    it.each([60, 150, 300])('%ims: mousedown 기본 동작 취소', (ms) => {
+        const { root } = openPicker([farmer(ID_A)])
+        vi.advanceTimersByTime(ms)
+        expect(mousedown(root.querySelector('.modal-overlay')).defaultPrevented).toBe(true)
+    })
+    it('창이 지나면 mousedown 은 그대로 둔다', () => {
+        const { root } = openPicker([farmer(ID_A)])
+        afterGrace()
+        expect(mousedown(root.querySelector('.modal-overlay')).defaultPrevented).toBe(false)
+    })
+    it.each([60, 150, 300])('%ims: 포커스가 BODY 로 빠졌어도 무시 클릭 뒤 라디오로 돌아오고 Esc 가 닫는다', async (ms) => {
+        const { p, root } = openPicker([farmer(ID_A)])
+        vi.advanceTimersByTime(ms)
+        document.activeElement.blur()
+        expect(document.activeElement).toBe(document.body)
+        root.querySelector('.modal-overlay').click()
+        expect(root.contains(document.activeElement)).toBe(true)
+        expect(document.activeElement.matches('input[type="radio"]:checked')).toBe(true)
+        key(document.activeElement, 'Escape')
+        await expect(p).resolves.toEqual({ choice: 'auto', confirmed: false })
+    })
+    it('무시 클릭은 모달 안의 포커스를 옮기지 않는다', () => {
+        const { root } = openPicker([farmer(ID_A)])
+        const back = root.querySelector('.btn-cancel')
+        back.focus()
+        root.querySelector('.modal-overlay').click()
+        expect(document.activeElement).toBe(back)
     })
 })

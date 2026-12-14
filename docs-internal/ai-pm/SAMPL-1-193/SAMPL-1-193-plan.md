@@ -281,7 +281,7 @@ M1b — 미확인의 뜻을 하나로 정한다: **Esc·바깥·picker 실패·�
 - 5개 타입 CSS의 `.modal`·`.modal-overlay`·`.modal-content`를 쓴다(5개 `*-style.css`에 있음). 모듈이 `document.body`에 만든다 — `index.html`은 바꾸지 않는 것이 목표.
 - 문자열은 **모두 `textContent`**. `innerHTML`이 필요하면 본문 `escapeHTML`, 속성 `escapeAttr`(`escapeHTML`은 따옴표를 통과시킨다). `textContent`에 미리 `escapeHTML`한 값을 넣어 엔티티가 이중으로 보이지 않게 한다.
 - 키보드: 열리면 **처음 선택된 항목**에 포커스, Tab/Shift+Tab 트랩, 화살표는 라디오 기본, Enter = 선택 항목으로 저장(confirmed), Esc = 미확인(자동 판정 그대로). 닫히면 포커스를 제출 버튼으로.
-- 버튼: 「접수 화면으로 돌아가기」(cancelled), 「새 농가로 저장」/「선택한 농가에 묶어서 저장」. 바깥 클릭 = Esc(기본안 D3). 단 모달이 열린 뒤 `OUTSIDE_CLICK_GRACE_MS`(450ms) 동안의 바깥 클릭은 무시한다 — 제출 더블클릭의 둘째 클릭이 오버레이에 닿아 후보를 보지 못한 채 저장되던 e2e 관찰. Esc·Enter·버튼은 즉시 동작.
+- 버튼: 「접수 화면으로 돌아가기」(cancelled), 「새 농가로 저장」/「선택한 농가에 묶어서 저장」. 바깥 클릭 = Esc(기본안 D3). 단 모달이 열린 뒤 `OUTSIDE_CLICK_GRACE_MS`(450ms) 동안의 바깥 클릭은 무시한다 — 제출 더블클릭의 둘째 클릭이 오버레이에 닿아 후보를 보지 못한 채 저장되던 e2e 관찰. Esc·Enter·버튼은 즉시 동작. 경과는 단조 시계(`performance.now()`)로 재고, 무시하는 클릭이 포커스를 모달 밖으로 빼지 않게 한다(mousedown 취소 + 포커스 복원).
 - Promise는 한 번만 resolve(연속 Enter). 정리(DOM 제거) 중 예외가 나도 resolve되고 가드가 풀린다.
 - 목업과 다른 점: ① 목업은 Esc·바깥 닫힘을 「표시 없는 새 농가」로 처리했다. 계획은 확정 규칙대로 「자동 판정 + 확인 필요」((a)에서는 새 농가 + 확인 필요). ② 목업 표는 구분 모름·정확 일치 여럿도 기본 새 농가로 보인다. 계획은 T1 자동 농가를 기본으로 한다(§0.1, Q-M1b).
 
