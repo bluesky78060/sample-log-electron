@@ -341,6 +341,15 @@ M1b — 미확인의 뜻을 하나로 정한다: **Esc·바깥·picker 실패·�
 - **저장:** 수질은 `saveLogs`·`persistRecords` 오버라이드가 없다 — Base `saveLogsLocal`·`afterLocalSave`(batchSave)·`syncCommittedRecords`(삭제)를 그대로 쓴다.
 - **Q-c:** 수질은 구분 선택이 필수(기본 「개인」)라 폼 쪽 구분은 비지 않는다. 반복 모달은 마스터 구분이 빈 농가(토양에서 처음 만든 농가)가 수질에 올 때 생긴다.
 
+#### M4 퇴비 — 구현 전 판단 (2026-12-14)
+
+- **단건만 있다.** 퇴비 접수는 한 건 = 한 레코드이고 `groupId`가 없다. 그래서 그룹 집합 검사는 쓰지 않는다(스냅샷 `groupId` = null). 대상 재검증은 단건(`editId`·원본 JSON)만 본다.
+- **수정 = 원본 사본.** 지금은 `Object.assign(log, …)`로 목록 안의 원본 객체를 먼저 바꾼 뒤 연결했다. T3에서는 `{ ...log }` 사본에 폼 값을 얹은 초안으로 기다리고, commit 안에서 ID로 다시 찾아 그 자리를 교체한다. 대기·취소·중단 동안 원본 객체·배열·localStorage는 그대로다.
+- **번호 재검사 넣지 않음.** 퇴비도 접수번호 중복 검사가 없다(입력 번호 그대로, 다음 번호는 `generateNextReceptionNumber` = 최댓값+1). 수질과 같은 판단 — 다시 적용할 기존 규칙이 없다.
+- **저장:** `saveLogs`·`persistRecords`·`onBeforeSave` 오버라이드가 없다 — Base 그대로.
+- **가드:** `submitForm` = `runGuardedSubmit(_submitFormInner)`. nav 제출 버튼 클릭에 오류 경계.
+- **Q-c:** 구분 선택이 필수(기본 「개인」). 반복 모달은 구분 빈 마스터(토양에서 처음 만든 농가)가 퇴비에 올 때.
+
 ## 5. 시험 계획
 
 ### 단위 (vitest, jsdom)
