@@ -1453,7 +1453,7 @@ class BaseSampleManager {
             sampleType: this.sampleType,
             year: parseInt(this.selectedYear, 10),
             now: this.farmerClock(),
-            returnFocus: this.navSubmitBtn || null
+            returnFocus: { focus: () => this.requestSubmitFocus() }
         });
     }
 
@@ -1471,7 +1471,8 @@ class BaseSampleManager {
                     result: { records: newLogs, status: 'error', reason: 'module-missing',
                         notice: { message: BaseSampleManager.FARMER_LINK_FAILED_NOTICE, type: 'warning' } },
                     masterReceipt: { newFarmer: false, aliasAdded: false, aliasFailed: false },
-                    localSaved: !!(applied && applied.localSaved === true)
+                    localSaved: !!(applied && applied.localSaved === true),
+                    localQuota: !!(applied && applied.quota === true)
                 };
             }
         };
@@ -1506,7 +1507,8 @@ class BaseSampleManager {
             const cur = byId.get(id);
             if (!cur || JSON.stringify(cur) !== snap.memberPrints[id]) return { ok: false, reason: 'target-changed' };
         }
-        if (snap.mode === 'group-edit' && snap.groupId) {
+        // 1행 그룹도 대기 중 같은 groupId 멤버가 늘 수 있다 — 모드가 아니라 groupId로 집합을 본다
+        if (snap.groupId) {
             const now = this.sampleLogs.filter(l => l.groupId === snap.groupId).map(l => String(l.id)).sort();
             if (JSON.stringify(now) !== JSON.stringify(snap.memberIds)) return { ok: false, reason: 'target-changed' };
         }
@@ -1526,15 +1528,17 @@ class BaseSampleManager {
             apply: (records) => {
                 const before = this.sampleLogs.slice();
                 let ok = false;
+                let quota = false;
                 try {
                     applyRecords(records);
                     ok = this.saveLogsLocal() === true;
+                    quota = !ok; // saveLogsLocal은 용량 초과만 false, 그 밖은 던진다
                 } catch (e) {
                     (window.logger?.error || console.error)('[FarmerFormLink] 시료 로컬 저장 실패', { error: e?.name });
                 }
                 if (!ok) {
                     this.sampleLogs = before;
-                    return { localSaved: false };
+                    return { localSaved: false, quota };
                 }
                 return { localSaved: true };
             }
@@ -1546,8 +1550,10 @@ class BaseSampleManager {
             return false;
         }
         if (!out.localSaved) {
-            const msg = window.FarmerFormLink?.saveFailureNotice?.(out.masterReceipt)
-                || '저장 공간이 부족해 접수를 저장하지 못했습니다. 공간을 정리한 뒤 다시 저장해 주세요.';
+            const msg = window.FarmerFormLink?.saveFailureNotice?.(out.masterReceipt, out.localQuota === true)
+                || (out.localQuota === true
+                    ? '저장 공간이 부족해 접수를 저장하지 못했습니다. 공간을 정리한 뒤 다시 저장해 주세요.'
+                    : '접수를 저장하지 못했습니다. 저장소 접근 상태를 확인한 뒤 다시 시도해 주세요.');
             this.showToast(msg, 'error');
             return false;
         }
@@ -1579,7 +1585,17 @@ class BaseSampleManager {
         } finally {
             this._submitting = false;
             this.setSubmitBusy(false);
+            if (this._focusAfterSubmit) {
+                this._focusAfterSubmit = false;
+                this.navSubmitBtn?.focus?.();
+            }
         }
+    }
+
+    /** 후보 화면이 닫히며 돌려줄 포커스 — 가드 중엔 버튼이 disabled라 해제 뒤로 미룬다 */
+    requestSubmitFocus() {
+        if (this._submitting) this._focusAfterSubmit = true;
+        else this.navSubmitBtn?.focus?.();
     }
 
     /** @param {boolean} busy */

@@ -411,6 +411,7 @@
     /**
      * §1.4 표. 자동 판정이 reuse면 선택을 쓰지 않는다(재사용 우선, 증거 승계).
      * @param {Choice} choice @param {any} decision @param {string[]} currentIds @param {string} signature @param {string} basis
+     * 서명(연결 기준·키·구분)이 다르면 고른 ID가 아직 후보여도 쓰지 않는다 — 직원이 본 입력이 아니다(fail-closed, choice-stale).
      * @returns {{ outcome: 'chosen' | 'confirmed' | 'missing' | 'inherit', farmerId?: string, dropCurrent: boolean, reason?: string }}
      */
     function applyChoice(choice, decision, currentIds, signature, basis) {
@@ -419,7 +420,8 @@
         const sigOk = ev.signature === signature && ev.basis === basis;
         const sameReason = sigOk && ev.reason === decision.reason;
         if (choice.kind === 'farmer') {
-            if (sigOk && currentIds.includes(/** @type {string} */ (choice.farmerId))) {
+            if (!sigOk) return { outcome: 'inherit', dropCurrent: false, reason: 'choice-stale' };
+            if (currentIds.includes(/** @type {string} */ (choice.farmerId))) {
                 // 사유가 바뀌었으면 직원이 본 근거가 아니다 — 연결은 하되 새 사유를 남긴다
                 return { outcome: sameReason ? 'chosen' : 'inherit', farmerId: choice.farmerId, dropCurrent: sameReason,
                     reason: 'chosen' };

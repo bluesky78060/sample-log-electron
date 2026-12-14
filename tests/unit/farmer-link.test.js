@@ -1,5 +1,15 @@
 import { describe, it, expect, vi } from 'vitest'
 
+/** 경고에 개인정보가 없다 — 숫자 조각은 난수 UUID에도 나오므로 전화 전체와 필드 이름으로 본다 */
+function expectNoPii(calls) {
+    expect(JSON.stringify(calls)).not.toMatch(/김철수|010-?1234-?5678|010-?9999-?0000/)
+    for (const args of calls) {
+        for (const a of args) {
+            if (a && typeof a === 'object') expect(Object.keys(a).filter((k) => /name|phone|key|address/i.test(k))).toEqual([])
+        }
+    }
+}
+
 // 농가 연결 서비스 (SAMPL-1-189). 계약: docs-internal/ai-pm/SAMPL-1-189/SAMPL-1-189-plan.md
 await import('../../src/shared/farmer-id.js')
 await import('../../src/shared/farmer-registry.js')
@@ -842,7 +852,7 @@ describe('T3 선택(opts.choice) — SAMPL-1-193 §1.4', () => {
         const r = L.linkGroup([input()], opts({ store, logger, choice: { kind: 'farmer', farmerId: A, confirmed: true, evidence: ev } }))
         expect(r).toMatchObject({ status: 'linked', farmerId: A, alias: 'failed' })
         expect(logger.warn.mock.calls.map((c) => c[1].reason)).toEqual(['alias-write-failed'])
-        expect(JSON.stringify(logger.warn.mock.calls)).not.toMatch(/김철수|1234|5678|9999/)
+        expectNoPii(logger.warn.mock.calls)
     })
 
     it('별칭 쓰기에서 마스터를 합칠 수 없음(MASTER_CONFLICT) → 미연결 storage-write-failed + 승계', () => {
@@ -869,12 +879,14 @@ describe('T3 선택(opts.choice) — SAMPL-1-193 §1.4', () => {
         expect(store.writes).toBe(0)
     })
 
-    it('서명이 다르면 선택을 쓰지 않는다(후보 선택 → candidate-missing)', () => {
+    it('서명이 다르면 고른 ID가 아직 후보여도 쓰지 않는다(choice-stale — 새 ID + 현재 사유 + 증거 승계)', () => {
         const store = memoryStore([other(A)])
         const ev = evidence([input()], store)
         ev.current.signature = 'applicant\u0000다른|01000000000\u0000개인'
         const r = L.linkGroup([input()], opts({ store, choice: { kind: 'farmer', farmerId: A, confirmed: true, evidence: ev } }))
-        expect(r).toMatchObject({ reason: 'candidate-missing', created: true })
+        expect(r).toMatchObject({ reason: 'choice-stale', created: true })
+        expect(r.farmerId).not.toBe(A)
+        expect(r.records[0].farmerReview).toEqual({ reasons: ['name-only'], candidateIds: [A] })
     })
 
     it('기존 ID가 있는 그룹에는 선택을 쓰지 않는다(keep)', () => {

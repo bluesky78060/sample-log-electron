@@ -18,8 +18,10 @@
     const NOTICES = {
         uiFailed: '후보 화면을 열지 못해 새 농가로 저장했습니다 — 확인 필요 표시가 남습니다.',
         candidateMissing: '고른 농가를 찾지 못해 새 농가로 저장했습니다 — 확인 필요 표시가 남습니다.',
+        choiceStale: '고른 뒤 입력 정보가 바뀌어 선택을 쓰지 않았습니다 — 자동 판정대로 저장했고 확인 필요 표시가 남습니다.',
         aliasFailed: '선택한 농가에 묶어 저장했습니다 — 새 번호는 기록하지 못했습니다.',
-        saveFailed: '저장 공간이 부족해 접수를 저장하지 못했습니다.'
+        saveFailed: '저장 공간이 부족해 접수를 저장하지 못했습니다.',
+        saveFailedOther: '접수를 저장하지 못했습니다.'
     };
 
     /** @type {string | null} localStorage에 못 쓸 때 이 창에서만 쓰는 값 */
@@ -235,6 +237,7 @@
     function noticeFor(out) {
         if (!out) return null;
         if (out.reason === 'candidate-missing') return { message: NOTICES.candidateMissing, type: 'warning' };
+        if (out.reason === 'choice-stale') return { message: NOTICES.choiceStale, type: 'warning' };
         if (NOTICE_REASONS.includes(out.reason)) return { message: NOTICE, type: 'warning' };
         if (out.uiFailed && out.status === 'linked' && out.created) return { message: NOTICES.uiFailed, type: 'warning' };
         if (out.alias === 'failed') return { message: NOTICES.aliasFailed, type: 'warning' };
@@ -244,15 +247,16 @@
 
     /**
      * 시료 로컬 저장 실패 안내(§1.7). 마스터 영수증으로만 정한다 — 선택 종류만 보고 「기록됨」을 말하지 않는다.
-     * @param {{ aliasAdded?: boolean, aliasFailed?: boolean } | null | undefined} receipt
+     * 공간 정리는 용량 초과일 때만 권한다(접근 차단 등은 정리로 풀리지 않는다).
+     * @param {{ aliasAdded?: boolean, aliasFailed?: boolean } | null | undefined} receipt @param {boolean} [quota]
      */
-    function saveFailureNotice(receipt) {
+    function saveFailureNotice(receipt, quota) {
         const r = receipt || {};
-        if (r.aliasAdded) return `${NOTICES.saveFailed} 고른 농가에 새 번호만 기록됐습니다 — 공간을 정리한 뒤 다시 저장해 주세요.`;
-        if (r.aliasFailed) {
-            return `${NOTICES.saveFailed} 접수와 새 번호 모두 기록되지 않았습니다 — 공간을 정리한 뒤 다시 저장해 주세요(후보를 다시 고릅니다).`;
-        }
-        return `${NOTICES.saveFailed} 공간을 정리한 뒤 다시 저장해 주세요.`;
+        const head = quota === true ? NOTICES.saveFailed : NOTICES.saveFailedOther;
+        const fix = quota === true ? '공간을 정리한 뒤 다시 저장해 주세요' : '저장소 접근 상태를 확인한 뒤 다시 저장해 주세요';
+        if (r.aliasAdded) return `${head} 고른 농가에 새 번호만 기록됐습니다 — ${fix}.`;
+        if (r.aliasFailed) return `${head} 접수와 새 번호 모두 기록되지 않았습니다 — ${fix}(후보를 다시 고릅니다).`;
+        return `${head} ${fix}.`;
     }
 
     /**
@@ -274,7 +278,8 @@
                 const result = { ...out, notice: noticeFor(out) };
                 const masterReceipt = { newFarmer: !!out.created, aliasAdded: out.alias === 'added',
                     aliasFailed: out.alias === 'failed' };
-                return { result, masterReceipt, localSaved: !!(applied && applied.localSaved === true) };
+                return { result, masterReceipt, localSaved: !!(applied && applied.localSaved === true),
+                    localQuota: !!(applied && applied.quota === true) };
             }
         };
     }

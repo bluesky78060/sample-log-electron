@@ -1,5 +1,15 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 
+/** 경고에 개인정보가 없다 — 숫자 조각은 난수 UUID에도 나오므로 전화 전체와 필드 이름으로 본다 */
+function expectNoPii(calls) {
+    expect(JSON.stringify(calls)).not.toMatch(/김철수|010-?1234-?5678|010-?9999-?0000/)
+    for (const args of calls) {
+        for (const a of args) {
+            if (a && typeof a === 'object') expect(Object.keys(a).filter((k) => /name|phone|key|address/i.test(k))).toEqual([])
+        }
+    }
+}
+
 // 5개 타입의 실제 submitForm/updateSample이 농가 ID를 붙여 저장하는지 (SAMPL-1-190).
 // 결정: docs-internal/ai-pm/SAMPL-1-190/SAMPL-1-190-plan.md
 // 스크립트는 DOMContentLoaded에서 init()으로 DOM을 잡는다 — init을 멈춰 두고 인스턴스만 쓴다.
@@ -237,7 +247,7 @@ describe.each(TYPES)('%s', (key) => {
         }
         const m = managers[key]
         expect(m.showToast.mock.calls.filter(([msg]) => msg === window.FarmerFormLink.NOTICE)).toHaveLength(1)
-        expect(JSON.stringify(warnSpy.mock.calls)).not.toMatch(/김철수|1234|5678/)
+        expectNoPii(warnSpy.mock.calls)
     })
 
     it('마스터 쓰기 실패 → 저장은 되고 미연결', async () => {
@@ -547,14 +557,17 @@ describe('잔류농약 T3 — 후보 선택·별칭·대기 중 경쟁', () => {
         })
 
         it('저장 후 훅(sessionStorage) 실패는 저장 성공으로 남는다', async () => {
-            // jsdom Storage는 인스턴스 속성 대입을 키 저장으로 처리한다 — 프로토타입에 건다
-            const realSet = Storage.prototype.setItem
-            const ss = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (k, v) {
+            // jsdom Storage는 인스턴스 속성 대입을 키 저장으로 처리하고, 전역 Storage와 realm이 다를 수 있다
+            // — 실제 sessionStorage 객체의 prototype에 건다
+            const proto = Object.getPrototypeOf(sessionStorage)
+            const realSet = proto.setItem
+            const ss = vi.spyOn(proto, 'setItem').mockImplementation(function (k, v) {
                 if (this === sessionStorage) throw new Error('ss')
                 return realSet.call(this, k, v)
             })
             const hook = vi.spyOn(P(), 'onAfterSave')
             const rows = await register('pesticide', { producer: '' })
+            expect(ss.mock.contexts).toContain(sessionStorage)
             ss.mockRestore()
             expect(rows).toHaveLength(1)
             expect(bucket()).toHaveLength(1)
@@ -613,6 +626,71 @@ describe('잔류농약 T3 — 후보 선택·별칭·대기 중 경쟁', () => {
                 m.sampleLogs = [...m.sampleLogs, { ...g[0], id: 'other-window', receptionNumber: '99' }]
             }), '다른 곳에서 이 접수가 바뀌었습니다')
         })
+        it('1행 그룹(같은 groupId) 멤버 증가 → 중단(F1)', async () => {
+            const g = await unlinkedGroup(1)
+            expect(g[0].groupId).toBeTruthy()
+            expectAborted(await editWhileWaiting(g, (m) => {
+                m.sampleLogs = [...m.sampleLogs, { ...g[0], id: 'other-window', receptionNumber: '99' }]
+            }), '다른 곳에서 이 접수가 바뀌었습니다')
+        })
+        it('1행 그룹 대상 내용 변경 → 중단(F1)', async () => {
+            const g = await unlinkedGroup(1)
+            expectAborted(await editWhileWaiting(g, (m) => {
+                m.sampleLogs = m.sampleLogs.map((l) => ({ ...l, note: '다른 창' }))
+            }), '다른 곳에서 이 접수가 바뀌었습니다')
+        })
+        it('1행 그룹 앞에 다른 행이 끼어 위치가 바뀌어도 ID로 찾아 저장한다(F1 경계)', async () => {
+            const g = await unlinkedGroup(1)
+            const other = { ...g[0], id: 'other-row', groupId: 'other-group', receptionNumber: '98' }
+            const { m } = await editWhileWaiting(g, (mm) => { mm.sampleLogs = [other, ...mm.sampleLogs] })
+            expect(m.sampleLogs.find((l) => l.id === g[0].id).farmerId).toBe(A)
+            expect(m.sampleLogs.find((l) => l.id === 'other-row').farmerId).toBeUndefined()
+            expect(m.cancelEditMode).toHaveBeenCalled()
+        })
+        it('groupId 없는 옛 단건은 집합 검사 대상이 아니다(경계)', async () => {
+            const g = await unlinkedGroup(1)
+            const legacy = { ...g[0] }
+            delete legacy.groupId
+            P().sampleLogs = [legacy]
+            const { m } = await editWhileWaiting([legacy], (mm) => {
+                mm.sampleLogs = [...mm.sampleLogs, { ...legacy, id: 'unrelated', receptionNumber: '97' }]
+            })
+            expect(m.sampleLogs.find((l) => l.id === legacy.id).farmerId).toBe(A)
+        })
+        it('1행 그룹이 실제 동기화(syncWithCloud)로 대기 중 커지면 중단 — 쓰기 0·폼·편집 보존(F1, 리뷰 D01 뒤집음)', async () => {
+            await import('../../src/shared/sync-utils.js')
+            const [old] = await unlinkedGroup(1)
+            const m = P()
+            m.sampleLogs = [{ ...old, syncedAt: '2027-01-05T01:00:00.000Z' }]
+            const enabled = window.firebaseConfig
+            window.firebaseConfig = { isEnabled: () => true }
+            let cloudResolve
+            m.loadFromFirebase = () => new Promise((r) => { cloudResolve = r })
+            try {
+                const sync = m.syncWithCloud('2027', m.sampleLogs)
+                const d = deferredPick()
+                m.editingId = old.id
+                m.editingGroupIds = [String(old.id)]
+                const run = T.pesticide.submit(m, { name: '김철수', phone: '010-1234-5678', producer: '', rows: 1 })
+                await flush()
+                expect(d.pick).toHaveBeenCalledTimes(1)
+                cloudResolve({ data: [...m.sampleLogs, { ...m.sampleLogs[0], id: 'remote-added', receptionNumber: '77' }],
+                    fromCache: false })
+                await sync
+                expect(m.sampleLogs.map((l) => l.id).sort()).toEqual([old.id, 'remote-added'].sort())
+                const setSpy = vi.spyOn(localStorage, 'setItem')
+                const snapshot = JSON.stringify(m.sampleLogs)
+                d.answer({ choice: A, confirmed: true })
+                await run
+                expectAborted({ m, setSpy, snapshot }, '다른 곳에서 이 접수가 바뀌었습니다')
+                expect(m.sampleLogs.every((l) => l.farmerId === undefined)).toBe(true)
+                expect(m.editingId).toBe(old.id)
+                expect(m.form.querySelector('[name="phoneNumber"]').value).toBe('010-1234-5678')
+            } finally {
+                window.firebaseConfig = enabled
+                delete m.loadFromFirebase
+            }
+        })
         it('연도 전환', async () => {
             const g = await unlinkedGroup(2)
             expectAborted(await editWhileWaiting(g, (m) => { m.selectedYear = '2028' }), '연도가 바뀌었습니다')
@@ -643,6 +721,62 @@ describe('잔류농약 T3 — 후보 선택·별칭·대기 중 경쟁', () => {
             expect(pick).not.toHaveBeenCalled()
             expect(JSON.stringify(P().sampleLogs)).toBe(before)
         })
+    })
+
+    describe('F2 — 후보 화면이 닫히면 가드가 풀린 뒤 실제 제출 버튼으로 포커스가 돌아온다', () => {
+        let realPicker
+        beforeAll(async () => {
+            await import('../../src/shared/farmer-candidate-picker.js')
+            realPicker = window.FarmerCandidatePicker
+        })
+        async function openWithButton() {
+            const m = P()
+            setForm(m, { ...COMMON, name: '김철수', phoneNumber: '010-1234-5678', applicantType: '개인',
+                receptionNumber: '1', subCategory: '-', producerName: '' }, '<button type="submit" id="go">접수</button>')
+            m.navSubmitBtn = m.form.querySelector('#go')
+            m.getRequestItems = () => [{ index: 0, producerAddress: '봉화군', cropName: '사과' }]
+            // setup의 저장소 mock에는 key()가 없다 — 최근 접수 읽기만 비운다
+            window.FarmerCandidatePicker = { pick: (ev, ctx) => realPicker.pick(ev, { ...ctx, readRecords: () => [] }) }
+            m.navSubmitBtn.focus()
+            const run = m.submitForm()
+            await flush()
+            expect(m.navSubmitBtn.disabled).toBe(true)
+            expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+            return { m, run }
+        }
+        const dialog = () => document.querySelector('[role="dialog"]')
+        it.each([
+            ['돌아가기', () => dialog().querySelector('.btn-cancel').click()],
+            ['Esc', () => dialog().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))],
+            ['후보 선택 저장', () => {
+                dialog().querySelector(`input[type="radio"][value="${A}"]`).click()
+                dialog().querySelector('.btn-confirm').click()
+            }],
+            ['저장 실패(용량 초과)', () => {
+                quotaOn(bucketKey())
+                dialog().querySelector('.btn-confirm').click()
+            }]
+        ])('%s', async (_, act) => {
+            setMaster([fm(A)])
+            const { m, run } = await openWithButton()
+            act()
+            await run
+            expect(dialog()).toBeNull()
+            expect(m.navSubmitBtn.disabled).toBe(false)
+            expect(document.activeElement).toBe(m.navSubmitBtn)
+        })
+    })
+
+    it('F4 — 시료 버킷만 SecurityError면 공간 부족이라 하지 않는다(리뷰 D04 뒤집음)', async () => {
+        const real = localStorage.setItem
+        vi.spyOn(localStorage, 'setItem').mockImplementation((k, v) => {
+            if (k === bucketKey()) throw Object.assign(new Error('denied'), { name: 'SecurityError' })
+            return real(k, v)
+        })
+        await register('pesticide', { producer: '' })
+        expect(P().sampleLogs).toEqual([])
+        expect(toasts()).toEqual([`${window.FarmerFormLink.NOTICES.saveFailedOther} 저장소 접근 상태를 확인한 뒤 다시 저장해 주세요.`])
+        expect(P().form.querySelector('[name="name"]').value).toBe('김철수')
     })
 
     describe('N2 — picker·동기화 resolve 순서는 실행 trace로 판정', () => {

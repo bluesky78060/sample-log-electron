@@ -1,5 +1,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest'
 
+/** 경고에 개인정보가 없다 — 숫자 조각은 난수 UUID에도 나오므로 전화 전체와 필드 이름으로 본다 */
+function expectNoPii(calls) {
+    expect(JSON.stringify(calls)).not.toMatch(/김철수|010-?1234-?5678|010-?9999-?0000/)
+    for (const args of calls) {
+        for (const a of args) {
+            if (a && typeof a === 'object') expect(Object.keys(a).filter((k) => /name|phone|key|address/i.test(k))).toEqual([])
+        }
+    }
+}
+
 // 폼 저장 접착층 (SAMPL-1-190). 결정: docs-internal/ai-pm/SAMPL-1-190/SAMPL-1-190-plan.md
 await import('../../src/shared/farmer-id.js')
 await import('../../src/shared/farmer-registry.js')
@@ -457,7 +467,7 @@ describe('§3 실패 행렬 — 결과로만 안내', () => {
             expect(out.result.reason).toBe('link-error')
             expect(applied).toHaveLength(1)
             expect(out.result.notice.message).toBe(FFL.NOTICE)
-            expect(JSON.stringify(logger.warn.mock.calls)).not.toMatch(/김철수|1234|5678/)
+            expectNoPii(logger.warn.mock.calls)
         }
     })
 
@@ -543,6 +553,14 @@ describe('Prepared 수명 (§1.2, S2)', () => {
         expect(out.localSaved).toBe(false)
         expect(out.masterReceipt).toEqual({ newFarmer: false, aliasAdded: true, aliasFailed: false })
     })
+
+    it('apply의 용량 초과 여부를 localQuota로 넘긴다(F4)', async () => {
+        for (const quota of [true, false]) {
+            const s = memStorage({ farmers: JSON.stringify([fm(A)]) })
+            const out = (await make(s)).commit({ validate: () => ({ ok: true }), apply: () => ({ localSaved: false, quota }) })
+            expect(out.localQuota).toBe(quota)
+        }
+    })
 })
 
 describe('시료 저장 실패 안내 — 영수증으로만 (§1.7)', () => {
@@ -551,11 +569,26 @@ describe('시료 저장 실패 안내 — 영수증으로만 (§1.7)', () => {
         [{ aliasFailed: true }, '접수와 새 번호 모두 기록되지 않았습니다'],
         [{ newFarmer: true }, '공간을 정리한 뒤 다시 저장해 주세요.'],
         [{}, '공간을 정리한 뒤 다시 저장해 주세요.']
-    ])('%j', (receipt, part) => {
-        const msg = FFL.saveFailureNotice(receipt)
+    ])('용량 초과 %j', (receipt, part) => {
+        const msg = FFL.saveFailureNotice(receipt, true)
         expect(msg.startsWith(FFL.NOTICES.saveFailed)).toBe(true)
         expect(msg).toContain(part)
         if (!receipt.aliasAdded) expect(msg).not.toMatch(/기록됐/)
+    })
+    it.each([
+        [{ aliasAdded: true }, '고른 농가에 새 번호만 기록됐습니다'],
+        [{ aliasFailed: true }, '접수와 새 번호 모두 기록되지 않았습니다'],
+        [{}, '저장소 접근 상태를 확인한 뒤 다시 저장해 주세요.']
+    ])('용량 초과가 아님(F4) %j — 공간 부족이라 단정하지 않는다', (receipt, part) => {
+        for (const msg of [FFL.saveFailureNotice(receipt, false), FFL.saveFailureNotice(receipt)]) {
+            expect(msg.startsWith(FFL.NOTICES.saveFailedOther)).toBe(true)
+            expect(msg).toContain(part)
+            expect(msg).not.toMatch(/공간/)
+        }
+    })
+    it('choice-stale → 선택을 쓰지 않았다는 경고', () => {
+        expect(FFL.noticeFor({ status: 'linked', reason: 'choice-stale', created: true }))
+            .toEqual({ message: FFL.NOTICES.choiceStale, type: 'warning' })
     })
     it('aliasAdded라도 재시도 자동 연결을 약속하지 않는다(N1)', () => {
         expect(FFL.saveFailureNotice({ aliasAdded: true })).not.toMatch(/묶입니다|같은 농가로/)
