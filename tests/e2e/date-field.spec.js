@@ -148,6 +148,71 @@ for (const t of TYPES) {
             });
             expect(picked).toBe('2025-03-09');
         });
+
+        // F1: 실제 키 입력으로 월만 교체해 저장 — 최종 문자열을 한 번에 넣지 않는다
+        for (const [typed, want] of [['11', '2026-11-14'], ['10', '2026-10-14'], ['03', '2026-03-14']]) {
+            test(`월 선택 후 키보드 ${typed} → 저장 ${want}`, async ({ page }) => {
+                const name = `월교체${t.key}${typed}`;
+                await page.fill('#name', name);
+                await page.fill('#phoneNumber', '010-1234-5678');
+                await t.fill(page);
+                const date = page.locator('#date');
+                await date.fill('2026-12-14');
+                await date.evaluate((el) => { const i = /** @type {HTMLInputElement} */ (el); i.focus(); i.setSelectionRange(5, 7); });
+                await page.keyboard.type(typed);
+                await page.keyboard.press('Tab');
+                await expect(date).toHaveValue(want);
+                await page.click('#navSubmitBtn');
+                await closeResultModal(page);
+                await expect.poll(async () => (await savedByName(page, name)).map((r) => r.date)).toEqual([want]);
+            });
+        }
+
+        test('일·연도 선택 교체, 전체 선택 후 재입력, 끼우기 거부, 백스페이스', async ({ page }) => {
+            const date = page.locator('#date');
+            const sel = (a, b) => date.evaluate((el, [x, y]) => { const i = /** @type {HTMLInputElement} */ (el); i.focus(); i.setSelectionRange(x, y); }, [a, b]);
+            await date.fill('2026-12-14');
+            await sel(8, 10); await page.keyboard.type('3'); await page.keyboard.press('Tab');
+            await expect(date).toHaveValue('2026-12-03');
+            await sel(0, 4); await page.keyboard.type('2025');
+            await expect(date).toHaveValue('2025-12-03');
+            await sel(0, 10); await page.keyboard.type('20240229');
+            await expect(date).toHaveValue('2024-02-29');
+            await sel(7, 7); await page.keyboard.type('1');
+            await expect(date).toHaveValue('2024-02-29');
+            await sel(10, 10);
+            for (let i = 0; i < 4; i++) await page.keyboard.press('Backspace');
+            expect(await date.evaluate((el) => /** @type {HTMLInputElement} */ (el).selectionStart)).toBe(6);
+            await page.keyboard.type('301');
+            await expect(date).toHaveValue('2024-03-01');
+        });
+
+        // F2: 실제 한 번 삽입 경로
+        test('빈 칸에 「2026. 12. 14.」 한 번 삽입 → 2026-12-14', async ({ page }) => {
+            const date = page.locator('#date');
+            await date.fill('');
+            await date.focus();
+            await page.keyboard.insertText('2026. 12. 14.');
+            await page.keyboard.press('Tab');
+            await expect(date).toHaveValue('2026-12-14');
+        });
+
+        // F3: 잘못된 날짜로 nav 등록을 한 번 누르면 같은 안내는 한 번만
+        test('잘못된 날짜 등록 시 같은 안내 토스트가 겹치지 않는다', async ({ page }) => {
+            await page.fill('#name', `토스트${t.key}`);
+            await page.fill('#phoneNumber', '010-1234-5678');
+            await t.fill(page);
+            const date = page.locator('#date');
+            await date.fill('');
+            await date.focus();
+            await page.keyboard.type('20260230');
+            await page.click('#navSubmitBtn');
+            await page.waitForTimeout(300);
+            const msgs = await page.locator('#toastContainer .toast-message').allTextContents();
+            expect(msgs.filter((m) => m.includes('yyyy-mm-dd')).length).toBe(1);
+            await expect(date).toBeFocused();
+            expect(await savedByName(page, `토스트${t.key}`)).toEqual([]);
+        });
     });
 }
 

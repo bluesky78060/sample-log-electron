@@ -42,37 +42,36 @@
         return out;
     }
 
+    const MAX = [4, 2, 2];
+
     /**
-     * 입력 중인 글자를 yyyy-mm-dd 쪽으로 정리한다. 숫자만 치면 하이픈을 넣고,
-     * `2026.1.5`·`2026/12/14`·`2026. 12. 14.` 처럼 구분자가 있으면 닫힌 월·일을 두 자리로 채운다.
+     * 입력 중인 글자 정리. 구분자가 없으면 숫자만 친 것으로 보고 하이픈을 넣는다(`20261214` → `2026-12-14`).
+     * 구분자가 있으면 **사용자가 나눈 칸을 그대로 둔다** — 구분자 종류만 `-` 로 바꾸고 패딩하지 않는다.
+     * 입력 중에 한 자리 월을 닫힌 것으로 보고 0 을 채우면, 월을 선택해 `11` 을 칠 때 첫 `1` 뒤에 `01` 이 되어 다른 날짜로 저장됐다(SAMPL-1-194 F1).
+     * 한 칸이 넘쳤고 그 앞 칸이 모두 찼을 때만 숫자를 앞에서부터 다시 채운다(구분자를 지운 경우) — 앞 칸 뜻이 바뀌지 않는다.
      * @param {string} raw
      */
     function normalizeTyping(raw) {
-        const text = String(raw ?? '');
-        const groups = text.match(/\d+/g);
-        if (!groups) return '';
-        const endsWithSep = /\d\D+$/.test(text);
-        if (groups.length === 1) {
-            const out = formatDigits(groups[0]);
-            return endsWithSep && (out.length === 4 || out.length === 7) ? out + '-' : out;
+        // 빈 칸도 칸이다: 월을 지운 `2026--14`·연도를 지운 `-12-14` 를 합치면 다음 숫자가 다른 칸으로 흘러간다
+        const t = String(raw ?? '').replace(/\s+/g, '').replace(/\D/g, '-');
+        if (!/\d/.test(t)) return '';
+        if (!t.includes('-')) return formatDigits(t);
+        const groups = t.split('-');
+        const tail = groups[groups.length - 1] === '' ? groups.pop() : null;
+        const over = groups.findIndex((g, i) => i < 3 && g.length > MAX[i]);
+        if (over >= 0 && groups.slice(0, over).every((g, i) => g.length === MAX[i])) {
+            return formatDigits(groups.join(''));
         }
-        const max = [4, 2, 2];
-        if (groups.length > 3 || groups.some((g, i) => g.length > max[i])) return formatDigits(groups.join(''));
-        const parts = groups.map((g, i) => {
-            const closed = i < groups.length - 1 || endsWithSep;
-            return closed && i > 0 && g.length === 1 ? '0' + g : g;
-        });
-        // 연도가 덜 찼는데 구분자가 오면 사용자가 뜻한 자리를 알 수 없다 — 숫자만 이어 붙인다
-        if (parts[0].length < 4) return formatDigits(groups.join(''));
-        let out = parts.join('-');
-        if (endsWithSep && parts.length < 3 && parts[parts.length - 1].length === max[parts.length - 1]) out += '-';
-        return out.slice(0, 10);
+        // 세 칸이 다 찬 뒤의 구분자는 버린다(`2026. 12. 14.`)
+        return groups.join('-') + (tail !== null && groups.length < 3 ? '-' : '');
     }
 
-    /** 입력을 마친 글자 — 마지막 칸도 닫힌 것으로 보아 `2026-1-5` 를 `2026-01-05` 로 @param {string} raw */
+    /** 편집을 마친 글자 — 세 칸이면 한 자리 월·일을 두 자리로(`2026-1-5` → `2026-01-05`) @param {string} raw */
     function normalizeFinal(raw) {
-        const t = String(raw ?? '').trim();
-        return (t.match(/\d+/g) || []).length === 3 ? normalizeTyping(t + '-') : normalizeTyping(t);
+        const t = normalizeTyping(raw);
+        const groups = t.split('-');
+        if (groups.length !== 3 || groups[0].length !== 4) return t;
+        return groups.map((g, i) => (i > 0 && g.length === 1 ? '0' + g : g)).join('-');
     }
 
     /** 완성된 날짜면 ISO, 아니면 null @param {unknown} v */
@@ -130,7 +129,7 @@
         Object.defineProperty(el, 'value', {
             configurable: true,
             get() { const raw = rawOf(el); return isValidISO(raw) ? raw : ''; },
-            set(v) { setRaw(el, toISO(v) || ''); refresh(el); }
+            set(v) { setRaw(el, toISO(v) || ''); lastRaw.set(el, rawOf(el)); refresh(el); }
         });
         // native date 와 같다: UTC 자정 기준. 「오늘」을 KST 0~9시에 넣으면 전날이 되는 것도 그대로다(기존 동작, 이 티켓 범위 밖)
         Object.defineProperty(el, 'valueAsDate', {
@@ -152,25 +151,67 @@
         });
     }
 
-    /** @param {HTMLInputElement} el */
-    function onInput(el) {
+    const MAX_DIGITS = 8;
+    /** 직전 입력 상태 — 숫자 8자를 넘는 입력을 되돌릴 기준 @type {WeakMap<HTMLInputElement, string>} */
+    const lastRaw = new WeakMap();
+    /** @param {string} s */
+    const digitCount = (s) => s.replace(/\D/g, '').length;
+
+    /**
+     * maxlength 를 쓰지 않는다: native 길이 제한은 마스크보다 먼저 붙여넣기를 자르고(F2), 칸을 교체하는 두 번째 키를 막았다(F1).
+     * 대신 숫자가 8자를 넘으면 그 입력 전체를 되돌린다 — 꽉 찬 칸에 끼운 숫자가 뒷자리를 밀어내 다른 날짜가 되지 않게.
+     * @param {HTMLInputElement} el @param {InputEvent} e
+     */
+    function onInput(el, e) {
+        if (e.isComposing) return; // 조합이 끝나면(compositionend) 다시 부른다
         const raw = rawOf(el);
         const caret = el.selectionStart ?? raw.length;
-        const atEnd = caret >= raw.length;
-        const digitsBefore = raw.slice(0, caret).replace(/\D/g, '').length;
+        const prev = lastRaw.get(el) ?? '';
+        if (digitCount(raw) > MAX_DIGITS) {
+            setRaw(el, prev);
+            const back = Math.max(0, Math.min(prev.length, caret - (raw.length - prev.length)));
+            try { el.setSelectionRange(back, back); } catch { /* 포커스 없는 요소 */ }
+            return;
+        }
         const next = normalizeTyping(raw);
         if (next !== raw) {
             setRaw(el, next);
+            const digitsBefore = digitCount(raw.slice(0, caret));
             let pos = next.length;
-            if (!atEnd) {
+            if (caret < raw.length) {
                 pos = 0;
                 for (let seen = 0; pos < next.length && seen < digitsBefore; pos++) if (/\d/.test(next[pos])) seen++;
+                // 구분자만 Delete 로 지웠는데 다시 채워졌으면 커서를 그 뒤로 넘겨 다음 Delete 가 숫자를 지우게 한다
+                if (e.inputType === 'deleteContentForward' && next === prev && next[pos] === '-') pos++;
             }
             try { el.setSelectionRange(pos, pos); } catch { /* 포커스 없는 요소 */ }
         }
+        lastRaw.set(el, rawOf(el));
         // 입력 중에는 빨간 표시를 하지 않는다 — 완성되면 바로 풀고, 틀린 것은 change(포커스 이탈)에서 알린다
         if (problemOf(el) === '') refresh(el);
         else el.setCustomValidity(problemOf(el));
+    }
+
+    /** 편집 종료(change·제출 가드): 한 자리 월·일 패딩 후 검사 @param {HTMLInputElement} el */
+    function finish(el) {
+        const done = normalizeFinal(rawOf(el));
+        if (done !== rawOf(el)) setRaw(el, done);
+        lastRaw.set(el, rawOf(el));
+        return refresh(el);
+    }
+
+    /** 같은 칸·같은 글자·같은 안내를 짧은 시간에 두 번 띄우지 않는다(이탈 change 직후 제출 가드, F3) @type {WeakMap<HTMLInputElement, {key: string, at: number}>} */
+    const lastNotice = new WeakMap();
+    const NOTICE_DEDUPE_MS = 2000;
+    /** @param {HTMLInputElement} el */
+    function notifyFor(el) {
+        const msg = problemOf(el);
+        const key = rawOf(el) + '\u0000' + msg;
+        const seen = lastNotice.get(el);
+        const now = Date.now();
+        if (seen && seen.key === key && now - seen.at < NOTICE_DEDUPE_MS) return;
+        lastNotice.set(el, { key, at: now });
+        notify(msg);
     }
 
     /**
@@ -184,11 +225,12 @@
         el.dataset.dateFieldReady = '1';
         el.setAttribute('inputmode', 'numeric');
         el.setAttribute('autocomplete', 'off');
-        el.setAttribute('maxlength', '10');
+        el.removeAttribute('maxlength');
         if (!el.getAttribute('placeholder')) el.setAttribute('placeholder', 'yyyy-mm-dd');
         el.classList.add('date-field-input');
         defineValueProps(el);
         setRaw(el, initial);
+        lastRaw.set(el, initial);
 
         const wrap = document.createElement('span');
         wrap.className = 'date-field';
@@ -233,16 +275,15 @@
             el.focus();
         });
 
-        el.addEventListener('input', () => onInput(el));
+        el.addEventListener('input', (e) => onInput(el, /** @type {InputEvent} */ (e)));
+        el.addEventListener('compositionend', () => onInput(el, /** @type {any} */ ({ isComposing: false, inputType: 'insertCompositionText' })));
         el.addEventListener('change', () => {
-            const done = normalizeFinal(rawOf(el));
-            if (done !== rawOf(el)) setRaw(el, done);
-            if (!refresh(el)) notify(problemOf(el));
+            if (!finish(el)) notifyFor(el);
         });
         el.addEventListener('keydown', (e) => {
             if (e.altKey && e.key === 'ArrowDown') { e.preventDefault(); openPicker(); }
         });
-        el.form?.addEventListener('reset', () => setTimeout(() => refresh(el), 0));
+        el.form?.addEventListener('reset', () => setTimeout(() => { lastRaw.set(el, rawOf(el)); refresh(el); }, 0));
 
         refresh(el);
         return el;
@@ -265,8 +306,8 @@
         const list = /** @type {NodeListOf<HTMLInputElement>} */ (root.querySelectorAll('input[data-date-field-ready="1"]'));
         for (const el of list) {
             if (el.disabled) continue;
-            if (!refresh(el)) {
-                notify(problemOf(el));
+            if (!finish(el)) {
+                notifyFor(el);
                 el.focus();
                 return false;
             }

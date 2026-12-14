@@ -104,7 +104,7 @@ Electron 메인에서 `app.commandLine.appendSwitch('lang', X)` 후 `BrowserWind
 그 요소를 `type="text"` 로 바꾸고 `<span class="date-field">` 로 감싸 달력 버튼과 숨은 `type="date"`(showPicker 기준점)를 붙인다.
 id·name·required·`<label for>` 는 같은 요소에 그대로 남는다. 화면 글자가 곧 ISO(`yyyy-mm-dd`)이므로 FormData 도 ISO 다.
 
-- 입력: `inputmode=numeric`, `placeholder=yyyy-mm-dd`, `maxlength=10`. 숫자만 치면 `2026-12-14` 로 하이픈이 들어간다. 커서는 숫자 개수 기준으로 유지.
+- 입력: `inputmode=numeric`, `placeholder=yyyy-mm-dd`(maxlength 없음 — §15 F1·F2). 숫자만 치면 `2026-12-14` 로 하이픈이 들어간다. 커서는 숫자 개수 기준으로 유지.
   `2026.1.5`·`2026/12/14`·`2026. 12. 14.` 붙여넣기는 포커스 이탈(change) 때 `2026-01-05` 처럼 두 자리로 채운다.
 - 검증: 월·말일·윤년(1900 평년, 2000·2024 윤년) 검사. 틀리면 change 에서 빨간 테두리 + `aria-invalid` + `setCustomValidity` + 기존 `showToast(…, 'error')`.
   입력 중에는 빨간 표시를 하지 않는다. `min`/`max` 속성도 customError 로 흡수(현재 HTML 에는 min/max 가 없다 — 아래 표).
@@ -123,12 +123,12 @@ id·name·required·`<label for>` 는 같은 요소에 그대로 남는다. 화�
 | 파일 | 변경 |
 | --- | --- |
 | `src/shared/date-field.js` (신규) | 공용 날짜 입력 모듈 `window.DateField` |
-| `src/{soil,water,compost,heavy-metal,pesticide,water-analysis,heuktoram}/index.html` | `type="date"` 37곳에 `data-date-field` 속성만 추가 |
+| `src/{soil,water,compost,heavy-metal,pesticide,water-analysis,heuktoram}/index.html` | `type="date"` **33곳**에 `data-date-field` 속성만 추가(S1 정정: 처음 37곳이라 쓴 것은 잘못 센 것. `.backup` 제외 전수, 빠진 칸 0) |
 | 위 7곳 `*-entry.js` | `import '../shared/date-field.js'` (toast 다음, 페이지 스크립트 전) |
 | `src/shared/BaseSampleManager.js` | `runGuardedSubmit` 날짜 가드 2줄 |
 | `src/style.css`, `src/{water-analysis,heuktoram}/*-style.css` | 컴포넌트 스타일, 툴바 폭 |
 | `types/globals.d.ts` | `DateField` 전역 선언 |
-| `tests/unit/date-field.test.js` (신규) | 단위 79건 |
+| `tests/unit/date-field.test.js` (신규) | 단위 79건 → 리뷰 수정 후 114건(§15) |
 | `tests/e2e/date-field.spec.js` (신규) | e2e 33건 |
 
 `*-script.js` 변경 **0건**. 저장·정렬·검색 비교·farmer-form-link 날짜 처리 변경 0건. `src/water/index.html.backup` 미변경.
@@ -184,7 +184,6 @@ id·name·required·`<label for>` 는 같은 요소에 그대로 남는다. 화�
 | M17 reset 후 재검증 없음 | KILLED (1 failed) |
 | M18 showPicker 미지원도 버튼 표시 | KILLED (1 failed) |
 | M19 구분자 월 패딩 없음 | KILLED (4 failed) |
-| M20 이중 부착 방지 없음 | KILLED (시험이 끝나지 않음 — MutationObserver 무한 재부착, 수동 중단) |
 | M21 picker 에 min 미전달 | KILLED (1 failed, rc=1) |
 | M22 Alt+↓ 미지원 | KILLED (1 failed, rc=1) |
 | M23 MutationObserver 없음 | KILLED (1 failed, rc=1) |
@@ -192,7 +191,8 @@ id·name·required·`<label for>` 는 같은 요소에 그대로 남는다. 화�
 | M25 compost 생산일자 data-date-field 제거 | KILLED (1 failed, rc=1) |
 | M26 label 대신 고정 aria-label | KILLED (1 failed, rc=1) |
 
-26/26 KILLED. 매 변이 뒤 원본 복구 확인(단위 79 통과, `*.mutbak` 0).
+의미 단언으로 25/25 KILLED. 매 변이 뒤 원본 복구 확인(단위 79 통과, `*.mutbak` 0).
+별도: M20(이중 부착 방지 제거)은 단언 실패가 아니라 **MutationObserver 무한 재부착으로 시험이 끝나지 않아 수동 중단**했다 — 의미 단언 검출로 세지 않는다(S1). 리뷰 후 표는 §15.
 
 ## 12. 못 한 것 / 알려진 차이
 
@@ -230,3 +230,121 @@ id·name·required·`<label for>` 는 같은 요소에 그대로 남는다. 화�
 - [ ] 다크모드에서 칸·아이콘이 읽히는지.
 - [ ] 일괄 검사일자(수질분석·흙토람): 입력 후 Enter/Tab 해야 전체 적용되는 것이 괜찮은지.
 - [ ] 밤 0~9시 「오늘」 자동값이 전날로 들어가는 기존 동작(§12)을 따로 고칠지.
+
+---
+
+## 15. 리뷰(817d701, CHANGES_REQUESTED) 수정 — 2026-12-15
+
+리뷰: MAJOR 1(F1) / MINOR 2(F2·F3) / SUGGESTION 1(S1). 전부 고쳤다.
+
+### F1 — 월만 선택해 바꾸면 다른 유효 날짜로 저장됨 (MAJOR)
+
+원인 두 가지가 겹쳤다. ① `normalizeTyping` 이 입력 **도중에** 구분자 뒤 한 자리 월을 「닫힌 칸」으로 보고 0 을 채웠다(`2026-1-14` → `2026-01-14`).
+② `maxlength=10` 때문에 다시 꽉 찬 칸에 두 번째 `1` 이 들어가지 못했다. 연도 교체(`2-12-14`)는 숫자를 재배치해 더 크게 깨졌다.
+
+수정(`src/shared/date-field.js`):
+- **입력 중에는 사용자가 나눈 칸을 그대로 둔다.** 구분자 종류(`.` `/` 공백)만 `-` 로 바꾸고 패딩·재배치하지 않는다. 빈 칸도 칸으로 둔다(월을 지운 `2026--14`, 연도를 지운 `-12-14` — 합치면 다음 숫자가 다른 칸으로 흐른다. 구현 중 스스로 찾은 구멍).
+- 구분자가 하나도 없으면(숫자만 친 경우) 예전처럼 하이픈 자동 삽입 — 직접 타이핑 편의 유지.
+- 한 칸이 넘쳤고 **그 앞 칸이 모두 찼을 때만** 숫자를 앞에서부터 다시 채운다(구분자를 지운 경우). 앞 칸 뜻이 바뀌지 않는다.
+- 한 자리 월·일 패딩은 **편집 종료(change = 포커스 이탈·Enter, 제출 가드 `reportInvalid`, 값 대입)** 에서만(`normalizeFinal`).
+- `maxlength` 제거. 대신 숫자가 8자를 넘는 입력은 **그 입력 전체를 직전 값으로 되돌린다** — 꽉 찬 칸 가운데 끼운 숫자가 뒷자리를 밀어내 다른 날짜가 되지 않게(`2026-01-14` 에 `1` 을 끼워 `2026-01-11` 이 되는 경로를 막음).
+
+키 경로별 결과(실제 Chromium 키 입력으로 확인, e2e):
+
+| 조작 | 결과 |
+| --- | --- |
+| `2026-12-14` 월 선택(5–7) → `11`/`10`/`03` → Tab → 등록 | `2026-11-14`/`2026-10-14`/`2026-03-14` 로 저장(5폼) |
+| 월 선택 → `1` → 이탈 | `2026-01-14`(사용자가 친 한 자리 월) |
+| 일 선택(8–10) → `3` → 이탈 | `2026-12-03` |
+| 연도 선택(0–4) → `2025` | `2025-12-03` |
+| 전체 선택 → `20240229` | `2024-02-29` |
+| 꽉 찬 칸 가운데 숫자 끼우기 | 거부(값·커서 유지) |
+| 끝에서 백스페이스 연속 | `2026-12-1` → `2026-12-` → `2026-12` → … → 빈 칸, 어느 단계도 재배치 없음 |
+| 구분자를 Delete 로 지움(관찰 b) | 구분자가 다시 채워지고 커서가 구분자 **뒤**로 넘어가 다음 Delete 가 숫자를 지운다 |
+
+### F2 — `2026. 12. 14.` 붙여넣기가 잘림 (MINOR)
+
+원인: native `maxlength=10` 이 마스크보다 먼저 붙여넣기를 잘랐다. → maxlength 제거로 해결. 길이는 「숫자 8자」로만 제한한다(원문 길이와 분리).
+공백·마침표 구분자는 `2026-12-14` 로, `2026 . 1 . 5` 는 이탈 때 `2026-01-05` 로. 숫자 8자를 넘는 붙여넣기(예: 시각이 붙은 문자열)는 **거부**(값 유지) — 날짜만 뽑아 쓰지는 않는다.
+
+### F3 — 중금속 잘못된 날짜 등록 시 같은 토스트 2개 (MINOR)
+
+원인: 이탈 `change` 의 안내 + nav 등록의 `runGuardedSubmit → reportInvalid` 안내. → 같은 칸·같은 글자·같은 문장은 2초 안에 다시 띄우지 않는다(`notifyFor`).
+제출 가드는 그대로 첫 await 전에 막고 포커스한다. 글자가 바뀌면 다시 알린다.
+**다른 4폼 확인**: 수정 전 코드로 빌드해 같은 e2e 를 돌렸을 때 토스트 중복은 **중금속만** 실패했다. 토양·잔류농약(requestSubmit)·수질·퇴비(checkValidity)는 native 검증이 막아 runGuardedSubmit 에 닿지 않으므로 토스트 1개 + 브라우저 검증 말풍선이다(말풍선은 토스트가 아님).
+
+### S1 — 수치 정정
+
+- 37곳 → **33곳**(§9 표 정정). 5폼 31 + 일괄 검사일자 2.
+- M20 은 의미 단언 검출과 분리(§11 아래 문단, 아래 표).
+
+### IME 판단 (관찰 a)
+
+조합 중(`isComposing`)인 input 은 정규화하지 않고 `compositionend` 에서 한 번 정규화한다. 날짜 칸은 `inputmode=numeric` 이라 조합이 드물지만,
+조합 도중 글자를 바꾸면 IME 가 가진 조합 상태와 칸 글자가 어긋나 글자가 사라지거나 중복될 수 있어 미루는 쪽이 안전하다. 실제 한국어 IME 타이핑은 확인하지 못했다(합성 이벤트 단위 시험만).
+
+### 관찰 c
+
+기존 요소에 나중에 `data-date-field` 속성만 붙이는 경우는 여전히 MutationObserver 계약 밖(childList 만 본다). 현재 호출자 0 이라 그대로 두고 여기 적는다.
+
+### 시험
+
+- **단위** `tests/unit/date-field.test.js` 79 → **114건**. 리뷰가 지적한 우회(최종 문자열을 한 번에 주입)를 보강: 선택 범위를 바꾸고 `InputEvent(inputType)` 를 한 글자씩 보내는 `keyEdit/keys` 경로로 월·일·연도 교체, 빈 칸 유지, 전체 재입력, 끼우기 거부, 백스페이스 연속, Delete 커서, 붙여넣기(insertFromPaste)·8자 초과 거부, IME, F3 중복 억제·글자 변경 시 재안내, 제출 가드 패딩.
+  (jsdom 은 maxlength 를 강제하지 않으므로 F1·F2 의 실제 증거는 아래 브라우저 시험이다.)
+- **실제 Chromium 키 입력 e2e** `tests/e2e/date-field.spec.js` 33 → **63건**: 5폼 × {월 선택 `11`·`10`·`03` 키 입력 → Tab → nav 등록 → 저장 값, 일·연도 교체·전체 재입력·끼우기 거부·백스페이스(`page.keyboard`), `keyboard.insertText('2026. 12. 14.')`, 잘못된 날짜 등록 시 토스트 1개·포커스·미저장}.
+  HTML 시험이 script 를 빼고 `upgradeAll` 을 직접 부른다는 지적은, 같은 spec 의 「실제 entry 로 초기화된 7화면에서 native date 칸이 숨은 picker 뿐」 시험으로 보강돼 있다.
+- **수정 전 코드로 되돌려 본 브라우저 시험**: `817d701` 의 `date-field.js` 로 임시 빌드해 새 spec 을 돌리면 **21건 실패** — F1 월 교체 15(5폼×3), F2 삽입 5, F3 중금속 1. 수정 코드로는 63/63 통과.
+- 전체 단위 **1447 통과 / 1 skip**, tsc 통과, check:docs 누락 0(docs 미재빌드 — 기존 산출물 대상).
+- 기존 e2e 전체(임시 빌드, 새 spec 포함): **552 통과 / 1 실패 / 4 skip**. 실패 1건은 `sticky-columns.spec.js` 「창 폭을 바꾼 뒤에도 겹치지 않는다(/soil/)」(900px 고정 열 겹침) — 같은 시각 다른 봇의 Playwright 가 함께 돌던 부하에서 났고, 그 spec 만 `--repeat-each=3` 으로 다시 돌리면 36/36 통과. 날짜칸과 무관한 타이밍 실패로 판단하지만 **전체를 한 번에 0 실패로 다시 돌리지는 못했다**. 첫 전체 실행은 30분 제한으로 중단돼 결과가 없다.
+
+### 변이 실행 (리뷰 수정 후, 단위 시험 기준)
+
+| 변이 | 결과 |
+| --- | --- |
+| M1 말일 검사 제거 | KILLED (9 failed) |
+| M2 윤년 계산 틀림 | KILLED (11 failed) |
+| M3 value getter 가 미완성 글자 반환 | KILLED (8 failed) |
+| M5 valueAsDate 로컬 날짜 | KILLED (8 failed) |
+| M6 하이픈 자동 삽입 없음 | KILLED (21 failed) |
+| M9 setCustomValidity 없음 | KILLED (3 failed) |
+| M10 min 검사 제거 | KILLED (1 failed) |
+| M11 runGuardedSubmit 날짜 가드 제거 | KILLED (1 failed) |
+| M12 picker 선택 시 change 미발생 | KILLED (1 failed) |
+| M13 type=text 전환 안 함 | KILLED (49 failed) |
+| M15 커서 복원 없음 | KILLED (2 failed) |
+| M18 showPicker 미지원도 버튼 표시 | KILLED (1 failed) |
+| M21 picker 에 min 미전달 | KILLED (1 failed) |
+| M22 Alt+↓ 미지원 | KILLED (1 failed) |
+| M23 MutationObserver 없음 | KILLED (1 failed) |
+| M24 soil 엔트리 import 제거 | KILLED (1 failed) |
+| M25 compost 생산일자 data-date-field 제거 | KILLED (1 failed) |
+| M26 label 대신 고정 aria-label | KILLED (1 failed) |
+| M7 input 마스크 미적용 | KILLED (12 failed) |
+| M14 편집 종료 패딩 없음(normalizeFinal) | KILLED (7 failed) |
+| N1 [F1] 입력 중 한 자리 월 즉시 패딩(옛 동작) | KILLED (10 failed) |
+| N2 [F1] 빈 칸 합치기(\D+) | KILLED (2 failed) |
+| N3 [F1] 넘침 재배치에 「앞 칸이 찼는지」 검사 없음 | KILLED (1 failed) |
+| N4 [F1/F2] maxlength=10 복귀 | KILLED (1 failed) |
+| N5 [F1] 숫자 8자 초과 되돌림 없음 | KILLED (1 failed) |
+| N6 [F2] 다 찬 뒤 구분자 유지 | KILLED (2 failed) |
+| N7 [F3] 안내 중복 억제 없음 | KILLED (1 failed) |
+| N8 [F3] 글자가 바뀌어도 억제 | KILLED (1 failed) |
+| N9 제출 가드가 패딩 없이 검사 | KILLED (1 failed) |
+| N10 [IME] 조합 중에도 정규화 | KILLED (1 failed) |
+| N11 [IME] compositionend 재정규화 없음 | KILLED (1 failed) |
+| N12 [Delete] 구분자 뒤로 커서 넘김 없음 | KILLED (1 failed) |
+| N13 setter 가 되돌림 기준 갱신 안 함 | KILLED (3 failed) |
+| M4 setter 정규화·검증 없음 | KILLED (2 failed) |
+| M8 change 에서 안내 없음 | KILLED (5 failed) |
+| M16 reportInvalid 항상 통과 | KILLED (4 failed) |
+| M17 reset 후 재검증 없음 | KILLED (1 failed) |
+
+**의미 단언으로 37/37 KILLED.** 별도: M20(이중 부착 방지 제거)은 이번에도 단언 실패가 아니라 무한 재부착으로 60초 시간 초과 — 검출은 됐지만 의미 단언 검출로 세지 않는다.
+변이마다 원본 복구를 바이트 비교로 확인했다.
+
+### 못 한 것 (갱신)
+
+- docs 재빌드·push·PR·리뷰 승인 안 함(지시대로).
+- 실제 한국어 IME, Windows·Electron, 실제 달력 팝업, 다크모드 화면 대조는 여전히 못 했다.
+- 숫자 8자 초과 붙여넣기는 거부만 하고 안내하지 않는다.
+- 일괄 검사일자의 change 시점 차이, 「오늘」 UTC 기준은 §12 그대로.
