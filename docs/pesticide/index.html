@@ -36,19 +36,20 @@
             color: #e9d5ff !important;
         }
     </style>
-  <script type="module" crossorigin src="../assets/pesticide-BHnLzFsq.js"></script>
+  <script type="module" crossorigin src="../assets/pesticide-BC9Tba-F.js"></script>
   <link rel="modulepreload" crossorigin href="../assets/logger-CfyPf5Kf.js">
-  <link rel="modulepreload" crossorigin href="../assets/tooltip-Biid_oZA.js">
+  <link rel="modulepreload" crossorigin href="../assets/tooltip-DOWhdhHQ.js">
   <link rel="modulepreload" crossorigin href="../assets/xlsx.min-CvK3Qp9U.js">
-  <link rel="modulepreload" crossorigin href="../assets/excel-import-manager-B2hdtc5v.js">
+  <link rel="modulepreload" crossorigin href="../assets/excel-import-manager-6eCfMEi-.js">
   <link rel="modulepreload" crossorigin href="../assets/toast-CYVUzQgW.js">
+  <link rel="modulepreload" crossorigin href="../assets/date-field-ZQ413qaJ.js">
   <link rel="modulepreload" crossorigin href="../assets/address-parser-DkCXwVrT.js">
   <link rel="modulepreload" crossorigin href="../assets/storage-manager-DVc4x-3d.js">
   <link rel="modulepreload" crossorigin href="../assets/firestore-db-prl0ioP8.js">
   <link rel="modulepreload" crossorigin href="../assets/crop-data-loader-BHTD3wRp.js">
   <link rel="modulepreload" crossorigin href="../assets/pesticide-data-df7o846k.js">
   <link rel="modulepreload" crossorigin href="../assets/mrl-api-BJ0awYG4.js">
-  <link rel="stylesheet" crossorigin href="../assets/tooltip-DAtt7PU4.css">
+  <link rel="stylesheet" crossorigin href="../assets/tooltip-BYYK1vsU.css">
   <link rel="stylesheet" crossorigin href="../assets/pesticide-B-yYw5ib.css">
   <link rel="stylesheet" crossorigin href="../assets/tailwind-output-uplGniQ-.css">
 </head>
@@ -220,7 +221,7 @@
                                     </div>
                                     <div class="form-field">
                                         <label for="date">접수일자</label>
-                                        <input type="date" id="date" name="date" required>
+                                        <input type="date" data-date-field id="date" name="date" required>
                                     </div>
                                 </div>
                                 <div class="form-row">
@@ -516,11 +517,11 @@
                         </label>
                         <div class="search-input-row">
                             <div class="search-input-wrapper">
-                                <input type="date" id="searchDateFromInput" class="search-input" title="시작일">
+                                <input type="date" data-date-field id="searchDateFromInput" class="search-input" title="시작일">
                             </div>
                             <span class="date-range-separator">~</span>
                             <div class="search-input-wrapper">
-                                <input type="date" id="searchDateToInput" class="search-input" title="종료일">
+                                <input type="date" data-date-field id="searchDateToInput" class="search-input" title="종료일">
                             </div>
                             <button type="button" id="clearSearchDate" class="btn-clear-field">초기화</button>
                         </div>
@@ -782,7 +783,7 @@
                 <p id="mailDateInfo" class="mail-date-info">선택한 0건의 우편발송일자를 입력하세요.</p>
                 <div class="form-field">
                     <label for="mailDateInput">발송일자</label>
-                    <input type="date" id="mailDateInput" class="mail-date-input">
+                    <input type="date" data-date-field id="mailDateInput" class="mail-date-input">
                 </div>
             </div>
             <div class="modal-footer">
@@ -811,7 +812,7 @@
                         <div class="import-field-row">
                             <div class="import-field">
                                 <label for="importDate">접수일자 <span class="required">*</span></label>
-                                <input type="date" id="importDate" required>
+                                <input type="date" data-date-field id="importDate" required>
                             </div>
                             <div class="import-field">
                                 <label for="importName">의뢰인 성명</label>
@@ -910,7 +911,7 @@
                 <div class="pa-meta-row">
                     <div class="pa-field">
                         <label for="paTestDate">검사일자</label>
-                        <input type="date" id="paTestDate" class="pa-input">
+                        <input type="date" data-date-field id="paTestDate" class="pa-input">
                     </div>
                     <div class="pa-field">
                         <label>판정</label>
