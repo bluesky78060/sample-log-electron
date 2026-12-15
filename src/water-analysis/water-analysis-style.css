@@ -94,8 +94,9 @@
     outline: none;
 }
 
-.toolbar-input[type="date"] {
-    width: 130px;
+.toolbar-input[type="date"],
+.toolbar-input[data-date-field] {
+    width: 140px;
 }
 
 .toolbar-btn-small {
