@@ -107,10 +107,15 @@ function heuktoramFarmerAddress(log) {
     const p = window.parseAddressParts ? window.parseAddressParts(road) : null;
     if (!p) { out[3] = road; out[6] = detail; return out; }
     out[0] = p.sido; out[1] = p.sigungu; out[2] = p.eupmyeondong;
-    const m = p.rest.match(/^(.*?[로길])\s*(\d+)(?:-(\d+))?\s*(.*)$/);
+    // 도로명은 `테헤란로25길`·`175번길`처럼 숫자가 낀 토큰 전체다. 건물번호는 공백 뒤 숫자이며 그 뒤는 공백·괄호·끝이어야 한다.
+    const m = p.rest.match(/^(.+?(?:\d+번?길|[로길]))\s+(\d+)(?:-(\d+))?(?=[\s(,]|$)\s*(.*)$/);
     if (m) {
         out[3] = m[1].trim(); out[4] = m[2]; out[5] = m[3] || '';
-        out[6] = [m[4], detail].filter(Boolean).join(' ');
+        // 괄호 참고항목(법정동·공동주택명)은 AB, 나머지와 상세주소는 AA(동/층/호)
+        const tail = m[4];
+        out[7] = [...tail.matchAll(/\(([^)]*)\)/g)].map(x => x[1].trim()).filter(Boolean).join(', ');
+        const rest = tail.replace(/\([^)]*\)/g, ' ').replace(/^[\s,]+|[\s,]+$/g, '').replace(/\s+/g, ' ');
+        out[6] = [rest, detail].filter(Boolean).join(' ');
     } else {
         out[3] = p.rest; out[6] = detail;
     }

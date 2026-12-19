@@ -287,7 +287,20 @@ describe('흙토람 데이터 행 — 열 이동·개인정보·동의 (SAMPL-1-
         expect(at(soilLog({ addressRoad: '경상북도 봉화군 봉화읍 해현길 12-3', addressDetail: '2층' })))
             .toEqual(['경상북도', '봉화군', '봉화읍', '해현길', '12', '3', '2층', ''])
         expect(at(soilLog({ addressRoad: '서울특별시 강남구 테헤란로 123 (역삼동)', addressDetail: '' })))
-            .toEqual(['서울특별시', '강남구', '', '테헤란로', '123', '', '(역삼동)', ''])
+            .toEqual(['서울특별시', '강남구', '', '테헤란로', '123', '', '', '역삼동'])
+        // 괄호 참고항목은 AB, 상세는 AA — 둘이 섞이지 않는다
+        expect(at(soilLog({ addressRoad: '서울특별시 강남구 테헤란로 123 (역삼동)', addressDetail: '상세 101호' })))
+            .toEqual(['서울특별시', '강남구', '', '테헤란로', '123', '', '상세 101호', '역삼동'])
+        expect(at(soilLog({ addressRoad: '서울특별시 강남구 테헤란로 123 (역삼동, 래미안아파트), 101동', addressDetail: '1203호' })))
+            .toEqual(['서울특별시', '강남구', '', '테헤란로', '123', '', '101동 1203호', '역삼동, 래미안아파트'])
+        // 숫자가 낀 도로명은 한 토큰이다 — 건물번호를 도로명 숫자로 오인하지 않는다
+        expect(at(soilLog({ addressRoad: '서울특별시 강남구 테헤란로25길 10', addressDetail: '' })))
+            .toEqual(['서울특별시', '강남구', '', '테헤란로25길', '10', '', '', ''])
+        expect(at(soilLog({ addressRoad: '경상북도 봉화군 봉화읍 세종대로 175번길 5-2', addressDetail: '' })))
+            .toEqual(['경상북도', '봉화군', '봉화읍', '세종대로 175번길', '5', '2', '', ''])
+        // 단일 로·길, 괄호 없음
+        expect(at(soilLog({ addressRoad: '경상북도 봉화군 봉화읍 해현길 7', addressDetail: '' })))
+            .toEqual(['경상북도', '봉화군', '봉화읍', '해현길', '7', '', '', ''])
         expect(at(soilLog({ addressRoad: '봉화읍 내성리 100', addressDetail: '' })))
             .toEqual(['', '', '봉화읍', '내성리 100', '', '', '', ''])
         expect(at(soilLog({ addressRoad: '', address: '', addressDetail: '' }))).toEqual(Array(8).fill(''))
