@@ -97,6 +97,27 @@ function heuktoramMobile(value) {
 }
 
 /**
+ * 경작자 주소(U~AB) 값 8개. 접수의 addressRoad(도로명) + addressDetail(동/층/호)을 쪼갠다.
+ * 도로명·번호를 못 가르면 나머지를 도로명 칸에 그대로 둔다 — 흙토람 쪽 검증에 맡긴다(재 보지 않았다).
+ */
+function heuktoramFarmerAddress(log) {
+    const out = ['', '', '', '', '', '', '', ''];
+    const road = String(log.addressRoad || log.address || '').trim();
+    const detail = String(log.addressDetail || '').trim();
+    const p = window.parseAddressParts ? window.parseAddressParts(road) : null;
+    if (!p) { out[3] = road; out[6] = detail; return out; }
+    out[0] = p.sido; out[1] = p.sigungu; out[2] = p.eupmyeondong;
+    const m = p.rest.match(/^(.*?[로길])\s*(\d+)(?:-(\d+))?\s*(.*)$/);
+    if (m) {
+        out[3] = m[1].trim(); out[4] = m[2]; out[5] = m[3] || '';
+        out[6] = [m[4], detail].filter(Boolean).join(' ');
+    } else {
+        out[3] = p.rest; out[6] = detail;
+    }
+    return out;
+}
+
+/**
  * 공익직불제 양식 행 생성. 맵 키는 C 기준 상대 인덱스 → C 오프셋 적용해 절대 인덱스에 배치.
  * 0~39 범위를 벗어난 키는 무시하고 경고(외부 양식 열 수 보호).
  */
@@ -1716,7 +1737,10 @@ class HeuktoramManager {
             }
             dataRow[17] = areaM2;
             dataRow[18] = result.testDate || '';
-            // [19]~[30] 경작자명·주소·농업e지 조회용은 비운다 (SAMPL-1-196). [46] 휴대전화는 아래 동의와 함께
+            // [19] 경작자명, [20]~[27] 경작자 주소, [46] 휴대전화는 접수값을 채운다(소유자 결정 2026-12-19).
+            // [28]~[30] 농업e지 조회용(생년월일·법인번호)은 범위 밖이라 비운다.
+            dataRow[19] = row.log.name || '';
+            heuktoramFarmerAddress(row.log).forEach((v, i) => { dataRow[20 + i] = v; });
             dataRow[31] = row.crop?.name || row.crop?.code || '';
             dataRow[32] = soiling;
             dataRow[33] = result.clay || '';
@@ -1733,10 +1757,10 @@ class HeuktoramManager {
             dataRow[44] = result.cec || '';
             dataRow[45] = result.NH4N || '';
             dataRow[47] = 'Y'; // 흙토람 제공(필수) — N이면 흙토람이 등록하지 않는다
-            // 선택 동의는 토양 접수 폼 라디오가 쓴다(SAMPL-1-198). 정확히 'Y'만 동의, 휴대전화는 동의일 때만
-            const optionalConsent = row.log.heuktoramOptionalConsent === 'Y';
-            dataRow[48] = optionalConsent ? 'Y' : 'N';
-            dataRow[46] = optionalConsent ? heuktoramMobile(row.log.phoneNumber) : '';
+            // 선택 동의(AW)는 토양 접수 폼 라디오가 쓴다(SAMPL-1-198). 정확히 'Y'만 동의.
+            // ⚠️ 휴대전화·경작자 정보는 동의와 무관하게 채운다 — 미동의인데 채워지는 어긋남은 소유자 결정 대기.
+            dataRow[48] = row.log.heuktoramOptionalConsent === 'Y' ? 'Y' : 'N';
+            dataRow[46] = heuktoramMobile(row.log.phoneNumber);
             dataRow[49] = 'Y'; // 제3자 제공(필수)
 
             data.push(dataRow);

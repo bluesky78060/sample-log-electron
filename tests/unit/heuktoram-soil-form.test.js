@@ -119,6 +119,7 @@ async function exportBytes(log) {
 let saved
 beforeAll(async () => {
     await import('../../src/shared/sanitize.js')
+    await import('../../src/shared/address-parser.js')
     saved = { XLSX: globalThis.XLSX, s: globalThis.sanitizeExcelAoa, z: window.JSZip, t: window.showToast }
     globalThis.XLSX = XLSX
     globalThis.sanitizeExcelAoa = window.sanitizeExcelAoa
@@ -267,26 +268,43 @@ describe('흙토람 데이터 행 — 열 이동·개인정보·동의 (SAMPL-1-
             ['필지', '2027', '2027-01-05', '논', '일반적인토양검정-0', '321', '경상북도', '봉화군', '봉화읍', '내성리', '100', '1000', '2027-01-20'])
     })
 
-    it('개인정보 열(T 경작자명, U~AB 주소, AC~AE 조회용)은 동의 Y여도 비어 있다 (SAMPL-1-198 범위 밖)', () => {
-        const s = sheetOf(soilLog({ heuktoramOptionalConsent: 'Y' }))
-        const personal = Array.from({ length: idx('AE') - idx('T') + 1 }, (_, i) => idx('T') + i)
-        expect(personal).toHaveLength(12)
+    it('경작자명(T)·주소(U~AB)·휴대전화(AU)는 접수값으로 채우고, 조회용 AC~AE(생년월일·법인번호)는 비운다', () => {
+        const s = sheetOf(soilLog())
+        expect(realCol(4, '경작자명'), '경작자명은 3행 T, 조회용 AC 두 곳이다').toBe(idx('AC'))
+        expect(cell(s, idx('T'))).toBe('합성농가')
+        // '가상시 가상구 가상로 1' + addressDetail '101호'
+        expect([...Array(8)].map((_, i) => cell(s, idx('U') + i))).toEqual(['', '가상시 가상구', '', '가상로', '1', '', '101호', ''])
+        expect(cell(s, idx('AU'))).toBe('01000000000')
         for (const r of [5, 6]) {
-            for (const c of personal) expect(cell(s, c, r), `${col(c)}${r}`).toBe('')
+            for (const c of [idx('AC'), idx('AD'), idx('AE')]) expect(cell(s, c, r), `${col(c)}${r}`).toBe('')
         }
         const text = JSON.stringify(Object.entries(s).filter(([a]) => !a.startsWith('!')).map(([, v]) => v.v))
-        // 전화는 동의 Y라 AU에 숫자만 들어간다. 그 밖의 개인정보는 어디에도 없어야 한다
-        for (const [k, v] of Object.entries(PERSONAL)) {
-            if (k !== 'phoneNumber') expect(text, `${v}가 출력에 샜다`).not.toContain(v)
+        for (const k of ['businessRegNo', 'birthDate', 'corpNumber']) expect(text, `${k}가 출력에 샜다`).not.toContain(PERSONAL[k])
+    })
+
+    it('경작자 주소: 시도·읍면동·본번-부번·동호를 가르고, 못 가르면 도로명 칸에 둔다', () => {
+        const at = (log) => { const s = sheetOf(log); return [...Array(8)].map((_, i) => cell(s, idx('U') + i)) }
+        expect(at(soilLog({ addressRoad: '경상북도 봉화군 봉화읍 해현길 12-3', addressDetail: '2층' })))
+            .toEqual(['경상북도', '봉화군', '봉화읍', '해현길', '12', '3', '2층', ''])
+        expect(at(soilLog({ addressRoad: '서울특별시 강남구 테헤란로 123 (역삼동)', addressDetail: '' })))
+            .toEqual(['서울특별시', '강남구', '', '테헤란로', '123', '', '(역삼동)', ''])
+        expect(at(soilLog({ addressRoad: '봉화읍 내성리 100', addressDetail: '' })))
+            .toEqual(['', '', '봉화읍', '내성리 100', '', '', '', ''])
+        expect(at(soilLog({ addressRoad: '', address: '', addressDetail: '' }))).toEqual(Array(8).fill(''))
+    })
+
+    it('휴대전화는 선택 동의와 무관하게 AU에 들어가고, AW는 동의 값 그대로다', () => {
+        for (const [consent, aw] of [['Y', 'Y'], ['N', 'N'], [undefined, 'N']]) {
+            const s = sheetOf(soilLog({ heuktoramOptionalConsent: consent }))
+            expect(cell(s, idx('AU')), String(consent)).toBe('01000000000')
+            expect(cell(s, idx('AW')), String(consent)).toBe(aw)
+            expect(cell(s, idx('T')), String(consent)).toBe('합성농가')
         }
     })
 
-    it('동의가 Y가 아니면 휴대전화를 포함한 개인정보가 출력 어디에도 없다', () => {
-        for (const v of ['N', undefined]) {
-            const s = sheetOf(soilLog({ heuktoramOptionalConsent: v }))
-            const text = JSON.stringify(Object.entries(s).filter(([a]) => !a.startsWith('!')).map(([, x]) => x.v))
-            for (const p of [...Object.values(PERSONAL), '01000000000']) expect(text, `${p}가 출력에 샜다 (${v})`).not.toContain(p)
-        }
+    it('접수에 경작자 정보가 없으면 해당 칸은 빈칸이다', () => {
+        const s = sheetOf(soilLog({ name: '', phoneNumber: '', address: '', addressRoad: '', addressDetail: '' }))
+        for (const c of [idx('T'), ...Array.from({ length: 8 }, (_, i) => idx('U') + i), idx('AU')]) expect(cell(s, c), col(c)).toBe('')
     })
 
     it('AY~BL 데이터 행은 비어 있다 (범례는 3행에만)', () => {
@@ -314,7 +332,7 @@ describe('흙토람 데이터 행 — 열 이동·개인정보·동의 (SAMPL-1-
     })
 })
 
-describe('흙토람 AU(신청인 휴대전화) — AW=Y이고 010 11자리일 때만 (SAMPL-1-198)', () => {
+describe('흙토람 AU(신청인 휴대전화) — 010 11자리일 때만, 동의와 무관 (SAMPL-1-198)', () => {
     const cell = (sheet, c, r = 5) => sheet[col(c) + r] ? sheet[col(c) + r].v : ''
     const au = (consent, phoneNumber) => {
         const s = sheetOf(soilLog({ heuktoramOptionalConsent: consent, phoneNumber }))
@@ -339,11 +357,11 @@ describe('흙토람 AU(신청인 휴대전화) — AW=Y이고 010 11자리일 �
         ['Y', '010-1234-56789', '', '12자리'],
         ['Y', '', '', '빈 번호'],
         ['Y', undefined, '', '번호 없음'],
-        ['N', '010-1234-5678', '', '미동의'],
-        [undefined, '010-1234-5678', '', '필드 없음(기존 레코드)'],
-        ['y', '010-1234-5678', '', "소문자 'y'"],
-        [true, '010-1234-5678', '', 'true'],
-        ['YES', '010-1234-5678', '', "'YES'"],
+        ['N', '010-1234-5678', '01012345678', '미동의여도 채운다'],
+        [undefined, '010-1234-5678', '01012345678', '필드 없음(기존 레코드)'],
+        ['y', '010-1234-5678', '01012345678', "소문자 'y'"],
+        [true, '010-1234-5678', '01012345678', 'true'],
+        ['YES', '010-1234-5678', '01012345678', "'YES'"],
     ])('동의 %s · %s → %j (%s)', (consent, phone, expected) => {
         expect(au(consent, phone)).toEqual([expected, expected])
     })
@@ -463,8 +481,9 @@ describe('흙토람 내보내기 실행 — 다운로드될 파일을 실물과 
         expect(await out.file('[Content_Types].xml').async('string')).not.toContain('binary.macroEnabled.main')
     })
 
-    it('데이터 행: 개인정보 열은 비고, 동의는 Y·N·Y다', () => {
-        for (const a of ['T5', 'U5', 'AB5', 'AC5', 'AD5', 'AE5', 'AU5']) expect(outWs[a]?.v ?? '', a).toBe('')
+    it('데이터 행: 경작자 정보는 채우고 조회용은 비며, 동의는 Y·N·Y다', () => {
+        expect(outWs.T5.v).toBe('합성농가')
+        for (const a of ['AC5', 'AD5', 'AE5']) expect(outWs[a]?.v ?? '', a).toBe('')
         expect(['AV5', 'AW5', 'AX5'].map(a => outWs[a].v)).toEqual(['Y', 'N', 'Y'])
         expect(outWs.AF5.v).toBe('벼')
         expect(outWs.AT5.v).toBe(RESULT.NH4N)
