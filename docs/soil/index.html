@@ -38,9 +38,9 @@
             color: #86efac !important;
         }
     </style>
-  <script type="module" crossorigin src="../assets/soil-D89Lwcce.js"></script>
+  <script type="module" crossorigin src="../assets/soil-BLaM3zql.js"></script>
   <link rel="modulepreload" crossorigin href="../assets/logger-CfyPf5Kf.js">
-  <link rel="modulepreload" crossorigin href="../assets/tooltip-5Xg6L8Gi.js">
+  <link rel="modulepreload" crossorigin href="../assets/tooltip-CNLn93hh.js">
   <link rel="modulepreload" crossorigin href="../assets/xlsx.min-CvK3Qp9U.js">
   <link rel="modulepreload" crossorigin href="../assets/excel-import-manager-6eCfMEi-.js">
   <link rel="modulepreload" crossorigin href="../assets/toast-CYVUzQgW.js">
@@ -51,7 +51,7 @@
   <link rel="modulepreload" crossorigin href="../assets/crop-data-loader-BHTD3wRp.js">
   <link rel="modulepreload" crossorigin href="../assets/reception-number-mvCZ2Fsd.js">
   <link rel="stylesheet" crossorigin href="../assets/tooltip-BYYK1vsU.css">
-  <link rel="stylesheet" crossorigin href="../assets/soil-DZBXEARa.css">
+  <link rel="stylesheet" crossorigin href="../assets/soil-L2L3yPZF.css">
   <link rel="stylesheet" crossorigin href="../assets/tailwind-output-uplGniQ-.css">
 </head>
 
@@ -298,6 +298,21 @@
                                             <input type="text" id="addressDetail" name="addressDetail" placeholder="상세 주소 입력" autocomplete="address-line2">
                                         </div>
                                         <input type="hidden" id="address" name="address">
+                                    </div>
+                                </div>
+                                <!-- 흙토람 선택 동의 (SAMPL-1-198). 기본은 미동의 — reset이 checked 속성으로 되돌린다 -->
+                                <div class="form-row single">
+                                    <div class="form-field full">
+                                        <label>흙토람 개인정보 제공 동의(선택)</label>
+                                        <div class="heuktoram-consent-options" role="radiogroup" aria-label="흙토람 개인정보 제공 동의(선택)">
+                                            <label class="heuktoram-consent-option">
+                                                <input type="radio" id="heuktoramConsentY" name="heuktoramOptionalConsent" value="Y"> 동의
+                                            </label>
+                                            <label class="heuktoram-consent-option">
+                                                <input type="radio" id="heuktoramConsentN" name="heuktoramOptionalConsent" value="N" checked> 미동의
+                                            </label>
+                                        </div>
+                                        <small class="heuktoram-consent-hint">동의하면 흙토람 내보내기에 신청인 휴대전화(010)가 들어갑니다.</small>
                                     </div>
                                 </div>
                             </div>
