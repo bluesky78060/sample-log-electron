@@ -2667,6 +2667,7 @@ class SoilSampleManager extends window.BaseSampleManager {
         // yearSelect 복원: form.reset()이 yearSelect를 첫 옵션(2025)으로 되돌리므로 복원
         { const _yearSelect = document.getElementById('yearSelect'); if (_yearSelect && this.selectedYear) _yearSelect.value = this.selectedYear; }
         if (this.dateInput) this.dateInput.valueAsDate = new Date();
+        this.setHeuktoramConsent('N');
 
         // 주소 필드 초기화
         if (this.addressPostcode) this.addressPostcode.value = '';
@@ -2729,6 +2730,22 @@ class SoilSampleManager extends window.BaseSampleManager {
         this.populateFormForEdit(logItem);
     }
 
+    // 흙토람 선택 동의(SAMPL-1-198) — 신규·그룹 수정·단건 수정의 commonData가 모두 이 경로를 지난다.
+    // 'N'도 명시적으로 쓴다: Firestore는 merge:true라 필드를 빼면 클라우드의 'Y'가 남는다.
+    collectCommonFormData(formData) {
+        return {
+            ...super.collectCommonFormData(formData),
+            heuktoramOptionalConsent: formData.get('heuktoramOptionalConsent') === 'Y' ? 'Y' : 'N'
+        };
+    }
+
+    // 'Y'가 아니면 전부 미동의다(필드 없는 기존 레코드 포함). reset마다 불러 이전 접수자의 값을 끊는다.
+    setHeuktoramConsent(value) {
+        const id = value === 'Y' ? 'heuktoramConsentY' : 'heuktoramConsentN';
+        const radio = /** @type {HTMLInputElement|null} */ (document.getElementById(id));
+        if (radio) radio.checked = true;
+    }
+
     // 편집 취소 = Base resetForm (공통 골격 + onAfterFormReset)
     cancelEditMode() {
         this.resetForm();
@@ -2753,6 +2770,7 @@ class SoilSampleManager extends window.BaseSampleManager {
         }
 
         if (this.landClass1Select) this.landClass1Select.value = LAND_CLASS1_DEFAULT;
+        this.setHeuktoramConsent('N');
 
         if (this.addressPostcode) this.addressPostcode.value = '';
         if (this.addressRoad) this.addressRoad.value = '';
@@ -2786,6 +2804,7 @@ class SoilSampleManager extends window.BaseSampleManager {
 
         // 공통 필드(접수번호/날짜/성명/전화/주소+레거시/수령방법/비고) — Base
         this.populateCommonFields(log);
+        this.setHeuktoramConsent(log.heuktoramOptionalConsent);
 
         const subCategorySelect = document.getElementById('subCategory');
         if (subCategorySelect) {
@@ -2869,6 +2888,8 @@ class SoilSampleManager extends window.BaseSampleManager {
         if (this.dateInput) this.dateInput.value = firstLog.date || '';
         document.getElementById('name').value = firstLog.name || '';
         document.getElementById('phoneNumber').value = firstLog.phoneNumber || '';
+        // 그룹 안에서 값이 갈렸으면 하나라도 미동의면 미동의로 연다 — 저장 시 그룹 전체에 퍼지므로 동의를 넓히지 않는다
+        this.setHeuktoramConsent(groupLogs.every(l => l.heuktoramOptionalConsent === 'Y') ? 'Y' : 'N');
 
         // 주소 필드 처리: 개별 저장 필드 우선 사용
         if (this.addressPostcode) this.addressPostcode.value = firstLog.addressPostcode || '';
@@ -4205,6 +4226,7 @@ class SoilSampleManager extends window.BaseSampleManager {
         { const _yearSelect = document.getElementById('yearSelect'); if (_yearSelect && this.selectedYear) _yearSelect.value = this.selectedYear; }
         // defaultSelected(populateLandClass1Options) 덕에 reset만으로도 농가의뢰로 돌아온다
         if (this.landClass1Select) this.landClass1Select.value = LAND_CLASS1_DEFAULT;
+        this.setHeuktoramConsent('N');
         setTimeout(() => {
             if (receptionNumber && this.receptionNumberInput) this.receptionNumberInput.value = receptionNumber;
             if (date && this.dateInput) this.dateInput.value = date;
