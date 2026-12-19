@@ -6714,6 +6714,12 @@ select {
     cursor: pointer;
 }
 
+/* .navbar [title] 가 title 달린 모든 자손에 position:relative 를 줘서(툴팁 기준점) 위 absolute 를 이긴다 —
+   흙토람 툴바에서 달력 버튼이 입력칸 밖으로 밀려났다. 특이도로 되찾는다. */
+.navbar .date-field > .date-field-btn {
+    position: absolute;
+}
+
 .date-field-btn .material-icons-outlined {
     font-size: 1.125rem;
 }
