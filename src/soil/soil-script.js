@@ -2480,6 +2480,7 @@ class SoilSampleManager extends window.BaseSampleManager {
             const bundleIds = bundleSelectable
                 ? SB.resolveBundleIds(bundleNos, this.editingBundleIdsByNo, () => crypto.randomUUID())
                 : validParcels.map(() => undefined);
+            const tagKey = window.SoilLogRecord.ORIG_LOG_KEY;
             const oldById = new Map(oldGroupLogs.map(l => [String(l.id), l]));
             const claimed = new Set();
             /** 카드의 새 레코드 자리(slots)마다 옛 레코드 — 다른 카드가 이미 쓴 레코드는 후보가 아니다 */
@@ -2520,7 +2521,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                 if (useSubNumbers) {
                     // 첫 작물은 기본번호, 두 번째부터 -1, -2
                     // 하위필지(subLots)는 작물별로 복제하지 않음
-                    const picked = matchCard(parcel, validCrops.map((c, i) => ({ cropNo: i + 1, name: c.name })));
+                    const picked = matchCard(parcel, validCrops.map((c, i) => ({ cropNo: i + 1, tags: [c[tagKey]] })));
                     validCrops.forEach((crop, cropIndex) => {
                         const baseNum = isFillNumber ? `F${num}` : String(num);
                         const receptionNumber = cropIndex === 0 ? baseNum : `${baseNum}-${cropIndex}`;
@@ -2540,7 +2541,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                     });
                 } else {
                     const receptionNumber = isFillNumber ? `F${num}` : String(num);
-                    const existingLog = matchCard(parcel, [{ cropNo: 0, name: validCrops[0]?.name }])[0];
+                    const existingLog = matchCard(parcel, [{ cropNo: 0, tags: validCrops.map(c => c[tagKey]) }])[0];
                     newLogs.push(window.SoilLogRecord.buildSoilLogRecord(parcel, {
                         receptionNumber,
                         commonData,
@@ -3135,14 +3136,15 @@ class SoilSampleManager extends window.BaseSampleManager {
             const parcel = firstLog.parcels?.[0] || {};
 
             // 같은 필지의 여러 작물을 합침 — 각 로그의 crops가 비면 cropsDisplay/area로 폴백
+            // 작물마다 원래 레코드 id를 단다 — 작물 창의 지우기·고치기·더하기를 거쳐도 따라다닌다 (SAMPL-1-201)
+            const tagKey = window.SoilLogRecord.ORIG_LOG_KEY;
             const mergedCrops = [];
             logsForParcel.forEach(log => {
                 const logCrops = log.parcels?.[0]?.crops;
-                if (logCrops && logCrops.length > 0) {
-                    logCrops.forEach(c => mergedCrops.push({ ...c }));
-                } else {
-                    window.SoilLogRecord.cropsFromDisplay(log).forEach(c => mergedCrops.push(c));
-                }
+                const source = (logCrops && logCrops.length > 0)
+                    ? logCrops.map(c => ({ ...c }))
+                    : window.SoilLogRecord.cropsFromDisplay(log);
+                source.forEach(c => mergedCrops.push({ ...c, [tagKey]: String(log.id) }));
             });
 
             const parcelId = `parcel-${this.parcelIdCounter++}`;

@@ -93,8 +93,8 @@
             id: newId(nowISO),
             lotAddress: parcel.lotAddress,
             isMountain: parcel.isMountain || false,
-            subLots: isSplit ? [] : [...parcel.subLots],
-            crops: isSplit ? [{ ...crop }] : parcel.crops.map(c => ({ ...c })),
+            subLots: isSplit ? [] : parcel.subLots.map(stripSubLotTags),
+            crops: isSplit ? [stripCropTag({ ...crop })] : parcel.crops.map(c => stripCropTag({ ...c })),
             category: parcel.category || '',
             purpose: parcel.purpose || '',
             note: parcel.note || ''
@@ -137,46 +137,49 @@
         return names.map((name, i) => ({ name, area: i === 0 ? ((log && log.area) || '') : '' }));
     }
 
-    /** 레코드의 작물 이름 목록 (crops가 비면 cropsDisplay) */
-    function cropNamesOf(log) {
-        const crops = log && log.parcels && log.parcels[0] && log.parcels[0].crops;
-        const names = (crops && crops.length > 0)
-            ? crops.map(c => c && c.name)
-            : String((log && log.cropsDisplay) || '').split(',');
-        return names.map(n => String(n || '').trim()).filter(n => n && n !== '-');
+    /** 그룹 수정 폼에서 작물 항목이 들고 다니는 원래 레코드 id (SAMPL-1-201). 저장 레코드에는 남기지 않는다 */
+    const ORIG_LOG_KEY = '_origLogId';
+
+    function stripCropTag(c) {
+        if (!c || typeof c !== 'object' || !(ORIG_LOG_KEY in c)) return c;
+        const { [ORIG_LOG_KEY]: _omit, ...rest } = c;
+        return rest;
+    }
+
+    function stripSubLotTags(lot) {
+        if (!lot || typeof lot !== 'object' || !Array.isArray(lot.crops)) return lot;
+        return { ...lot, crops: lot.crops.map(stripCropTag) };
     }
 
     /**
      * 그룹 수정 카드 하나에서, 새 레코드 자리마다 이어 받을 옛 레코드를 고른다 (SAMPL-1-201).
-     * 후보는 **그 카드를 열 때의 레코드뿐**이다. 카드 순서로 짝지으면 앞 지번을 지울 때
-     * 뒤 지번이 앞 지번의 id를 받고, 결과는 id 키라 결과까지 옮겨진다.
-     * 카드 안에서는 이름이 같은 작물(양쪽에서 그 이름이 하나뿐일 때)을 먼저, 그다음 작물 자리
-     * (분할↔단건은 서로의 첫 자리)를 본다. 한 옛 레코드는 한 번만 쓴다.
+     * 후보는 그 카드를 열 때의 레코드뿐이고, 작물 항목이 들고 다니는 원래 id(`tags`)로만 잇는다 —
+     * 이름이나 순서로 짐작하면 지운 작물의 신원을 남은 작물이 받는다. 표시 없는 작물(새로 더한 것)은 새 레코드다.
+     * 예외 하나: 원래 분할하지 않은 레코드(cropIndex 없음)는 필지 단위 레코드라,
+     * 표시가 없는 단건·첫 작물 자리가 잇는다(작물을 통째로 바꿔도 그 지번의 시료다).
      * @param {Array<Object>} cardLogs 카드가 연 옛 레코드
-     * @param {Array<{cropNo: number, name?: string}>} slots cropNo 0 = 분할 아님, 1.. = 분할 작물 자리
+     * @param {Array<{cropNo: number, tags?: Array<string|undefined>}>} slots cropNo 0 = 분할 아님, 1.. = 분할 작물 자리
      * @returns {Array<Object|undefined>} slots와 같은 길이
      */
     function matchCardRecords(cardLogs, slots) {
         const pool = (cardLogs || []).filter(Boolean);
         const used = new Set();
         const out = slots.map(() => undefined);
-        const nameOf = (s) => String((s && s.name) || '').trim();
         slots.forEach((s, i) => {
-            const name = nameOf(s);
-            if (!name || slots.filter(t => nameOf(t) === name).length !== 1) return;
-            const hits = pool.filter(l => cropNamesOf(l).includes(name));
-            if (hits.length === 1 && !used.has(hits[0])) { out[i] = hits[0]; used.add(hits[0]); }
+            for (const tag of (s.tags || [])) {
+                const hit = tag != null && pool.find(l => !used.has(l) && String(l.id) === String(tag));
+                if (hit) { out[i] = hit; used.add(hit); return; }
+            }
         });
         slots.forEach((s, i) => {
-            if (out[i]) return;
-            const at = (n) => pool.find(l => !used.has(l) && (l.cropIndex || 0) === n);
-            const hit = at(s.cropNo) || at(s.cropNo === 0 ? 1 : 0);
+            if (out[i] || s.cropNo > 1 || (s.tags || []).some(t => t != null)) return;
+            const hit = pool.find(l => !used.has(l) && !l.cropIndex);
             if (hit) { out[i] = hit; used.add(hit); }
         });
         return out;
     }
 
-    const api = { buildSoilLogRecord, resolveParcelCategory, resolveParcelPurpose, cropsFromDisplay, matchCardRecords };
+    const api = { buildSoilLogRecord, resolveParcelCategory, resolveParcelPurpose, cropsFromDisplay, matchCardRecords, ORIG_LOG_KEY };
     if (typeof window !== 'undefined') window.SoilLogRecord = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

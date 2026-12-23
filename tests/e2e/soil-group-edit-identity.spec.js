@@ -224,3 +224,98 @@ test.describe('그룹 수정 — 카드가 원래 레코드를 잇는다 (SAMPL-
         expect(Object.keys(res).filter((k) => k.startsWith('c_') || k.startsWith('d_')), JSON.stringify(res)).toEqual([]);
     });
 });
+
+// 리뷰 MAJOR(9d8aab3): 작물 이름으로 신원을 짐작하면, 남은 작물을 지운 작물 이름으로 고칠 때
+// 지운 작물의 id·발송일을 가져오고 남긴 작물의 id를 지운다. 작물 항목이 원래 레코드 id를 들고 다닌다.
+test.describe('그룹 수정 — 작물 창에서 지우기·고치기·더하기 (SAMPL-1-201)', () => {
+    const crops = (names) => names.map((crop, i) => rec(`b${i + 1}`, i ? `2-${i}` : '2', '내성리 901',
+        { parcelIndex: 1, totalParcels: 1, cropIndex: i + 1, crop, mailDate: `${YEAR}-05-0${i + 1}` }));
+    const results = (n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`b${i + 1}_0_c0`, { pH: '6.0' }]));
+
+    /** 작물 창을 열고 edit(행 locator 도우미)를 한 뒤 확인 */
+    async function editCrops(page, edit) {
+        await page.locator('.btn-add-crop-compact').first().click();
+        await page.waitForSelector('#cropAreaModal:not(.hidden)');
+        const rows = page.locator('#cropAreaModal .crop-area-input-row');
+        await edit({
+            rows,
+            remove: (i) => rows.nth(i).locator('.btn-remove-row').click(),
+            rename: (i, name) => rows.nth(i).locator('.crop-search-input').fill(name),
+            add: async (name) => {
+                await page.click('#addCropAreaBtn');
+                const last = rows.last();
+                await last.locator('.crop-search-input').fill(name);
+                await last.locator('.area-input').fill('50');
+            },
+        });
+        await page.click('#confirmCropAreaBtn');
+        await page.waitForSelector('#cropAreaModal.hidden', { state: 'attached' });
+    }
+
+    /** @param {import('@playwright/test').Page} page @param {string[]} names @param {(h: any) => Promise<void>} edit */
+    async function run(page, names, edit) {
+        page.on('dialog', (d) => d.accept());
+        await open(page, crops(names), results(names.length));
+        await openGroupEdit(page);
+        await editCrops(page, edit);
+        await save(page);
+        const s = await saved(page);
+        return { s, rows: s.rows.map((r) => `${r.key.split('/')[1]}=${r.id}:${r.rn}:${r.mail}:${r.pH}`), dump: JSON.stringify(s) };
+    }
+    const isNew = (/** @type {string} */ id) => !/^b\d$/.test(id);
+
+    test('둘째(배추)를 지우고 첫째(고추)를 배추로 고치면 남긴 레코드 b1을 잇고 지운 b2만 삭제한다', async ({ page }) => {
+        const { s, rows, dump } = await run(page, ['고추', '배추'], async (h) => { await h.remove(1); await h.rename(0, '배추'); });
+        expect(rows, dump).toEqual([`배추=b1:2:${YEAR}-05-01:6.0`]);
+        expect(s.deleted).toEqual(['b2']);
+    });
+
+    test('첫째를 지우고 남은 둘째를 새 이름으로 고치면 둘째 레코드 b2를 잇는다', async ({ page }) => {
+        const { s, rows, dump } = await run(page, ['고추', '배추'], async (h) => { await h.remove(0); await h.rename(0, '무'); });
+        expect(rows, dump).toEqual([`무=b2:2:${YEAR}-05-02:6.0`]);
+        expect(s.deleted).toEqual(['b1']);
+    });
+
+    test('둘째를 지우고 상추를 더하면 상추는 새 레코드이고 지운 b2만 삭제한다', async ({ page }) => {
+        const { s, rows, dump } = await run(page, ['고추', '배추'], async (h) => { await h.remove(1); await h.add('상추'); });
+        expect(rows[0], dump).toBe(`고추=b1:2:${YEAR}-05-01:6.0`);
+        const [name, rest] = rows[1].split('=');
+        expect(name, dump).toBe('상추');
+        expect(isNew(rest.split(':')[0]), `🚨 더한 작물이 옛 신원을 받았다: ${dump}`).toBe(true);
+        expect(rest.split(':').slice(1).join(':'), dump).toBe('2-1::');
+        expect(s.deleted).toEqual(['b2']);
+    });
+
+    test('셋 중 가운데를 지우면 마지막 작물이 자기 레코드 b3을 잇는다 (번호만 2-1로)', async ({ page }) => {
+        const { s, rows, dump } = await run(page, ['고추', '배추', '무'], async (h) => { await h.remove(1); });
+        expect(rows, dump).toEqual([`고추=b1:2:${YEAR}-05-01:6.0`, `무=b3:2-1:${YEAR}-05-03:6.0`]);
+        expect(s.deleted).toEqual(['b2']);
+    });
+
+    test('셋 중 마지막을 지우면 앞의 둘은 그대로이고 b3만 삭제한다', async ({ page }) => {
+        const { s, rows, dump } = await run(page, ['고추', '배추', '무'], async (h) => { await h.remove(2); });
+        expect(rows, dump).toEqual([`고추=b1:2:${YEAR}-05-01:6.0`, `배추=b2:2-1:${YEAR}-05-02:6.0`]);
+        expect(s.deleted).toEqual(['b3']);
+    });
+
+    test('이름만 고치면 삭제 없이 두 레코드를 그대로 잇는다', async ({ page }) => {
+        const { s, rows, dump } = await run(page, ['고추', '배추'], async (h) => { await h.rename(0, '배추'); await h.rename(1, '고추'); });
+        expect(rows, dump).toEqual([`고추=b2:2-1:${YEAR}-05-02:6.0`, `배추=b1:2:${YEAR}-05-01:6.0`]);
+        expect(s.deleted).toEqual([]);
+    });
+
+    test('첫째를 지우고 같은 이름을 다시 더하면(순서가 바뀜) 다시 더한 작물은 새 레코드다', async ({ page }) => {
+        const { s, rows, dump } = await run(page, ['고추', '배추'], async (h) => { await h.remove(0); await h.add('고추'); });
+        const byName = Object.fromEntries(rows.map((r) => r.split('=')));
+        expect(byName['배추'], dump).toBe(`b2:2:${YEAR}-05-02:6.0`);
+        expect(isNew(byName['고추'].split(':')[0]), `🚨 다시 더한 작물이 지운 b1을 받았다: ${dump}`).toBe(true);
+        expect(byName['고추'].split(':').slice(1).join(':'), dump).toBe('2-1::');
+        expect(s.deleted).toEqual(['b1']);
+    });
+
+    test('편집 표시(원래 레코드 id)는 저장 레코드에 남지 않는다', async ({ page }) => {
+        await run(page, ['고추', '배추'], async (h) => { await h.add('상추'); });
+        const leaked = await page.evaluate((y) => localStorage.getItem(`soilSampleLogs_${y}`) || '', YEAR);
+        expect(leaked.includes('origLogId'), leaked.slice(0, 300)).toBe(false);
+    });
+});
