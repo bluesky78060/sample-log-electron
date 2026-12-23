@@ -1363,3 +1363,15 @@
         opacity: 1;
     }
 }
+
+/* 한 시료 묶음 (SAMPL-1-200) — 번호 옆 작은 표시 */
+.col-num.is-bundled::after {
+    content: '묶음';
+    margin-left: 0.25rem;
+    padding: 0 0.25rem;
+    font-size: 0.625rem;
+    font-weight: 600;
+    border-radius: 0.25rem;
+    background: var(--primary-light, #dbeafe);
+    color: var(--primary, #2563eb);
+}

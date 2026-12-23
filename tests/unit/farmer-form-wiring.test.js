@@ -30,6 +30,7 @@ beforeAll(async () => {
     await import('../../src/shared/BaseSampleManager.js')
     await import('../../src/soil/soil-log-record.js')
     await import('../../src/soil/sublot-identity.js')
+    await import('../../src/soil/sample-bundle.js')
     window.BaseSampleManager.prototype.init = function () {
         managers[this.moduleKey] = this
         return new Promise(() => {})

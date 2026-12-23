@@ -7,6 +7,7 @@
  *    예: '503'과 'F503'은 base는 같지만 isFill이 달라 다른 그룹.
  *  - 본번이 빈 문자열('')이면 그룹 없음(어떤 그룹과도 매칭되지 않음).
  *  - 경지구분(landClass1)이 다르면 별개 그룹 (SAMPL-1-178).
+ *  - 같은 「한 시료 묶음」(sampleBundleId)은 번호가 달라도 같은 그룹 (SAMPL-1-200).
  *    경지구분별로 번호를 따로 매기므로 '농가의뢰 5'와 '공익직불제 5'는 다른 농가 시료다.
  *
  * SoilSampleManager의 완료 버튼 그룹 연동(테이블 이벤트 위임)과
@@ -20,6 +21,8 @@
     // soil-script.js LAND_CLASS1_DEFAULT 와 같아야 한다. 누락값(옛 데이터)은 이 값으로 본다.
     const LAND_CLASS1_DEFAULT = '농가의뢰';
     const landClassOf = (v) => v || LAND_CLASS1_DEFAULT;
+    // sample-bundle.js의 bundleIdOf와 같은 규칙 — 이 모듈은 단독으로도 쓰여 사본을 둔다
+    const bundleOf = (log) => (typeof log?.sampleBundleId === 'string' ? log.sampleBundleId.trim() : '');
 
     /**
      * 접수번호를 그룹 키로 파싱한다.
@@ -55,9 +58,13 @@
      */
     function findRelatedLogs(logs, targetLog) {
         const target = parseReceptionGroup(targetLog?.receptionNumber || '');
-        if (target.base === '') return [];
+        const targetBundle = bundleOf(targetLog);
+        if (target.base === '' && !targetBundle) return [];
         const targetClass = landClassOf(targetLog.landClass1);
         return (logs || []).filter(l => {
+            // 한 시료 묶음(SAMPL-1-200)은 번호가 달라도 함께 완료한다. groupId는 보지 않는다.
+            if (targetBundle && bundleOf(l) === targetBundle) return true;
+            if (target.base === '') return false;
             const g = parseReceptionGroup(l.receptionNumber || '');
             return g.base === target.base && g.isFill === target.isFill
                 && landClassOf(l.landClass1) === targetClass;
@@ -81,10 +88,17 @@
                 return { ...parseReceptionGroup(log?.receptionNumber || ''), landClass: landClassOf(log?.landClass1) };
             })
             .filter(g => g.base);
+        const selectedBundles = new Set((selectedIds || [])
+            .map(id => bundleOf(all.find(l => String(l.id) === String(id))))
+            .filter(Boolean));
 
         const targetIds = new Set();
         all.forEach(log => {
             if (selectedSet.has(String(log.id))) {
+                targetIds.add(String(log.id));
+                return;
+            }
+            if (selectedBundles.has(bundleOf(log))) {
                 targetIds.add(String(log.id));
                 return;
             }

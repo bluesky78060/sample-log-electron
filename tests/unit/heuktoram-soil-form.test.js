@@ -120,6 +120,7 @@ let saved
 beforeAll(async () => {
     await import('../../src/shared/sanitize.js')
     await import('../../src/shared/address-parser.js')
+    await import('../../src/soil/sample-bundle.js')   // buildFlatRows가 묶음 색인을 만든다 (SAMPL-1-200)
     saved = { XLSX: globalThis.XLSX, s: globalThis.sanitizeExcelAoa, z: window.JSZip, t: window.showToast }
     globalThis.XLSX = XLSX
     globalThis.sanitizeExcelAoa = window.sanitizeExcelAoa

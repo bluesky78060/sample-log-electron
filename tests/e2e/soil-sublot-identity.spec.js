@@ -49,35 +49,43 @@ async function openCropModal(page, subLots, crops) {
 }
 
 /**
- * 필수 필드 + 필지 + 하위필지 2개 + 두 번째 하위필지에 작물 배정까지 **실제 클릭으로** 등록한다.
- * (SAMPL-1-160의 수정 왕복 테스트가 같은 상태를 두 번 세워야 해서 뽑아냈다)
+ * 하위필지 1개를 가진 **기존(레거시) 레코드**를 시드하고, 목록의 수정 버튼으로 연다.
+ *
+ * SAMPL-1-200부터 새 접수에는 하위필지 칸이 없다 — 하위필지는 이미 subLots가 있는
+ * 레코드를 수정할 때만 보이고 저장된다. 그래서 「클릭으로 추가」 경로는 수정 화면에서 탄다.
+ */
+async function openLegacySubLotRecordForEdit(page) {
+    await page.evaluate(() => {
+        const y = /** @type {any} */ (window).soilManager.selectedYear;
+        const now = new Date().toISOString();
+        localStorage.setItem(`soilSampleLogs_${y}`, JSON.stringify([{
+            id: 'LEGACY-1', receptionNumber: '1', date: '2026-08-20', name: '홍길동',
+            phoneNumber: '010-1234-5678', address: '경북 봉화군 봉화읍 문단리', landClass1: '농가의뢰',
+            receptionMethod: '방문', subCategory: '밭', purpose: '일반재배', note: '',
+            groupId: '', sampleBundleId: '', parcelIndex: 1, totalParcels: 1, isComplete: false,
+            createdAt: now, updatedAt: now,
+            parcels: [{ id: 'z-legacy', lotAddress: '문단리 224', isMountain: false,
+                subLots: [{ lotAddress: '문단리 225', crops: [] }],
+                crops: [{ name: '고추', area: '100', unit: 'm2' }], category: '밭', purpose: '일반재배', note: '' }],
+            lotAddress: '문단리 224', area: '100', cropsDisplay: '고추'
+        }]));
+    });
+    await page.reload();
+    await page.waitForFunction(() => !!window.soilManager && !!window.SubLotIdentity, { timeout: 15000 });
+    await page.click('.nav-btn[data-view="list"]');
+    await page.locator('#logTableBody .btn-edit').first().click({ timeout: 10000 });
+    await expect.poll(() => page.evaluate(() => /** @type {any} */ (window).soilManager.editingId)).toBe('LEGACY-1');
+    return page.evaluate(() => /** @type {any} */ (window).soilManager.parcels[0].id);
+}
+
+/**
+ * 레거시 레코드 수정 화면에서 하위필지를 **클릭으로** 하나 더 붙이고,
+ * 작물을 그 하위필지에 배정한 뒤 저장한다 (SAMPL-1-160의 수정 왕복이 같은 상태를 두 번 세운다).
  */
 async function registerWithSubLotAssignment(page) {
-    await page.evaluate(() => {
-        const set = (id, v) => {
-            const el = /** @type {any} */ (document.getElementById(id));
-            if (el) { el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); }
-        };
-        set('receptionMethod', '방문');
-        set('name', '홍길동');
-        set('phoneNumber', '010-1234-5678');
-        set('date', '2026-08-20');
-        const purpose = /** @type {any} */ (document.getElementById('purpose'));
-        if (purpose && purpose.options.length > 1) {
-            purpose.selectedIndex = 1;
-            purpose.dispatchEvent(new Event('change', { bubbles: true }));
-        }
-    });
-
-    await page.locator('.lot-address-input').first().fill('문단리 224');
-    await page.locator('.crop-direct-input').first().fill('고추');
-    await page.locator('.area-direct-input').first().fill('100');
-
-    const parcelId = await page.evaluate(() => /** @type {any} */ (window).soilManager.parcels[0].id);
-    for (const addr of ['문단리 225', '문단리 226']) {
-        await page.locator(`.sub-lot-input[data-id="${parcelId}"]`).fill(addr);
-        await page.locator(`.btn-add-sub-lot-icon[data-id="${parcelId}"]`).click();
-    }
+    const parcelId = await openLegacySubLotRecordForEdit(page);
+    await page.locator(`.sub-lot-input[data-id="${parcelId}"]`).fill('문단리 226');
+    await page.locator(`.btn-add-sub-lot-icon[data-id="${parcelId}"]`).click();
     await expect(page.locator(`#subLots-${parcelId} .sub-lot-card`)).toHaveCount(2);
 
     await page.locator('.btn-add-crop-area, .btn-add-crop-compact').first().click();
@@ -89,26 +97,9 @@ async function registerWithSubLotAssignment(page) {
     await page.locator('#confirmCropAreaBtn').click();
 
     await page.locator('#navSubmitBtn').click();
+    await expect.poll(() => page.evaluate(() => /** @type {any} */ (window).soilManager.editingId),
+        { timeout: 15000 }).toBeFalsy();
     await expect(page.locator('.btn-edit').first()).toBeAttached({ timeout: 15000 });
-}
-
-/**
- * 등록 결과 모달을 닫는다.
- *
- * ⚠️ 이것을 빼먹으면 `.modal-overlay`가 목록의 수정 버튼을 덮어
- * `force` 없는 클릭이 "intercepts pointer events"로 막힌다. 그 막힌 클릭을
- * 제품 결함으로 읽은 것이 **SAMPL-1-160 오진의 한 축**이었다.
- */
-async function closeRegistrationModal(page) {
-    const modal = page.locator('#registrationResultModal');
-    // ⚠️ 모달이 **떠 있었다는 것부터** 확인한다. 존재 여부만 보고 클릭 실패를 삼키면,
-    //    모달이 애초에 안 뜬 경우에도 마지막 `hidden` 단언이 통과해 이 헬퍼가
-    //    아무것도 검증하지 않는 껍데기가 된다 (독립 리뷰 지적).
-    await expect(modal, '등록 결과 모달이 뜨지 않았다 — 등록이 실패했을 수 있다')
-        .not.toHaveClass(/hidden/, { timeout: 10000 });
-    // 실패를 삼키지 않는다 — 닫지 못하면 그 자리에서 알아야 한다
-    await page.locator('#closeRegistrationModal').click({ timeout: 5000 });
-    await expect(modal).toHaveClass(/hidden/, { timeout: 10000 });
 }
 
 /**
@@ -350,56 +341,9 @@ test.describe('하위필지 선택 (SAMPL-1-159)', () => {
     //    경로: 필지 → 하위필지 2개(**클릭** 추가) → 작물 모달에서 배정 → **등록** → 저장 확인
     test('실제 클릭 경로 — 하위필지 추가·배정·등록이 저장까지 이어진다', async ({ page }) => {
         await openSoil(page);
-
-        // 필수 필드
-        await page.evaluate(() => {
-            const set = (id, v) => {
-                const el = /** @type {any} */ (document.getElementById(id));
-                if (el) { el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); }
-            };
-            set('receptionMethod', '방문');
-            set('name', '홍길동');
-            set('phoneNumber', '010-1234-5678');
-            set('date', '2026-08-20');
-            const purpose = /** @type {any} */ (document.getElementById('purpose'));
-            if (purpose && purpose.options.length > 1) {
-                purpose.selectedIndex = 1;
-                purpose.dispatchEvent(new Event('change', { bubbles: true }));
-            }
-        });
-
-        // 필지 주소 + 첫 작물
-        await page.locator('.lot-address-input').first().fill('문단리 224');
-        await page.locator('.crop-direct-input').first().fill('고추');
-        await page.locator('.area-direct-input').first().fill('100');
-
-        // 하위필지 2개를 **버튼 클릭으로** 추가한다 (canAdd 실경로도 함께 지난다)
-        const parcelId = await page.evaluate(() => /** @type {any} */ (window).soilManager.parcels[0].id);
-        for (const addr of ['문단리 225', '문단리 226']) {
-            await page.locator(`.sub-lot-input[data-id="${parcelId}"]`).fill(addr);
-            await page.locator(`.btn-add-sub-lot-icon[data-id="${parcelId}"]`).click();
-        }
-        await expect(page.locator(`#subLots-${parcelId} .sub-lot-card`)).toHaveCount(2);
-
-        // 작물 모달을 열어 두 번째 하위필지에 배정한다.
-        //
-        // ⚠️ 작물을 **1개**로 둔다. 작물 2개는 분할모드 저장이 되고, 그 경로의
-        //    그룹수정은 **이 티켓과 무관한 선재 결함으로 crops를 잃는다**
-        //    (실측: `parcels:1, cropCounts:[0]`). `populateFormForGroupEdit`·
-        //    `soil-log-record.js`는 이 변경에서 건드리지 않았다 → SAMPL-1-160으로 분리.
-        //    하위필지가 있으면 작물 1개에서도 드롭다운이 뜨므로 배정 왕복은 검증된다.
-        await page.locator('.btn-add-crop-area, .btn-add-crop-compact').first().click();
-        await expect(page.locator('#cropAreaList')).toBeVisible();
-        const rows = page.locator('#cropAreaList .crop-area-input-row');
-        const first = rows.first();
-        await first.locator('.crop-search-input').fill('고추');
-        await first.locator('input[type="number"]').first().fill('100');
-        await first.locator('select[id^="sublot-select-"]').selectOption('문단리 226');
-        await page.locator('#confirmCropAreaBtn').click();
-
-        // 등록
-        await page.locator('#navSubmitBtn').click();
-        await expect(page.locator('.btn-edit').first()).toBeAttached({ timeout: 15000 });
+        // 하위필지 추가 실경로(`canAdd` 포함) · 드롭다운 배정 · 모달 확정 · 저장.
+        // ⚠️ 작물을 1개로 둔다 — 작물 2개는 분할모드 저장이 된다.
+        await registerWithSubLotAssignment(page);
 
         // ⚠️ SAMPL-1-161부터 배정은 실제 이동이다 — 작물이 **하위필지 안에** 저장돼야
         //    엑셀·목록·흙토람이 그 배정을 반영한다. 꼬리표만 있으면 화면만 맞고 내보내기는 틀렸다.
@@ -449,11 +393,12 @@ test.describe('하위필지 선택 (SAMPL-1-159)', () => {
     // 🚨 SAMPL-1-160 — 위 주석이 예고한 수정 왕복. **실제 클릭**으로 검증한다.
     //
     // 이 티켓은 "수정하면 작물이 사라진다"고 발행됐다가 **오진으로 판명**됐다.
-    // 오진의 원인이 둘이었고, 둘 다 이 테스트가 고정한다:
+    // 오진의 원인이 둘이었다:
     //
     //   1. `.btn-edit`이 뷰포트 밖이라 `force: true` 클릭이 빗나갔다 (SAMPL-2-35, 해결됨)
     //   2. **등록 결과 모달의 오버레이가 목록 버튼을 덮는다** — 모달을 닫지 않으면
-    //      `force` 없는 클릭도 "intercepts pointer events"로 막힌다 (이번에 실측)
+    //      `force` 없는 클릭도 "intercepts pointer events"로 막힌다.
+    //      (SAMPL-1-200부터 이 상태는 수정 저장으로 세워 모달이 뜨지 않는다)
     //
     // 그리고 설령 클릭이 유효했더라도 `parcels[0].crops`는 **0개가 정답**이다 —
     // SAMPL-1-161부터 배정은 꼬리표가 아니라 **실제 이동**이라 작물이 하위필지 안으로
@@ -461,11 +406,6 @@ test.describe('하위필지 선택 (SAMPL-1-159)', () => {
     test('수정 왕복 — 실제 클릭으로 열면 주소·하위필지·배정이 모두 복원된다', async ({ page }) => {
         await openSoil(page);
         await registerWithSubLotAssignment(page);
-
-        // ⚠️ 등록 결과 모달을 **반드시 닫는다.** 실사용자도 닫고 나서 목록을 쓴다.
-        //    닫지 않으면 오버레이가 목록을 덮어 클릭이 막히고, 그 막힌 클릭을
-        //    제품 결함으로 오독하게 된다 — 이 티켓이 정확히 그렇게 태어났다.
-        await closeRegistrationModal(page);
 
         // ⚠️ `force: true`를 쓰지 않는다. 그 우회가 클릭을 무효로 만들면서도
         //    테스트는 진행시켜 SAMPL-1-160 오진을 낳았다.
@@ -503,7 +443,6 @@ test.describe('하위필지 선택 (SAMPL-1-159)', () => {
     test('수정 왕복 — 아무것도 바꾸지 않고 저장해도 배정이 살아남는다', async ({ page }) => {
         await openSoil(page);
         await registerWithSubLotAssignment(page);
-        await closeRegistrationModal(page);
 
         await page.locator('.btn-edit').first().click({ timeout: 10000 });
         await page.waitForTimeout(400);

@@ -217,7 +217,8 @@ describe('동치성: buildSoilLogRecord vs 기존 인라인 객체 리터럴', (
             id: 'x', receptionNumber: '5',
             ...commonData,
             subCategory: parcelSubCategory, purpose: parcelPurpose,
-            groupId, parcelIndex: index + 1, totalParcels: total,
+            // SAMPL-1-200: 묶음이 아니어도 sampleBundleId: '' 를 명시한다 (Firestore merge)
+            groupId, sampleBundleId: '', parcelIndex: index + 1, totalParcels: total,
             parcels: [{
                 id: 'x', lotAddress: parcel.lotAddress, isMountain: parcel.isMountain || false,
                 subLots: [...parcel.subLots], crops: parcel.crops.map(c => ({ ...c })),
@@ -236,7 +237,7 @@ describe('동치성: buildSoilLogRecord vs 기존 인라인 객체 리터럴', (
             id: existingLog?.id || 'x', receptionNumber: '5-1',
             ...commonData,
             subCategory: parcelSubCategory, purpose: parcelPurpose,
-            groupId, parcelIndex: index + 1, cropIndex: cropIndex + 1, totalParcels: total,
+            groupId, sampleBundleId: '', parcelIndex: index + 1, cropIndex: cropIndex + 1, totalParcels: total,
             createdAt: existingLog?.createdAt || 'NOW',
             isComplete: existingLog?.isComplete || false,
             parcels: [{

@@ -324,7 +324,7 @@ describe('computePreview — 오류 행과 집계', () => {
         })
         // `sub`는 SAMPL-1-154에서 추가된 집계다 — 하위필지로 선두 행에 접힌 행 수.
         // toEqual로 두어 새 키가 조용히 늘어나면 여기서 잡히게 한다.
-        expect(r.stats).toEqual({ total: 3, new: 1, dup: 1, err: 1, sub: 0 })
+        expect(r.stats).toEqual({ total: 3, new: 1, dup: 1, err: 1, sub: 0, bundles: 0 })
         expect(r.willImport).toBe(2)
     })
 

@@ -48,6 +48,8 @@ declare global {
     var CropSearch: any;
     /** 하위필지 식별 순수 로직 (SAMPL-1-159) */
     var SubLotIdentity: any;
+    /** 한 시료 묶음 순수 로직 (SAMPL-1-200) */
+    var SampleBundle: any;
     /** 흙토람 미리보기 표 구성 순수 로직 (SAMPL-1-158) */
     var PreviewTable: any;
     /** 접수번호 정합성 점검 순수 로직 (SAMPL-1-155) */
@@ -96,6 +98,8 @@ declare global {
         ReceptionNumber: any;
         /** 하위필지 식별 순수 로직 (SAMPL-1-159) */
         SubLotIdentity: any;
+        /** 한 시료 묶음 순수 로직 (SAMPL-1-200) */
+        SampleBundle: any;
         /** 농가 ID 순수 규칙 (SAMPL-1-187) */
         FarmerId: any;
         /** 농가 ID 재사용 규칙 (SAMPL-1-188) */

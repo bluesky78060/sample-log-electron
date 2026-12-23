@@ -555,30 +555,27 @@ test.describe('분할모드와 하위필지의 충돌 (SAMPL-1-161)', () => {
     test('하위필지가 있으면 작물이 여러 개여도 하위필지가 저장에 남는다', async ({ page }) => {
         await openSoil(page);
 
+        // SAMPL-1-200부터 새 접수에는 하위필지 칸이 없다 → 하위필지를 가진 기존 레코드를 수정한다
         await page.evaluate(() => {
-            const set = (id, v) => {
-                const el = /** @type {any} */ (document.getElementById(id));
-                if (el) { el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); }
-            };
-            set('receptionMethod', '방문');
-            set('name', '홍길동');
-            set('phoneNumber', '010-1234-5678');
-            set('date', '2026-08-20');
-            const purpose = /** @type {any} */ (document.getElementById('purpose'));
-            if (purpose && purpose.options.length > 1) {
-                purpose.selectedIndex = 1;
-                purpose.dispatchEvent(new Event('change', { bubbles: true }));
-            }
+            const y = /** @type {any} */ (window).soilManager.selectedYear;
+            const now = new Date().toISOString();
+            localStorage.setItem(`soilSampleLogs_${y}`, JSON.stringify([{
+                id: 'LEGACY-321', receptionNumber: '321', date: '2026-08-20', name: '홍길동',
+                phoneNumber: '010-1234-5678', address: '경북 봉화군 봉화읍 문단리', landClass1: '농가의뢰',
+                receptionMethod: '방문', subCategory: '밭', purpose: '일반재배', note: '',
+                groupId: '', sampleBundleId: '', parcelIndex: 1, totalParcels: 1, isComplete: false,
+                createdAt: now, updatedAt: now,
+                parcels: [{ id: 'z-321', lotAddress: '문단리 224', isMountain: false,
+                    subLots: [{ lotAddress: '문단리 226', crops: [] }],
+                    crops: [{ name: '고추', area: '100', unit: 'm2' }], category: '밭', purpose: '일반재배', note: '' }],
+                lotAddress: '문단리 224', area: '100', cropsDisplay: '고추'
+            }]));
         });
-
-        await page.locator('.lot-address-input').first().fill('문단리 224');
-        await page.locator('.crop-direct-input').first().fill('고추');
-        await page.locator('.area-direct-input').first().fill('100');
-
-        // 하위필지 하나를 클릭으로 추가하고 그 안에 작물을 넣는다
+        await page.reload();
+        await page.waitForFunction(() => !!window.soilManager && !!window.SubLotIdentity, { timeout: 15000 });
+        await page.click('.nav-btn[data-view="list"]');
+        await page.locator('#logTableBody .btn-edit').first().click({ timeout: 10000 });
         const parcelId = await page.evaluate(() => /** @type {any} */ (window).soilManager.parcels[0].id);
-        await page.locator(`.sub-lot-input[data-id="${parcelId}"]`).fill('문단리 226');
-        await page.locator(`.btn-add-sub-lot-icon[data-id="${parcelId}"]`).click();
         await expect(page.locator(`#subLots-${parcelId} .sub-lot-card`)).toHaveCount(1);
 
         await page.evaluate(() => {
@@ -590,7 +587,8 @@ test.describe('분할모드와 하위필지의 충돌 (SAMPL-1-161)', () => {
         });
 
         await page.locator('#navSubmitBtn').click();
-        await expect(page.locator('.btn-edit').first()).toBeAttached({ timeout: 15000 });
+        await expect.poll(() => page.evaluate(() => /** @type {any} */ (window).soilManager.editingId),
+            { timeout: 15000 }).toBeFalsy();
 
         const saved = await page.evaluate(() => {
             const mgr = /** @type {any} */ (window).soilManager;
@@ -836,12 +834,12 @@ test.describe('그룹수정 × 하위필지 (SAMPL-1-161)', () => {
         await page.waitForSelector('.parcel-card', { state: 'visible' });
         await page.waitForTimeout(200);
 
-        // 첫 필지에 하위필지를 **버튼 클릭으로** 추가한다 → 분할이 금지되어 레코드가 준다
+        // 첫 필지의 두 번째 작물을 **버튼 클릭으로** 지운다 → 분할이 풀려 레코드가 준다.
+        // (SAMPL-1-200부터 새로 하위필지를 붙일 수 없어 줄이는 방법을 바꿨다)
         const parcelId = await page.evaluate(() =>
             /** @type {any} */ (window).soilManager.parcels[0].id);
-        await page.locator(`.sub-lot-input[data-id="${parcelId}"]`).fill('내성리 100-1');
-        await page.locator(`.btn-add-sub-lot-icon[data-id="${parcelId}"]`).click();
-        await expect(page.locator(`#subLots-${parcelId} .sub-lot-card`)).toHaveCount(1);
+        await page.locator(`#cropsArea-${parcelId} .remove-crop-area`).first().click();
+        expect(await page.evaluate(() => /** @type {any} */ (window).soilManager.parcels[0].crops.length)).toBe(1);
 
         await page.click('#navSubmitBtn');
         await page.waitForTimeout(600);
