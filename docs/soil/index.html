@@ -38,9 +38,9 @@
             color: #86efac !important;
         }
     </style>
-  <script type="module" crossorigin src="../assets/soil-DrghZyGj.js"></script>
+  <script type="module" crossorigin src="../assets/soil-DM_u2OOQ.js"></script>
   <link rel="modulepreload" crossorigin href="../assets/logger-CfyPf5Kf.js">
-  <link rel="modulepreload" crossorigin href="../assets/tooltip-CRATP1w-.js">
+  <link rel="modulepreload" crossorigin href="../assets/tooltip-F7IzOxXB.js">
   <link rel="modulepreload" crossorigin href="../assets/xlsx.min-CvK3Qp9U.js">
   <link rel="modulepreload" crossorigin href="../assets/excel-import-manager-6eCfMEi-.js">
   <link rel="modulepreload" crossorigin href="../assets/toast-CYVUzQgW.js">
@@ -49,9 +49,9 @@
   <link rel="modulepreload" crossorigin href="../assets/storage-manager-DVc4x-3d.js">
   <link rel="modulepreload" crossorigin href="../assets/firestore-db-prl0ioP8.js">
   <link rel="modulepreload" crossorigin href="../assets/crop-data-loader-BHTD3wRp.js">
-  <link rel="modulepreload" crossorigin href="../assets/reception-number-mvCZ2Fsd.js">
+  <link rel="modulepreload" crossorigin href="../assets/reception-number-Cu7Ju5IH.js">
   <link rel="stylesheet" crossorigin href="../assets/tooltip-DFF0k5u_.css">
-  <link rel="stylesheet" crossorigin href="../assets/soil-L2L3yPZF.css">
+  <link rel="stylesheet" crossorigin href="../assets/soil-L15Muokm.css">
   <link rel="stylesheet" crossorigin href="../assets/tailwind-output-uplGniQ-.css">
 </head>
 
@@ -348,6 +348,19 @@
                                     <span class="info-icon">💡</span>
                                     <span>같은 필지에 여러 시료 접수 가능 (기타주소로 구분)</span>
                                 </div>
+                                <!-- 한 시료 묶음 (SAMPL-1-200): 필지가 2개 이상인 신규·그룹 수정에서만 보인다 -->
+                                <fieldset id="sampleBundleBox" class="sample-bundle-box" hidden>
+                                    <legend class="sample-bundle-title">이 필지들은</legend>
+                                    <label class="sample-bundle-option">
+                                        <input type="radio" name="sampleBundleMode" value="separate" checked>
+                                        <span><strong>지번마다 다른 시료</strong> <span class="sample-bundle-sub">(검정결과 따로)</span></span>
+                                    </label>
+                                    <label class="sample-bundle-option">
+                                        <input type="radio" name="sampleBundleMode" value="bundle">
+                                        <span><strong>한 시료로 묶음</strong> <span class="sample-bundle-sub">(같은 묶음은 검정결과 함께)</span></span>
+                                    </label>
+                                    <p id="sampleBundleHint" class="sample-bundle-hint" hidden>필지마다 묶음을 고르세요. 묶음마다 지번이 2개 이상이어야 합니다.</p>
+                                </fieldset>
                                 <div id="parcelsContainer" class="parcels-list">
                                     <!-- 필지가 동적으로 추가됩니다 -->
                                 </div>
