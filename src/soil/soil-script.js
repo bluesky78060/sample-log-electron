@@ -2461,14 +2461,11 @@ class SoilSampleManager extends window.BaseSampleManager {
 
             // 새 레코드는 목록 밖에서 만든다 — 선택을 기다리는 동안·취소 때 목록이 그대로여야 한다 (SAMPL-1-193 §4.1)
             const newLogs = [];
-            // 🚨 옛 레코드는 **위치(필지·작물)로 짝지어야 한다.**
-            //    예전에는 `oldGroupLogs[existingLogIdx++]`로 새 레코드 순서를 따라
-            //    옛 배열을 훑었다. 레코드 개수가 줄면(작물을 지우거나, 하위필지가 생겨
-            //    분할이 금지되면) 그 뒤 필지가 **엉뚱한 옛 레코드를 물려받는다** —
-            //    `buildSoilLogRecord`가 `...existingLog`를 그대로 펼치므로
-            //    id·우편발송일자·gongikOrder·businessRegNo가 **다른 지번에 붙는다.**
-            //    이 필드들은 폼에 입력란이 없어 담당자가 화면에서 틀린 것을 볼 수 없다
-            //    (적대적 검증 실측). 유실보다 오귀속이 나쁘다.
+            // 🚨 옛 레코드는 **카드가 연 레코드(`origLogIds`)로만** 짝짓는다 (SAMPL-1-201).
+            //    순서·위치로 짝지으면 앞 지번을 지울 때 뒤 지번이 앞 지번의 레코드를 물려받는다 —
+            //    `buildSoilLogRecord`가 `...existingLog`를 펼치므로 id·우편발송일자·완료가,
+            //    결과는 id 키라 검정결과까지 **다른 지번에 붙는다**(폼에 없는 필드라 화면에서 안 보인다).
+            //    카드가 없는 레코드(새로 더한 카드)는 새 id를 받고, 짝이 없는 옛 레코드만 삭제 대상이다.
             // 되살린 묶음 번호는 예전 id를 잇고, 새 묶음만 새 id를 받는다
             // 지번이 1개만 남으면 묶음을 고를 수 없고 묶음 구실도 못 한다 — 남은 레코드가 이은 id를
             // 아래에서 ''로 풀어 클라우드의 옛 id도 지운다. 단 그 id가 이 접수 밖에도 있으면
@@ -2483,32 +2480,16 @@ class SoilSampleManager extends window.BaseSampleManager {
             const bundleIds = bundleSelectable
                 ? SB.resolveBundleIds(bundleNos, this.editingBundleIdsByNo, () => crypto.randomUUID())
                 : validParcels.map(() => undefined);
-            const posKey = (parcelNo, cropNo) => `${parcelNo}:${cropNo}`;
-            const byPos = new Map();
-            oldGroupLogs.forEach(l => {
-                const k = posKey(l.parcelIndex || 1, l.cropIndex || 0);
-                if (!byPos.has(k)) byPos.set(k, l);
-            });
-            const usedOld = new Set();
-            /**
-             * 이 자리(필지·작물)의 옛 레코드를 고른다.
-             * 분할↔단건 전이에서는 서로의 자리를 대체 후보로 본다:
-             *   분할 → 단건 : 첫 작물(`:1`)의 신원을 잇는다
-             *   단건 → 분할 : 단건(`:0`)의 신원을 첫 작물이 잇는다
-             * **한 옛 레코드는 한 번만 쓴다** — 두 새 레코드가 같은 id를 갖는 것을 막는다.
-             */
-            const pickExisting = (parcelNo, cropNo) => {
-                const candidates = cropNo === 0
-                    ? [posKey(parcelNo, 0), posKey(parcelNo, 1)]
-                    : [posKey(parcelNo, cropNo), posKey(parcelNo, 0)];
-                for (const k of candidates) {
-                    const found = byPos.get(k);
-                    if (found && !usedOld.has(found.id)) {
-                        usedOld.add(found.id);
-                        return found;
-                    }
-                }
-                return undefined;
+            const oldById = new Map(oldGroupLogs.map(l => [String(l.id), l]));
+            const claimed = new Set();
+            /** 카드의 새 레코드 자리(slots)마다 옛 레코드 — 다른 카드가 이미 쓴 레코드는 후보가 아니다 */
+            const matchCard = (parcel, slots) => {
+                const cardLogs = (parcel.origLogIds || [])
+                    .map(id => oldById.get(String(id)))
+                    .filter(l => l && !claimed.has(l));
+                const picked = window.SoilLogRecord.matchCardRecords(cardLogs, slots);
+                picked.forEach(l => { if (l) claimed.add(l); });
+                return picked;
             };
             validParcels.forEach((parcel, index) => {
                 const num = baseNumber + index;
@@ -2539,10 +2520,11 @@ class SoilSampleManager extends window.BaseSampleManager {
                 if (useSubNumbers) {
                     // 첫 작물은 기본번호, 두 번째부터 -1, -2
                     // 하위필지(subLots)는 작물별로 복제하지 않음
+                    const picked = matchCard(parcel, validCrops.map((c, i) => ({ cropNo: i + 1, name: c.name })));
                     validCrops.forEach((crop, cropIndex) => {
                         const baseNum = isFillNumber ? `F${num}` : String(num);
                         const receptionNumber = cropIndex === 0 ? baseNum : `${baseNum}-${cropIndex}`;
-                        const existingLog = pickExisting(index + 1, cropIndex + 1);
+                        const existingLog = picked[cropIndex];
                         newLogs.push(window.SoilLogRecord.buildSoilLogRecord(parcel, {
                             receptionNumber,
                             commonData,
@@ -2558,7 +2540,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                     });
                 } else {
                     const receptionNumber = isFillNumber ? `F${num}` : String(num);
-                    const existingLog = pickExisting(index + 1, 0);
+                    const existingLog = matchCard(parcel, [{ cropNo: 0, name: validCrops[0]?.name }])[0];
                     newLogs.push(window.SoilLogRecord.buildSoilLogRecord(parcel, {
                         receptionNumber,
                         commonData,
@@ -3173,7 +3155,9 @@ class SoilSampleManager extends window.BaseSampleManager {
                 crops: mergedCrops.length > 0 ? mergedCrops : [{ name: '', area: '' }],
                 category: window.SoilLogRecord.resolveParcelCategory(parcel.category, firstLog),
                 purpose: window.SoilLogRecord.resolveParcelPurpose(parcel.purpose, firstLog),
-                note: parcel.note || ''
+                note: parcel.note || '',
+                // 이 카드가 연 레코드 — 저장 때 이 레코드만 잇는다 (SAMPL-1-201). 기록에는 들어가지 않는다
+                origLogIds: logsForParcel.map(l => String(l.id))
             };
             this.parcels.push(newParcel);
             this.renderParcelCard(newParcel, this.parcels.length);

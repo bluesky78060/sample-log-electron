@@ -364,10 +364,7 @@ class HeuktoramManager {
         this.bulkTestDateInput?.addEventListener('change', () => {
             const testDate = this.bulkTestDateInput.value;
             if (!testDate) return;
-            for (const row of this.flatRows) {
-                if (!this.testResults[row.key]) this.testResults[row.key] = {};
-                this.testResults[row.key].testDate = testDate;
-            }
+            for (const row of this.flatRows) this.setResultWithSiblings(row, 'testDate', testDate);
             this.saveTestResults();
             this.render();
             if (window.showToast) window.showToast(`검정일이 전체 ${this.flatRows.length}건에 적용되었습니다.`, 'info');
@@ -376,11 +373,7 @@ class HeuktoramManager {
         // 검정일 일괄 삭제
         document.getElementById('clearTestDateBtn')?.addEventListener('click', () => {
             if (!confirm('모든 행의 검정일을 삭제하시겠습니까?')) return;
-            for (const row of this.flatRows) {
-                if (this.testResults[row.key]) {
-                    this.testResults[row.key].testDate = '';
-                }
-            }
+            for (const row of this.flatRows) this.setResultWithSiblings(row, 'testDate', '');
             if (this.bulkTestDateInput) this.bulkTestDateInput.value = '';
             this.saveTestResults();
             this.render();
@@ -989,6 +982,21 @@ class HeuktoramManager {
         });
     }
 
+    /**
+     * 도구바 일괄 입력(검정일·용도구분)도 직접 입력처럼 결과 형제에 쓴다 (SAMPL-1-201).
+     * 화면 행만 고치면 숨은 묶음 형제가 옛 값을 지켜, 다시 열 때 빈 칸 채우기가 지운 값을 되살린다.
+     * 빈 값은 결과가 있는 행에만 쓴다(빈 항목을 새로 만들지 않는다).
+     */
+    setResultWithSiblings(row, field, value) {
+        for (const r of [row, ...this.siblingRowsOf(row)]) {
+            if (!this.testResults[r.key]) {
+                if (value === '') continue;
+                this.testResults[r.key] = {};
+            }
+            this.testResults[r.key][field] = value;
+        }
+    }
+
     syncToSiblings(key, field, value) {
         const editedRow = (this.allRows || this.flatRows).find(r => r.key === key);
         if (!editedRow) return;
@@ -1189,14 +1197,13 @@ class HeuktoramManager {
         const testDate = this.bulkTestDateInput?.value || '';
         const usageCode = this.bulkUsageCodeSelect?.value || '0';
         let applied = 0;
+        const rowByKey = new Map((this.allRows || this.flatRows).map(r => [r.key, r]));
 
         for (const key of this.selectedKeys) {
-            if (!this.testResults[key]) this.testResults[key] = {};
-
-            if (testDate) {
-                this.testResults[key].testDate = testDate;
-            }
-            this.testResults[key].usageCode = usageCode;
+            const row = rowByKey.get(key);
+            if (!row) continue;
+            if (testDate) this.setResultWithSiblings(row, 'testDate', testDate);
+            this.setResultWithSiblings(row, 'usageCode', usageCode);
             applied++;
         }
 

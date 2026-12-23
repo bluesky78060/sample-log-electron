@@ -345,6 +345,60 @@ test.describe('접수대장 엑셀 — 「묶음」 열 왕복 (SAMPL-1-200)', (
     });
 });
 
+test.describe('접수대장 엑셀 — 경지구분이 섞인 대장 (SAMPL-1-201)', () => {
+    test('「전체」 탭에서 내보낸 대장의 같은 「1~2」 두 묶음은 다시 가져와도 하나로 합쳐지지 않는다', async ({ page }) => {
+        /** 번호가 겹치므로 지번은 따로 준다 @param {string} id @param {string} n */
+        const at = (id, n) => ({ lotAddress: `내성리 ${n}`, parcels: [{ id: `z-${id}`, lotAddress: `내성리 ${n}`, isMountain: false,
+            subLots: [], crops: [{ name: '고추', area: '100', unit: 'm2' }], category: '밭', purpose: '일반재배', note: '' }] });
+        await openSoil(page, [
+            seedRec('a', '1', { ...at('a', '801'), groupId: 'G-A', sampleBundleId: 'BA', parcelIndex: 1, totalParcels: 2 }),
+            seedRec('b', '2', { ...at('b', '802'), groupId: 'G-A', sampleBundleId: 'BA', parcelIndex: 2, totalParcels: 2 }),
+            seedRec('c', '1', { ...at('c', '811'), groupId: 'G-C', sampleBundleId: 'BC', parcelIndex: 1, totalParcels: 2, landClass1: '직불' }),
+            seedRec('d', '2', { ...at('d', '812'), groupId: 'G-C', sampleBundleId: 'BC', parcelIndex: 2, totalParcels: 2, landClass1: '직불' }),
+        ]);
+        const exported = await page.evaluate(() => {
+            const W = /** @type {any} */ (window);
+            /** @type {any} */ let captured = null;
+            const realJson = W.XLSX.utils.json_to_sheet;
+            W.XLSX.utils.json_to_sheet = function (data) { captured = data; return realJson.apply(this, arguments); };
+            W.XLSX.writeFile = function () {};
+            W.soilManager.currentSearchFilter.landClass1 = ''; // 「전체 경지구분」 탭
+            W.soilManager.exportToExcel();
+            return /** @type {Array<Record<string, any>>} */ (captured || []);
+        });
+        expect(exported.map((r) => `${r['경지구분1차']}:${r['접수번호']}:${r['묶음']}`).sort())
+            .toEqual(['농가의뢰:1:1~2', '농가의뢰:2:1~2', '직불:1:1~2', '직불:2:1~2']);
+
+        const restored = await page.evaluate((rows) => {
+            const W = /** @type {any} */ (window);
+            W.soilManager.sampleLogs = [];
+            W.soilManager.saveLogs();
+            const headers = Object.keys(rows[0]);
+            const aoa = rows.map((r) => headers.map((h) => String(r[h] ?? '')));
+            const imp = W.SoilResultImporter;
+            imp._ensureBuilt();
+            const mapping = imp._fns.computeAutoMapping(headers);
+            // 화면 기본값: 접수번호 자동부여
+            imp._state.preview = imp._fns.computePreview({ rows: aoa, mapping, logs: [], autoNumber: true });
+            imp._state.cloudChecked = true;
+            imp._commit();
+            return W.soilManager.sampleLogs.map((l) => ({ lot: l.lotAddress, b: l.sampleBundleId, g: l.groupId, pi: l.parcelIndex, tp: l.totalParcels, rest: 'bundleLandClass' in l }))
+                .sort((x, y) => x.lot.localeCompare(y.lot));
+        }, exported);
+        const dump = JSON.stringify(restored);
+        expect(restored.length, dump).toBe(4);
+        const [a, b, c, d] = restored;
+        expect(a.b, dump).not.toBe('');
+        expect(a.b, dump).toBe(b.b);
+        expect(c.b, dump).toBe(d.b);
+        expect(a.b, `🚨 두 경지구분의 묶음이 섞였다: ${dump}`).not.toBe(c.b);
+        expect(a.g, dump).toBe(b.g);
+        expect(a.g, dump).not.toBe(c.g);
+        expect(restored.map((r) => `${r.pi}/${r.tp}`), dump).toEqual(['1/2', '2/2', '1/2', '2/2']);
+        expect(restored.some((r) => r.rest), '묶음 구분용 칸이 저장 레코드에 남았다').toBe(false);
+    });
+});
+
 test.describe('흙토람 결과 입력 — 실제 화면에서 묶음 복사 (SAMPL-1-200)', () => {
     test('묶음 1에 입력한 값이 묶음 2·groupId만 같은 번호로 넘어가지 않는다', async ({ page }) => {
         await openSoil(page, [
@@ -404,5 +458,45 @@ test.describe('흙토람 — 리뷰 재현 (SAMPL-1-200 MAJOR 1·2)', () => {
         const r = await stored(page);
         expect(r.b_0_c0?.pH, JSON.stringify(r)).toBeUndefined();
         expect(await page.evaluate(() => /** @type {any} */ (window).heuktoramManager.testResults.b_0_c0?.pH)).toBeUndefined();
+    });
+
+    // SAMPL-1-201: 도구바 일괄 입력(검정일·용도구분)도 직접 입력처럼 묶음 형제에 쓴다.
+    // 화면 행만 고치면 숨은 형제가 옛 값을 지켜, 다시 열 때 빈 칸 채우기가 지운 값을 되살린다.
+    const pair = () => [seedRec('a', '5', { sampleBundleId: 'B' }), seedRec('b', '6', { sampleBundleId: 'B' })];
+    const dated = { a_0_c0: { testDate: `${YEAR}-06-01` }, b_0_c0: { testDate: `${YEAR}-06-01` } };
+
+    test('5만 열어 검정일을 일괄 삭제하면 숨은 6도 지워지고, 다시 열어도 되살아나지 않는다', async ({ page }) => {
+        page.on('dialog', (d) => d.accept());
+        await openHeuktoram(page, pair(), dated, ['a']);
+        await expect(page.locator('#tableBody tr')).toHaveCount(1);
+        await page.click('#clearTestDateBtn');
+        await expect.poll(async () => (await stored(page)).a_0_c0?.testDate).toBe('');
+        expect((await stored(page)).b_0_c0?.testDate, '숨은 묶음 형제가 옛 날짜를 지켰다').toBe('');
+        await page.evaluate(() => localStorage.setItem('heuktoram_selected_ids', JSON.stringify(['a'])));
+        await page.reload();
+        await page.waitForFunction(() => !!(/** @type {any} */ (window).heuktoramManager?.flatRows?.length), { timeout: 15000 });
+        await page.waitForTimeout(500);
+        const r = await stored(page);
+        expect([r.a_0_c0?.testDate, r.b_0_c0?.testDate], JSON.stringify(r)).toEqual(['', '']);
+    });
+
+    test('5만 열어 검정일을 고르면 숨은 6에도 같은 날짜가 들어간다', async ({ page }) => {
+        await openHeuktoram(page, pair(), dated, ['a']);
+        await page.fill('#bulkTestDate', `${YEAR}-07-02`);
+        await page.dispatchEvent('#bulkTestDate', 'change');
+        await expect.poll(async () => (await stored(page)).a_0_c0?.testDate).toBe(`${YEAR}-07-02`);
+        expect((await stored(page)).b_0_c0?.testDate).toBe(`${YEAR}-07-02`);
+    });
+
+    test('5만 골라 일괄 적용(용도구분·검정일)해도 묶음 형제 6이 같은 값을 받는다', async ({ page }) => {
+        await openHeuktoram(page, pair(), {}, null);
+        await expect(page.locator('#tableBody tr')).toHaveCount(2);
+        await page.locator('#tableBody tr').nth(0).locator('input[type="checkbox"]').check();
+        await page.selectOption('#bulkUsageCode', '1');
+        await page.evaluate(() => { /** @type {any} */ (document.getElementById('bulkTestDate')).value = `${new Date().getFullYear()}-08-03`; });
+        await page.click('#applyBulkBtn');
+        await expect.poll(async () => (await stored(page)).a_0_c0?.usageCode).toBe('1');
+        const r = await stored(page);
+        expect([r.b_0_c0?.usageCode, r.b_0_c0?.testDate], JSON.stringify(r)).toEqual(['1', `${YEAR}-08-03`]);
     });
 });

@@ -101,8 +101,11 @@ const T = {
         async submit(m, p) {
             setForm(m, { ...COMMON, name: p.name, phoneNumber: p.phone, receptionNumber: p.no || '100',
                 subCategory: '논', landClass1: '논' })
+            // 그룹 수정 폼은 카드마다 연 레코드(origLogIds)를 기억한다 — 시험도 카드 i가 그룹 i번째 레코드를 연 것으로 둔다 (SAMPL-1-201)
+            const opened = m.editingGroupIds || []
             m.parcels = Array.from({ length: p.rows || 1 }, (_, i) => ({ id: `p${i}`, lotAddress: `봉화읍 ${i + 1}`,
-                isMountain: false, subLots: [], crops: [{ name: '벼', area: '100' }], category: '', purpose: '', note: '' }))
+                isMountain: false, subLots: [], crops: [{ name: '벼', area: '100' }], category: '', purpose: '', note: '',
+                ...(opened[i] ? { origLogIds: [opened[i]] } : {}) }))
             await m.submitForm()
         }
     },

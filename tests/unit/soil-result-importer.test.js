@@ -759,3 +759,49 @@ describe('computePreview — F 접두 불변식 (SAMPL-2-30)', () => {
         expect(r.items[0].warn).toBeUndefined()
     })
 })
+
+describe('resolveImportBundles — 묶음 키에 경지구분 (SAMPL-1-201)', () => {
+    // 대장 「전체」 탭 내보내기: 농가의뢰 1·2와 직불 1·2가 모두 「1~2」
+    const rows = [
+        ['1', '갑', '내성리 801', '1~2', '농가의뢰'],
+        ['2', '갑', '내성리 802', '1~2', '농가의뢰'],
+        ['1', '을', '내성리 811', '1~2', '직불'],
+        ['2', '을', '내성리 812', '1~2', '직불'],
+    ]
+    const mapping = { receptionNumber: 0, name: 1, lotAddress: 2, sampleBundle: 3, bundleLandClass: 4 }
+
+    it('대장 머리글 「경지구분1차」는 묶음 구분용 칸에 붙고, 「구분」은 그대로 구분이 가져간다', () => {
+        const m = map(['접수번호', '구분', '경지구분1차', '성명', '필지 주소', '묶음'])
+        expect(m.bundleLandClass).toBe(2)
+        expect(m.subCategory).toBe(1)
+        // 맨 '경지구분'은 지목으로 쓰는 서식이 있다 — 종전대로 구분이 가져간다
+        expect(map(['경지구분', '성명']).subCategory).toBe(0)
+    })
+
+    it('경지구분이 다른 같은 「1~2」는 두 묶음·두 접수가 된다', () => {
+        const p = fns().computePreview({ rows, mapping, logs: [], autoNumber: true })
+        expect(p.stats.bundles).toBe(2)
+        const keys = p.items.map(it => it.bundleKey)
+        expect(keys[0]).toBe(keys[1])
+        expect(keys[2]).toBe(keys[3])
+        expect(keys[0]).not.toBe(keys[2])
+        const plan = fns().planImportGroups(p.items)
+        const slots = p.items.map(it => plan.get(it))
+        expect(slots[0].root).toBe(slots[1].root)
+        expect(slots[0].root).not.toBe(slots[2].root)
+        expect(slots.map(s => `${s.parcelIndex}/${s.totalParcels}`)).toEqual(['1/2', '2/2', '1/2', '2/2'])
+    })
+
+    it('경지구분 칸이 없으면 종전처럼 묶음 칸만 본다', () => {
+        const { bundleLandClass, ...noClass } = mapping
+        const p = fns().computePreview({ rows, mapping: noClass, logs: [], autoNumber: true })
+        expect(p.stats.bundles).toBe(1)
+    })
+
+    it('한 경지구분에 번호가 하나뿐인 묶음은 묶지 않고, 이름을 한 번만 알린다', () => {
+        const p = fns().computePreview({ rows: [rows[0], rows[2]], mapping, logs: [], autoNumber: true })
+        expect(p.stats.bundles).toBe(0)
+        expect(p.droppedBundles).toEqual(['1~2'])
+        expect(p.items.every(it => !it.bundleKey)).toBe(true)
+    })
+})

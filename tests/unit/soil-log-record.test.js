@@ -331,3 +331,35 @@ describe('흙토람 선택 동의 — commonData 전파 (SAMPL-1-198)', () => {
         expect(r).toHaveProperty('heuktoramOptionalConsent', 'N')
     })
 })
+
+describe('matchCardRecords — 카드는 자기 레코드만 잇는다 (SAMPL-1-201)', () => {
+    const log = (id, crops, cropIndex) => ({
+        id, ...(cropIndex ? { cropIndex } : {}),
+        parcels: [{ crops: crops.map(name => ({ name })) }], cropsDisplay: crops.join(', '),
+    })
+    const match = (logs, slots) => window.SoilLogRecord.matchCardRecords(logs, slots).map(l => l && l.id)
+
+    it('단건 카드는 자기 레코드를 잇고, 레코드가 없는 카드(새로 더한 카드)는 아무것도 받지 않는다', () => {
+        expect(match([log('a', ['고추'])], [{ cropNo: 0, name: '고추' }])).toEqual(['a'])
+        expect(match([], [{ cropNo: 0, name: '고추' }])).toEqual([undefined])
+    })
+
+    it('분할 작물에서 첫 작물을 지우면 남은 작물은 자기 레코드를 잇는다(자리로 짝짓지 않음)', () => {
+        const logs = [log('b1', ['고추'], 1), log('b2', ['배추'], 2)]
+        expect(match(logs, [{ cropNo: 0, name: '배추' }])).toEqual(['b2'])
+        expect(match(logs, [{ cropNo: 1, name: '배추' }, { cropNo: 2, name: '상추' }])).toEqual(['b2', undefined])
+    })
+
+    it('이름을 바꾼 작물은 자리로 잇는다 — 분할↔단건은 서로의 첫 자리', () => {
+        expect(match([log('b1', ['고추'], 1), log('b2', ['배추'], 2)],
+            [{ cropNo: 1, name: '청양고추' }, { cropNo: 2, name: '배추' }])).toEqual(['b1', 'b2'])
+        expect(match([log('a', ['고추'])], [{ cropNo: 1, name: '청양' }, { cropNo: 2, name: '배추' }])).toEqual(['a', undefined])
+        expect(match([log('b1', ['고추'], 1), log('b2', ['배추'], 2)], [{ cropNo: 0, name: '무' }])).toEqual(['b1'])
+    })
+
+    it('같은 이름이 여럿이면 이름으로 고르지 않고 자리로 고른다, 한 레코드는 한 번만 쓴다', () => {
+        const logs = [log('x1', ['고추'], 1), log('x2', ['고추'], 2)]
+        expect(match(logs, [{ cropNo: 1, name: '고추' }, { cropNo: 2, name: '고추' }])).toEqual(['x1', 'x2'])
+        expect(match([log('m', ['고추', '배추'])], [{ cropNo: 1, name: '고추' }, { cropNo: 2, name: '배추' }])).toEqual(['m', undefined])
+    })
+})
