@@ -598,9 +598,38 @@
         <!-- 타임라인 -->
         <div class="timeline">
 
-            <!-- v1.18.3 -->
+            <!-- v1.19.0 -->
             <div class="version-entry">
                 <div class="version-dot latest"></div>
+                <div class="version-card">
+                    <div class="version-card-header">
+                        <div>
+                            <div class="version-meta">
+                                <span class="version-number">v1.19.0</span>
+                                <span class="version-date">2026-12-23</span>
+                            </div>
+                            <div class="version-title">토양 접수에서 지번마다 접수번호를 받고, 여러 지번에서 뜬 한 시료를 「한 시료 묶음」으로 표시합니다</div>
+                        </div>
+                        <div class="badge-row">
+                            <span class="badge badge-latest">★ 최신</span>
+                            <span class="badge badge-feature">기능 추가</span>
+                        </div>
+                    </div>
+                    <ul class="change-list">
+                        <li><strong>지번마다 접수번호가 붙습니다</strong> — 한 접수에 필지를 여러 개 넣으면 지번마다 5, 6, 7처럼 각자 접수번호를 받습니다.</li>
+                        <li><strong>여러 지번에서 뜬 한 시료는 「한 시료로 묶음」으로 고릅니다</strong> — 필지가 2개 이상이면 「지번마다 다른 시료」(기본)와 「한 시료로 묶음」 중에서 고릅니다. 묶음을 고르면 필지마다 「묶음 없음 / 묶음 1 / 묶음 2 …」를 정할 수 있어, 한 접수 안에 묶음을 여러 개 둘 수 있습니다. 목록의 접수번호 옆에 「묶음 5~7」처럼 표시되고, 묶음의 가장 앞 번호가 대표번호입니다.</li>
+                        <li><strong>묶인 번호는 결과를 한 번만 입력하면 됩니다</strong> — 흙토람 결과 입력 화면에서 묶음의 한 번호에 결과를 넣으면 같은 묶음의 다른 번호에도 같은 값이 들어갑니다. 다른 묶음의 번호에는 들어가지 않습니다(작물이 여러 개라 붙은 5-1 같은 번호는 이전처럼 함께 들어갑니다). 결과 엑셀을 가져올 때 묶인 번호끼리 값이 다르면 그 칸은 저장하지 않고 알려 줍니다.</li>
+                        <li><strong>완료·삭제도 묶음 단위로 합니다</strong> — 묶인 번호 하나를 완료하면 묶음 전체가 완료됩니다. 삭제할 때는 묶음 전체를 지울지, 그 번호만 지울지 고릅니다. 번호가 하나만 남으면 묶음이 풀립니다.</li>
+                        <li><strong>지번이 1개뿐인 묶음은 저장되지 않습니다</strong> — 묶음에는 지번을 2개 이상 넣어야 합니다. 1개뿐이면 안내가 뜨고 등록되지 않으니, 지번을 더 고르거나 「묶음 없음」으로 바꿔 주세요.</li>
+                        <li><strong>하위필지 번호(-1, -2)는 한 지번에 작물이 여러 개일 때만 씁니다</strong> — 새 접수 화면에는 하위필지 입력칸이 없습니다. 이전에 하위필지로 등록한 접수는 그대로 보이고, 수정·내보내기도 이전처럼 됩니다.</li>
+                        <li><strong>접수대장 엑셀에 「묶음」 열이 생겼습니다</strong> — 내보낸 접수대장의 맨 끝 「묶음」 열에 묶음 이름(예: 5~6)이 들어가고, 그 파일을 다시 가져오면 묶음이 되살아납니다.</li>
+                    </ul>
+                </div>
+            </div>
+
+            <!-- v1.18.3 -->
+            <div class="version-entry">
+                <div class="version-dot"></div>
                 <div class="version-card">
                     <div class="version-card-header">
                         <div>
@@ -611,7 +640,6 @@
                             <div class="version-title">흙토람 내보내기에 경작자 정보가 들어가고, 날짜 달력 버튼 위치를 바로잡았습니다</div>
                         </div>
                         <div class="badge-row">
-                            <span class="badge badge-latest">★ 최신</span>
                             <span class="badge badge-feature">기능 추가</span>
                             <span class="badge badge-fix">버그 수정</span>
                         </div>
