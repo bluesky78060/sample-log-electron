@@ -598,9 +598,35 @@
         <!-- 타임라인 -->
         <div class="timeline">
 
-            <!-- v1.19.0 -->
+            <!-- v1.19.1 -->
             <div class="version-entry">
                 <div class="version-dot latest"></div>
+                <div class="version-card">
+                    <div class="version-card-header">
+                        <div>
+                            <div class="version-meta">
+                                <span class="version-number">v1.19.1</span>
+                                <span class="version-date">2026-12-23</span>
+                            </div>
+                            <div class="version-title">그룹 수정·접수대장 가져오기·흙토람 검정일에서 결과가 엉뚱한 곳에 남던 문제를 고쳤습니다</div>
+                        </div>
+                        <div class="badge-row">
+                            <span class="badge badge-latest">★ 최신</span>
+                            <span class="badge badge-fix">버그 수정</span>
+                        </div>
+                    </div>
+                    <ul class="change-list">
+                        <li><strong>그룹 수정에서 지번·작물을 지우면 검정결과가 다른 지번·작물로 옮겨 붙던 문제를 고쳤습니다</strong> — 앞이나 가운데 지번(또는 작물)을 지우고 저장하면, 뒤의 지번이 지운 지번의 검정결과·우편발송일·완료 표시를 물려받고 정작 마지막 지번의 자료가 지워졌습니다. 이제는 지운 지번·작물만 지워지고, 남은 지번·작물은 이름을 고치거나 순서를 바꿔도 자기 결과를 그대로 지킵니다. 새로 더한 지번·작물은 빈 결과로 시작합니다(지운 작물과 같은 이름으로 다시 더해도 새 작물입니다).</li>
+                        <li><strong>경지구분이 섞인 접수대장을 가져올 때 묶음이 하나로 합쳐지던 문제를 고쳤습니다</strong> — 경지구분이 다른 접수에 같은 묶음 이름(예: 1~2)이 있으면 한 묶음으로 합쳐졌습니다. 이제는 경지구분별로 따로 묶입니다. 가져오기 매핑 표에 「경지구분 (묶음 구분용)」 줄이 생겼고, 대장의 「경지구분1차」 열에 자동으로 맞춰집니다.</li>
+                        <li><strong>흙토람에서 지운 검정일이 되살아나던 문제를 고쳤습니다</strong> — 묶인 번호 중 일부만 골라 검정일을 일괄 삭제하면, 다시 열 때 고르지 않은 묶음 번호의 날짜로 지운 칸이 다시 채워졌습니다. 이제 검정일 일괄 삭제·일괄 선택·일괄 적용은 직접 입력할 때처럼 같은 묶음의 다른 번호에도 함께 적용됩니다.</li>
+                        <li><strong>⚠️ 이미 옮겨진 값은 자동으로 되돌아오지 않습니다 — 확인이 필요합니다</strong> — 이번 버전은 앞으로 생길 문제만 막습니다. 이전 버전에서 그룹 수정으로 지번·작물을 지운 접수가 있다면, 그 접수의 남은 지번들의 검정결과·우편발송일·완료 표시가 맞는지 확인해 주세요. 수정 전에 내보낸 접수대장 엑셀이나 자동저장 파일이 있으면 지번별 값을 비교해 바로잡을 수 있습니다. v1.19.0에서 경지구분이 섞인 대장을 가져왔거나 흙토람에서 검정일을 지웠다면 그 묶음도 함께 확인해 주세요.</li>
+                    </ul>
+                </div>
+            </div>
+
+            <!-- v1.19.0 -->
+            <div class="version-entry">
+                <div class="version-dot"></div>
                 <div class="version-card">
                     <div class="version-card-header">
                         <div>
@@ -611,7 +637,6 @@
                             <div class="version-title">토양 접수에서 지번마다 접수번호를 받고, 여러 지번에서 뜬 한 시료를 「한 시료 묶음」으로 표시합니다</div>
                         </div>
                         <div class="badge-row">
-                            <span class="badge badge-latest">★ 최신</span>
                             <span class="badge badge-feature">기능 추가</span>
                         </div>
                     </div>
