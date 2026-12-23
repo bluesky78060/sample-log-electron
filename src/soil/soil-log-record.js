@@ -93,8 +93,8 @@
             id: newId(nowISO),
             lotAddress: parcel.lotAddress,
             isMountain: parcel.isMountain || false,
-            subLots: isSplit ? [] : [...parcel.subLots],
-            crops: isSplit ? [{ ...crop }] : parcel.crops.map(c => ({ ...c })),
+            subLots: isSplit ? [] : parcel.subLots.map(stripSubLotTags),
+            crops: isSplit ? [stripCropTag({ ...crop })] : parcel.crops.map(c => stripCropTag({ ...c })),
             category: parcel.category || '',
             purpose: parcel.purpose || '',
             note: parcel.note || ''
@@ -137,7 +137,49 @@
         return names.map((name, i) => ({ name, area: i === 0 ? ((log && log.area) || '') : '' }));
     }
 
-    const api = { buildSoilLogRecord, resolveParcelCategory, resolveParcelPurpose, cropsFromDisplay };
+    /** 그룹 수정 폼에서 작물 항목이 들고 다니는 원래 레코드 id (SAMPL-1-201). 저장 레코드에는 남기지 않는다 */
+    const ORIG_LOG_KEY = '_origLogId';
+
+    function stripCropTag(c) {
+        if (!c || typeof c !== 'object' || !(ORIG_LOG_KEY in c)) return c;
+        const { [ORIG_LOG_KEY]: _omit, ...rest } = c;
+        return rest;
+    }
+
+    function stripSubLotTags(lot) {
+        if (!lot || typeof lot !== 'object' || !Array.isArray(lot.crops)) return lot;
+        return { ...lot, crops: lot.crops.map(stripCropTag) };
+    }
+
+    /**
+     * 그룹 수정 카드 하나에서, 새 레코드 자리마다 이어 받을 옛 레코드를 고른다 (SAMPL-1-201).
+     * 후보는 그 카드를 열 때의 레코드뿐이고, 작물 항목이 들고 다니는 원래 id(`tags`)로만 잇는다 —
+     * 이름이나 순서로 짐작하면 지운 작물의 신원을 남은 작물이 받는다. 표시 없는 작물(새로 더한 것)은 새 레코드다.
+     * 예외 하나: 원래 분할하지 않은 레코드(cropIndex 없음)는 필지 단위 레코드라,
+     * 표시가 없는 단건·첫 작물 자리가 잇는다(작물을 통째로 바꿔도 그 지번의 시료다).
+     * @param {Array<Object>} cardLogs 카드가 연 옛 레코드
+     * @param {Array<{cropNo: number, tags?: Array<string|undefined>}>} slots cropNo 0 = 분할 아님, 1.. = 분할 작물 자리
+     * @returns {Array<Object|undefined>} slots와 같은 길이
+     */
+    function matchCardRecords(cardLogs, slots) {
+        const pool = (cardLogs || []).filter(Boolean);
+        const used = new Set();
+        const out = slots.map(() => undefined);
+        slots.forEach((s, i) => {
+            for (const tag of (s.tags || [])) {
+                const hit = tag != null && pool.find(l => !used.has(l) && String(l.id) === String(tag));
+                if (hit) { out[i] = hit; used.add(hit); return; }
+            }
+        });
+        slots.forEach((s, i) => {
+            if (out[i] || s.cropNo > 1 || (s.tags || []).some(t => t != null)) return;
+            const hit = pool.find(l => !used.has(l) && !l.cropIndex);
+            if (hit) { out[i] = hit; used.add(hit); }
+        });
+        return out;
+    }
+
+    const api = { buildSoilLogRecord, resolveParcelCategory, resolveParcelPurpose, cropsFromDisplay, matchCardRecords, ORIG_LOG_KEY };
     if (typeof window !== 'undefined') window.SoilLogRecord = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

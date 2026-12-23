@@ -63,6 +63,11 @@
         // 한 시료 묶음 (SAMPL-1-200) — 접수대장 내보내기의 「묶음」 열. 같은 값끼리 다시 묶는다
         { key: 'sampleBundle',    label: '묶음', optional: true,
           auto: ['묶음', '시료묶음', '묶음번호'] },
+        // 묶음을 경지구분별로 가른다 (SAMPL-1-201) — 접수번호가 경지구분마다 따로 매겨져 「1~2」가 겹친다.
+        // 저장값에는 쓰지 않는다(저장은 일괄 선택한 경지구분). 맨 '경지구분'은 지목으로 쓰는 서식이 있어
+        // 대장 내보내기 머리글('경지구분1차')만 받는다 — '경지구분' 머리글은 종전대로 구분(subCategory)이 가져간다.
+        { key: 'bundleLandClass', label: '경지구분 (묶음 구분용)', optional: true,
+          auto: ['경지구분1차', 'landclass1'] },
         { key: 'date',            label: '접수일자', optional: true, gongik: true,
           auto: ['접수일자', '접수일', '접수날짜', '조사일자', '조사일', '분석의뢰일', '의뢰일', '의뢰일자', '신청일', '신청일자', '채취일', '채취일자', '시료채취일', '등록일', '등록일자', '일자', '날짜', 'date', 'regdate', 'recvdate'] },
     ];
@@ -444,6 +449,7 @@
                 addressRoad: get('addressRoad'),
                 date: get('date'),
                 sampleBundle: get('sampleBundle'),
+                bundleLandClass: get('bundleLandClass'),
                 landClass1,
             };
 
@@ -667,6 +673,7 @@
      * 「묶음」 칸이 같은 저장 행끼리 묶는다 (SAMPL-1-200). 묶인 행에 `bundleKey`를 단다.
      * 본번이 2개 미만인 묶음(일부만 내보낸 대장 등)은 묶지 않고 `dropped`로 알린다 —
      * 혼자 남은 번호에 묶음 표시만 남으면 결과 복사 대상이 없는데도 묶음처럼 보인다.
+     * 행의 경지구분도 키에 넣는다 — 경지구분마다 번호를 따로 매기므로 같은 「1~2」가 둘일 수 있다 (SAMPL-1-201).
      * @param {Array<Object>} items computePreview의 항목
      * @returns {{bundles: number, dropped: Array<string>}}
      */
@@ -678,15 +685,17 @@
             if (!saved) continue;
             const cell = String(it.rec?.sampleBundle ?? '').trim();
             if (!cell) continue;
-            if (!byCell.has(cell)) byCell.set(cell, []);
-            byCell.get(cell).push(it);
+            const cls = String(it.rec?.bundleLandClass ?? '').trim();
+            const key = cls ? `${cls}\u0001${cell}` : cell;
+            if (!byCell.has(key)) byCell.set(key, { cell, list: [] });
+            byCell.get(key).list.push(it);
         }
         let bundles = 0;
         const dropped = [];
-        for (const [cell, list] of byCell) {
+        for (const [key, { cell, list }] of byCell) {
             const bases = new Set(list.map(it => String(it.display ?? '').split('-')[0]));
-            if (bases.size < 2) { dropped.push(cell); continue; }
-            list.forEach(it => { it.bundleKey = cell; });
+            if (bases.size < 2) { if (!dropped.includes(cell)) dropped.push(cell); continue; }
+            list.forEach(it => { it.bundleKey = key; });
             bundles++;
         }
         return { bundles, dropped };
@@ -1884,6 +1893,7 @@
                         }
                     }
                     delete rec.sampleBundle;
+                    delete rec.bundleLandClass;
                     const slot = plan.get(it);
                     if (slot) {
                         rec.groupId = resolveGroupId(slot.root);

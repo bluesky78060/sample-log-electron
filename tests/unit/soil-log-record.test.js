@@ -331,3 +331,54 @@ describe('흙토람 선택 동의 — commonData 전파 (SAMPL-1-198)', () => {
         expect(r).toHaveProperty('heuktoramOptionalConsent', 'N')
     })
 })
+
+describe('matchCardRecords — 작물 항목이 들고 다니는 원래 id로만 잇는다 (SAMPL-1-201)', () => {
+    const log = (id, cropIndex) => ({ id, ...(cropIndex ? { cropIndex } : {}) })
+    const match = (logs, slots) => window.SoilLogRecord.matchCardRecords(logs, slots).map(l => l && l.id)
+    const split = [log('b1', 1), log('b2', 2)]
+
+    it('표시대로 잇는다 — 순서가 바뀌거나 이름을 고쳐도(표시는 그대로) 같은 레코드', () => {
+        expect(match(split, [{ cropNo: 1, tags: ['b2'] }, { cropNo: 2, tags: ['b1'] }])).toEqual(['b2', 'b1'])
+    })
+
+    it('지운 작물의 레코드는 누구도 받지 않는다 — 표시 없는 작물(새로 더한 것)은 새 레코드', () => {
+        expect(match(split, [{ cropNo: 0, tags: ['b1'] }])).toEqual(['b1'])
+        expect(match(split, [{ cropNo: 0, tags: ['b2'] }])).toEqual(['b2'])
+        expect(match(split, [{ cropNo: 1, tags: ['b1'] }, { cropNo: 2, tags: [undefined] }])).toEqual(['b1', undefined])
+        expect(match(split, [{ cropNo: 1, tags: [undefined] }, { cropNo: 2, tags: ['b2'] }])).toEqual([undefined, 'b2'])
+        expect(match(split, [{ cropNo: 0, tags: [undefined] }])).toEqual([undefined])
+    })
+
+    it('분할하지 않았던 레코드는 필지 단위 — 표시 없는 단건·첫 작물 자리가 잇고, 둘째 이후는 새 레코드', () => {
+        expect(match([log('m')], [{ cropNo: 0, tags: [undefined] }])).toEqual(['m'])
+        expect(match([log('m')], [{ cropNo: 1, tags: [undefined] }, { cropNo: 2, tags: [undefined] }])).toEqual(['m', undefined])
+        expect(match([log('m')], [{ cropNo: 1, tags: ['m'] }, { cropNo: 2, tags: [undefined] }])).toEqual(['m', undefined])
+    })
+
+    it('한 레코드는 한 번만, 카드 밖 레코드를 가리키는 표시는 무시한다', () => {
+        expect(match([log('m')], [{ cropNo: 1, tags: ['m'] }, { cropNo: 2, tags: ['m'] }])).toEqual(['m', undefined])
+        expect(match(split, [{ cropNo: 0, tags: ['x9'] }])).toEqual([undefined])
+        // 표시가 있는 작물은 표시로만 잇는다 — 못 찾았다고 필지 단위 레코드를 가로채지 않는다
+        expect(match([log('m')], [{ cropNo: 0, tags: ['x9'] }])).toEqual([undefined])
+        expect(match([],[{ cropNo: 0, tags: [undefined] }])).toEqual([undefined])
+    })
+
+    it('단건 레코드의 작물이 여럿이면 첫 표시가 잇는다', () => {
+        expect(match(split, [{ cropNo: 0, tags: ['b2', 'b1'] }])).toEqual(['b2'])
+    })
+})
+
+describe('buildSoilLogRecord — 편집 표시는 저장하지 않는다 (SAMPL-1-201)', () => {
+    it('작물·하위필지 작물의 원래 id 표시를 뗀다 (분할·단건 모두)', () => {
+        const key = window.SoilLogRecord.ORIG_LOG_KEY
+        const p = parcel({
+            crops: [{ name: '벼', area: '1', [key]: 'o1' }, { name: '콩', area: '2', [key]: 'o2' }],
+            subLots: [{ lotAddress: '내성리 1-1', crops: [{ name: '무', area: '3', [key]: 'o3' }] }],
+        })
+        const single = build(p, { receptionNumber: '5', commonData: commonGroup, groupId: 'g', index: 0, totalParcels: 1 })
+        const splitRec = build(p, { receptionNumber: '5', commonData: commonGroup, groupId: 'g', index: 0, totalParcels: 1, crop: p.crops[1], cropIndex: 1 })
+        expect(JSON.stringify([single, splitRec])).not.toContain(key)
+        expect(single.parcels[0].crops).toEqual([{ name: '벼', area: '1' }, { name: '콩', area: '2' }])
+        expect(p.crops[0][key], '폼 상태의 표시는 그대로 둔다').toBe('o1')
+    })
+})
