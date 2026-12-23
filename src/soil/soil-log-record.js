@@ -41,6 +41,7 @@
      * @param {boolean} [opts.isGroupEdit] - 그룹 수정 모드 여부
      * @param {Object} [opts.existingLog]  - 그룹 수정 시 보존할 기존 레코드(없을 수 있음)
      * @param {string} [opts.now]          - 생성 시각 ISO(미지정 시 호출 시점)
+     * @param {string} [opts.sampleBundleId] - 한 시료 묶음 id ('' = 묶음 아님, 그룹 수정에서 undefined = 기존 값 유지)
      * @returns {Object} 시료 로그 레코드
      */
     function buildSoilLogRecord(parcel, opts) {
@@ -66,6 +67,12 @@
             subCategory: parcel.category || common.subCategory,
             purpose: parcel.purpose || common.purpose,
             groupId: o.groupId,
+            // 한 시료 묶음 (SAMPL-1-200). 묶음이 아니어도 ''을 명시한다 —
+            // Firestore merge:true라 필드를 빼면 클라우드의 옛 묶음이 남는다.
+            // 그룹 수정에서 undefined면 기존 값을 잇는다(묶음을 고를 수 없는 화면).
+            sampleBundleId: (o.sampleBundleId === undefined && isGroupEdit && existingLog)
+                ? (existingLog.sampleBundleId || '')
+                : (o.sampleBundleId || ''),
             parcelIndex: o.index + 1
         };
 

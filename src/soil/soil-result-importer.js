@@ -60,6 +60,9 @@
         { key: 'addressRoad',     label: '농가주소(경작자)', optional: true, gongik: true,
           // '농가' 단독은 성명(name)과 의미 충돌하므로 제외, '농가주소' 등 명시 키워드만 사용
           auto: ['농가주소', '농업인주소', '경영체주소', '경작자주소', '거주지주소', '거주지', '도로명주소', '도로명', '주소도로명', '신청인주소', '의뢰인주소', '대표자주소', 'farmeraddr', 'addressroad', 'roadaddr', 'roadaddress'] },
+        // 한 시료 묶음 (SAMPL-1-200) — 접수대장 내보내기의 「묶음」 열. 같은 값끼리 다시 묶는다
+        { key: 'sampleBundle',    label: '묶음', optional: true,
+          auto: ['묶음', '시료묶음', '묶음번호'] },
         { key: 'date',            label: '접수일자', optional: true, gongik: true,
           auto: ['접수일자', '접수일', '접수날짜', '조사일자', '조사일', '분석의뢰일', '의뢰일', '의뢰일자', '신청일', '신청일자', '채취일', '채취일자', '시료채취일', '등록일', '등록일자', '일자', '날짜', 'date', 'regdate', 'recvdate'] },
     ];
@@ -440,6 +443,7 @@
                 businessRegNo: get('businessRegNo'),
                 addressRoad: get('addressRoad'),
                 date: get('date'),
+                sampleBundle: get('sampleBundle'),
                 landClass1,
             };
 
@@ -648,12 +652,95 @@
             lead.group = { ...lead.group, subLots: subLotsByGroup.get(gid) || [] };
         }
 
+        const { bundles, dropped } = resolveImportBundles(items);
+        stats.bundles = bundles;
+
         // 실제 등록될 건수 = new + (덮어쓰기 정책의 dup)
         const willImport = items.filter(it =>
             it.status === 'new' || (it.status === 'dup' && !it.skip)
         ).length;
 
-        return { items, stats, willImport, landClass1 };
+        return { items, stats, willImport, landClass1, droppedBundles: dropped };
+    }
+
+    /**
+     * 「묶음」 칸이 같은 저장 행끼리 묶는다 (SAMPL-1-200). 묶인 행에 `bundleKey`를 단다.
+     * 본번이 2개 미만인 묶음(일부만 내보낸 대장 등)은 묶지 않고 `dropped`로 알린다 —
+     * 혼자 남은 번호에 묶음 표시만 남으면 결과 복사 대상이 없는데도 묶음처럼 보인다.
+     * @param {Array<Object>} items computePreview의 항목
+     * @returns {{bundles: number, dropped: Array<string>}}
+     */
+    function resolveImportBundles(items) {
+        const byCell = new Map();
+        for (const it of items) {
+            delete it.bundleKey;
+            const saved = it.status === 'new' || (it.status === 'dup' && !it.skip);
+            if (!saved) continue;
+            const cell = String(it.rec?.sampleBundle ?? '').trim();
+            if (!cell) continue;
+            if (!byCell.has(cell)) byCell.set(cell, []);
+            byCell.get(cell).push(it);
+        }
+        let bundles = 0;
+        const dropped = [];
+        for (const [cell, list] of byCell) {
+            const bases = new Set(list.map(it => String(it.display ?? '').split('-')[0]));
+            if (bases.size < 2) { dropped.push(cell); continue; }
+            list.forEach(it => { it.bundleKey = cell; });
+            bundles++;
+        }
+        return { bundles, dropped };
+    }
+
+    /**
+     * 저장 항목 → { root, parcelIndex, totalParcels }. 서브넘버 그룹(`imp-5`)과 묶음을
+     * 합집합으로 이어 한 접수로 본다. 그룹·묶음이 없는 항목은 키가 없다(종전대로 매니저가 새 groupId).
+     * parcelIndex는 접수 안의 본번 순서다(5, 5-1 → 1 · 6 → 2).
+     * @param {Array<Object>} items
+     * @returns {Map<Object, {root: string, parcelIndex: number, totalParcels: number}>}
+     */
+    function planImportGroups(items) {
+        const parent = new Map();
+        const add = (k) => { if (!parent.has(k)) parent.set(k, k); };
+        const find = (k) => { while (parent.get(k) !== k) k = parent.get(k); return k; };
+        const keysOf = (it) => {
+            const keys = [];
+            if (it.group) keys.push(`g:${it.group.id}`);
+            if (it.bundleKey) keys.push(`b:${it.bundleKey}`);
+            return keys;
+        };
+        const saved = items.filter(it => it.status === 'new' || (it.status === 'dup' && !it.skip));
+        for (const it of saved) {
+            const keys = keysOf(it);
+            keys.forEach(add);
+            if (keys.length === 2) {
+                const a = find(keys[0]);
+                const b = find(keys[1]);
+                if (a !== b) parent.set(a, b);
+            }
+        }
+        const basesByRoot = new Map();
+        const rootOf = new Map();
+        for (const it of saved) {
+            const keys = keysOf(it);
+            if (keys.length === 0) continue;
+            const root = find(keys[0]);
+            rootOf.set(it, root);
+            if (!basesByRoot.has(root)) basesByRoot.set(root, new Set());
+            basesByRoot.get(root).add(String(it.display ?? '').split('-')[0]);
+        }
+        const byNumber = (a, b) => {
+            const na = parseInt(String(a).replace(/^F/, ''), 10);
+            const nb = parseInt(String(b).replace(/^F/, ''), 10);
+            return (Number.isNaN(na) || Number.isNaN(nb)) ? String(a).localeCompare(String(b)) : na - nb;
+        };
+        const plan = new Map();
+        for (const [it, root] of rootOf) {
+            const bases = [...basesByRoot.get(root)].sort(byNumber);
+            const base = String(it.display ?? '').split('-')[0];
+            plan.set(it, { root, parcelIndex: bases.indexOf(base) + 1, totalParcels: bases.length });
+        }
+        return plan;
     }
 
     /** 속성 위치 전용 이스케이프 — 본문용 escapeHtml을 속성에 쓰면 안 된다 (SAMPL-2-32) */
@@ -1631,6 +1718,7 @@
                 // 하위필지로 접힌 행은 신규도 중복도 아니다. 어느 쪽에 섞어도 사용자가
                 // 읽는 숫자가 거짓이 된다 — 0이면 아예 보여주지 않는다 (SAMPL-1-154).
                 (p.stats.sub > 0 ? `<span class="sri-pill sub">🔗 하위필지 ${p.stats.sub}</span>` : '') +
+                (p.stats.bundles > 0 ? `<span class="sri-pill sub">🧺 묶음 ${p.stats.bundles}</span>` : '') +
                 `<span class="sri-pill dup">⚠️ 중복 ${p.stats.dup}</span>` +
                 `<span class="sri-pill err">⛔ 오류 ${p.stats.err}</span>` +
                 // 확인하지 못했다는 사실을 조용히 넘기지 않는다 (SAMPL-1-169).
@@ -1697,8 +1785,12 @@
                 const subNote = p.stats.sub > 0
                     ? ` (같은 본번의 서브넘버 ${p.stats.sub}건은 하위필지로 묶여 함께 저장됩니다)`
                     : '';
+                const dropped = p.droppedBundles || [];
+                const bundleNote = dropped.length > 0
+                    ? ` · 묶음 ${dropped.map(d => `「${d}」`).join(', ')}은 번호가 하나뿐이라 묶지 않습니다`
+                    : '';
                 note.textContent =
-                    `총 ${p.stats.total}건 중 ${p.willImport}건이 [${p.landClass1}]으로 등록됩니다${subNote}`;
+                    `총 ${p.stats.total}건 중 ${p.willImport}건이 [${p.landClass1}]으로 등록됩니다${subNote}${bundleNote}`;
             }
         }
 
@@ -1753,6 +1845,13 @@
                 if (!groupIdOf.has(key)) groupIdOf.set(key, crypto.randomUUID());
                 return groupIdOf.get(key);
             };
+            // 묶음과 서브넘버 그룹을 한 접수(groupId)로 합친다 (SAMPL-1-200 — 묶음은 한 접수 안에서만)
+            const plan = planImportGroups(p.items);
+            const bundleIdOf = new Map();
+            const resolveBundleId = (cell) => {
+                if (!bundleIdOf.has(cell)) bundleIdOf.set(cell, crypto.randomUUID());
+                return bundleIdOf.get(cell);
+            };
 
             let applied = 0, failed = 0;
             for (const it of p.items) {
@@ -1779,12 +1878,20 @@
                     //   sublot → 선두 레코드의 parcels[0].subLots를 채운다
                     //   split  → 같은 groupId를 공유하고 cropIndex가 붙는다
                     if (it.group) {
-                        rec.groupId = resolveGroupId(it.group.id);
                         rec.cropIndex = it.group.cropIndex;
                         if (it.group.mode === 'sublot' && it.group.subLots) {
                             rec.subLots = it.group.subLots;
                         }
                     }
+                    delete rec.sampleBundle;
+                    const slot = plan.get(it);
+                    if (slot) {
+                        rec.groupId = resolveGroupId(slot.root);
+                        // 그룹 수정은 parcelIndex로 필지 카드를 나눈다 — 묶인 다른 번호가 한 카드로 합쳐지지 않게
+                        rec.parcelIndex = slot.parcelIndex;
+                        rec.totalParcels = slot.totalParcels;
+                    }
+                    if (it.bundleKey) rec.sampleBundleId = resolveBundleId(it.bundleKey);
                     // ⚠️ 여기서 저장하지 않는다 — 아래에서 **한 번에** 넣는다 (SAMPL-1-172).
                     //    행마다 저장하면 배열 전체를 다시 쓰고 목록을 다시 그려 O(n²)가 된다.
                     toSave.push(rec);
@@ -1892,7 +1999,8 @@
 
     // 단위 테스트용 순수 매핑 로직 노출 (DOM 비의존) — 외부 호출은 권장하지 않음
     instance._fns = {
-        normalizeHeader, scoreFieldHeader, computeAutoMapping, auditDuplicateKeywords,
+        normalizeHeader, scoreFieldHeader, computeAutoMapping, auditDuplicateKeywords, resolveImportBundles,
+        planImportGroups,
         // 접수번호 채번 (SAMPL-1-153) — 성토/일반 시퀀스 분리가 여기서 결정된다
         collectExistingNumbers, collectLiteralNumbers, computePreview,
     };

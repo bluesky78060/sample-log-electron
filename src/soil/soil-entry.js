@@ -56,6 +56,8 @@ import './reception-group.js';
 import './crop-search.js';
 // 하위필지 식별 순수 로직 (SAMPL-1-159 — window.SubLotIdentity 준비)
 import './sublot-identity.js';
+// 한 시료 묶음 순수 로직 (SAMPL-1-200 — window.SampleBundle 준비)
+import './sample-bundle.js';
 
 // Main script
 import './soil-script.js';

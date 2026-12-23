@@ -249,6 +249,9 @@ class HeuktoramManager {
                 this.testResults[rowKey][field] = value;
             },
             syncToSiblings: (rowKey, field, value) => this.syncToSiblings(rowKey, field, value),
+            // 묶음 충돌 판정용 — 화면에 없는 행까지 (SAMPL-1-200)
+            getSiblingRows: (row) => this.siblingRowsOf(row),
+            bundleOf: (row) => window.SampleBundle.bundleIdOf(row?.log),
             saveTestResults: () => this.saveTestResults(),
             rerender: () => {
                 this.render();
@@ -422,6 +425,16 @@ class HeuktoramManager {
 
         // flat rows 생성
         this.buildFlatRows();
+
+        // 묶음에 나중에 넣은 지번의 빈 칸을 채우고, 값이 갈린 칸은 알린다 (SAMPL-1-200)
+        const rec = this.reconcileBundleResults();
+        if (rec.filled > 0) this.saveTestResults();
+        if (rec.conflicts.length > 0) {
+            const head = rec.conflicts.slice(0, 3)
+                .map(c => `묶음 ${c.label} ${this.fieldRanges?.[c.field]?.label || c.field}`).join(', ');
+            const tail = rec.conflicts.length > 3 ? ` 외 ${rec.conflicts.length - 3}건` : '';
+            window.showToast?.(`⚠️ 한 시료 묶음 안에 값이 서로 다른 칸이 있습니다: ${head}${tail}. 확인 후 한 번 다시 입력하세요.`, 'warning');
+        }
     }
 
     loadSampleLogs() {
@@ -519,97 +532,101 @@ class HeuktoramManager {
      * 접수 데이터를 필지 단위로 flat 행 목록으로 변환
      */
     buildFlatRows() {
-        this.flatRows = [];
+        // 결과 복사(syncToSiblings)는 화면에 없는 행에도 닿아야 한다 — 토양 목록에서 묶음의 일부만
+        // 골라 열어도 나머지 번호에 같은 결과가 들어가야 한다 (SAMPL-1-200). 그래서 전체 행을 따로 둔다.
+        // 행 key는 레코드 id·필지·작물 위치로 정해지므로 화면 행과 전체 행의 key가 같다.
+        const preselected = this.preSelectedLogIds && this.preSelectedLogIds.size > 0 ? this.preSelectedLogIds : null;
+        this.allRows = [];
+        for (const log of this.sampleLogs) this.allRows.push(...this._rowsForLog(log));
+        this._bundleIndex = window.SampleBundle.indexBundles(this.sampleLogs);
+        this.flatRows = preselected ? this.allRows.filter(r => preselected.has(r.log.id)) : [...this.allRows];
+        this.preSelectedLogIds = null;
+    }
 
-        // 토양 접수 대장에서 선택된 ID가 있으면 해당 로그만 표시
-        const logsToProcess = (this.preSelectedLogIds && this.preSelectedLogIds.size > 0)
-            ? this.sampleLogs.filter(log => this.preSelectedLogIds.has(log.id))
-            : this.sampleLogs;
+    /** 레코드 1건 → 흙토람 행들 (필지·작물·하위필지 펼침) */
+    _rowsForLog(log) {
+        const rows = [];
+        if (!log.parcels || log.parcels.length === 0) {
+            // 접수번호에 '-숫자' 패턴이 있으면 하위필지로 인식 (예: 468-1)
+            const rNum = String(log.receptionNumber || '');
+            const subLotMatch = rNum.match(/^(.+)-(\d+)$/);
+            rows.push({
+                key: `${log.id}_0_0`,
+                displayNumber: log.receptionNumber,
+                baseReceptionNumber: subLotMatch ? subLotMatch[1] : rNum,
+                log: log,
+                parcel: null,
+                parcelIdx: 0,
+                subLot: null,
+                subLotIdx: -1,
+                isSubLot: !!subLotMatch
+            });
+            return rows;
+        }
 
-        for (const log of logsToProcess) {
-            if (!log.parcels || log.parcels.length === 0) {
-                // 접수번호에 '-숫자' 패턴이 있으면 하위필지로 인식 (예: 468-1)
-                const rNum = String(log.receptionNumber || '');
-                const subLotMatch = rNum.match(/^(.+)-(\d+)$/);
-                this.flatRows.push({
-                    key: `${log.id}_0_0`,
-                    displayNumber: log.receptionNumber,
-                    baseReceptionNumber: subLotMatch ? subLotMatch[1] : rNum,
+        // 첫 번째 필지 첫 작물이 '필지', 이후 모든 항목(다른 필지 포함)은 '하위필지'
+        // 접수번호에 '-숫자' 패턴이 있으면 (예: 468-1) 전체가 하위필지
+        const hasSubLotNumber = /^.+-\d+$/.test(String(log.receptionNumber || ''));
+        let entryCounter = 0; // 접수 건 전체 카운터 (0=필지, 1+=하위필지)
+        for (let pi = 0; pi < log.parcels.length; pi++) {
+            const parcel = log.parcels[pi];
+            // ⚠️ `parcel.crops || [...]`이면 **빈 배열이 truthy라 폴백이 안 걸린다.**
+            //    작물을 전부 하위필지로 배정한 필지가 그 모양이 되는데(SAMPL-1-161),
+            //    그러면 루프가 0회 돌아 **대표 지번 행이 통째로 사라지고**
+            //    `entryCounter`가 0에 머물러 첫 하위필지가 `-0`을 받는다
+            //    (적대적 검증이 실제 `buildFlatRows`로 실측).
+            //    바로 아래 하위필지 쪽(`:522`)은 이미 length를 본다 — 규칙을 맞춘다.
+            const crops = (parcel.crops && parcel.crops.length > 0)
+                ? parcel.crops
+                : [{ name: '', area: '', code: '' }];
+
+            for (let ci = 0; ci < crops.length; ci++) {
+                rows.push({
+                    key: `${log.id}_${pi}_c${ci}`,
+                    displayNumber: (hasSubLotNumber || entryCounter === 0)
+                        ? log.receptionNumber
+                        : `${log.receptionNumber}-${entryCounter}`,
                     log: log,
-                    parcel: null,
-                    parcelIdx: 0,
+                    parcel: parcel,
+                    parcelIdx: pi,
+                    crop: crops[ci],
+                    cropIdx: ci,
                     subLot: null,
                     subLotIdx: -1,
-                    isSubLot: !!subLotMatch
+                    isSubLot: hasSubLotNumber || entryCounter > 0
                 });
-                continue;
+                entryCounter++;
             }
 
-            // 첫 번째 필지 첫 작물이 '필지', 이후 모든 항목(다른 필지 포함)은 '하위필지'
-            // 접수번호에 '-숫자' 패턴이 있으면 (예: 468-1) 전체가 하위필지
-            const hasSubLotNumber = /^.+-\d+$/.test(String(log.receptionNumber || ''));
-            let entryCounter = 0; // 접수 건 전체 카운터 (0=필지, 1+=하위필지)
-            for (let pi = 0; pi < log.parcels.length; pi++) {
-                const parcel = log.parcels[pi];
-                // ⚠️ `parcel.crops || [...]`이면 **빈 배열이 truthy라 폴백이 안 걸린다.**
-                //    작물을 전부 하위필지로 배정한 필지가 그 모양이 되는데(SAMPL-1-161),
-                //    그러면 루프가 0회 돌아 **대표 지번 행이 통째로 사라지고**
-                //    `entryCounter`가 0에 머물러 첫 하위필지가 `-0`을 받는다
-                //    (적대적 검증이 실제 `buildFlatRows`로 실측).
-                //    바로 아래 하위필지 쪽(`:522`)은 이미 length를 본다 — 규칙을 맞춘다.
-                const crops = (parcel.crops && parcel.crops.length > 0)
-                    ? parcel.crops
-                    : [{ name: '', area: '', code: '' }];
+            // 하위필지 (실제 하위 지번)
+            if (parcel.subLots) {
+                for (let si = 0; si < parcel.subLots.length; si++) {
+                    // string 형식으로 저장된 subLot 정규화
+                    const rawSub = parcel.subLots[si];
+                    const sub = typeof rawSub === 'string'
+                        ? { lotAddress: rawSub, crops: [] }
+                        : rawSub;
+                    const subCrops = (sub.crops && sub.crops.length > 0) ? sub.crops : [{ name: '', area: '', code: '' }];
 
-                for (let ci = 0; ci < crops.length; ci++) {
-                    this.flatRows.push({
-                        key: `${log.id}_${pi}_c${ci}`,
-                        displayNumber: (hasSubLotNumber || entryCounter === 0)
-                            ? log.receptionNumber
-                            : `${log.receptionNumber}-${entryCounter}`,
-                        log: log,
-                        parcel: parcel,
-                        parcelIdx: pi,
-                        crop: crops[ci],
-                        cropIdx: ci,
-                        subLot: null,
-                        subLotIdx: -1,
-                        isSubLot: hasSubLotNumber || entryCounter > 0
-                    });
-                    entryCounter++;
-                }
-
-                // 하위필지 (실제 하위 지번)
-                if (parcel.subLots) {
-                    for (let si = 0; si < parcel.subLots.length; si++) {
-                        // string 형식으로 저장된 subLot 정규화
-                        const rawSub = parcel.subLots[si];
-                        const sub = typeof rawSub === 'string'
-                            ? { lotAddress: rawSub, crops: [] }
-                            : rawSub;
-                        const subCrops = (sub.crops && sub.crops.length > 0) ? sub.crops : [{ name: '', area: '', code: '' }];
-
-                        for (let sci = 0; sci < subCrops.length; sci++) {
-                            this.flatRows.push({
-                                key: `${log.id}_${pi}_s${si}_c${sci}`,
-                                displayNumber: `${log.receptionNumber}-${entryCounter}`,
-                                log: log,
-                                parcel: parcel,
-                                parcelIdx: pi,
-                                crop: subCrops[sci],
-                                cropIdx: sci,
-                                subLot: sub,
-                                subLotIdx: si,
-                                isSubLot: true
-                            });
-                            entryCounter++;
-                        }
+                    for (let sci = 0; sci < subCrops.length; sci++) {
+                        rows.push({
+                            key: `${log.id}_${pi}_s${si}_c${sci}`,
+                            displayNumber: `${log.receptionNumber}-${entryCounter}`,
+                            log: log,
+                            parcel: parcel,
+                            parcelIdx: pi,
+                            crop: subCrops[sci],
+                            cropIdx: sci,
+                            subLot: sub,
+                            subLotIdx: si,
+                            isSubLot: true
+                        });
+                        entryCounter++;
                     }
                 }
             }
         }
-
-        this.preSelectedLogIds = null;
+        return rows;
     }
 
     // ========================================
@@ -675,6 +692,13 @@ class HeuktoramManager {
         const tdNum = document.createElement('td');
         tdNum.className = 'col-num sticky-col';
         tdNum.textContent = row.displayNumber || row.log.receptionNumber || '';
+        // 한 시료 묶음 표시 (SAMPL-1-200) — 결과가 함께 바뀌는 이유를 화면에서 알 수 있게
+        const bundle = this._bundleIndex?.get(window.SampleBundle.bundleIdOf(row.log));
+        if (bundle) {
+            tdNum.title = `한 시료로 묶음 ${bundle.label} — 검정결과가 함께 입력됩니다`;
+            tdNum.classList.add('is-bundled');
+            tdNum.dataset.bundle = bundle.label;
+        }
         tr.appendChild(tdNum);
 
         // 성명
@@ -948,26 +972,21 @@ class HeuktoramManager {
     }
 
     /**
-     * 같은 접수번호의 모든 행(본필지 + 하위필지)에 검정 결과 동기화
-     * 실제 시료는 1개이므로 -1, -2 등 모든 하위필지도 같은 결과
+     * 검정결과를 함께 쓰는 행에 값을 복사한다 — 판정은 SampleBundle.isResultSibling 하나다.
+     *  - 같은 레코드, 같은 본번(468, 468-1) + 같은 경지구분 (SAMPL-1-178)
+     *  - 같은 「한 시료 묶음」(sampleBundleId) + 같은 경지구분 (SAMPL-1-200). groupId는 보지 않는다.
+     * 화면에 없는 행(토양 목록에서 일부만 골라 연 경우)에도 복사한다.
      */
-    syncToSiblings(key, field, value) {
-        const editedRow = this.flatRows.find(r => r.key === key);
-        if (!editedRow) return;
+    siblingRowsOf(row) {
+        if (!row) return [];
+        const rows = this.allRows || this.flatRows;
+        return rows.filter(r => r.key !== row.key && window.SampleBundle.isResultSibling(row.log, r.log));
+    }
 
-        // 같은 log.id이거나, base 접수번호(468-1 → 468)가 같은 log도 sibling으로 처리.
-        // 경지구분별로 번호를 따로 매기므로 경지구분도 같아야 한다 (SAMPL-1-178).
-        // 성토는 base에 'F'가 남아 있어('F468') 일반 시료와 이미 갈린다.
-        // trim 후 폴백 — 내보내기(dataRow[3])와 같은 기준. 공백뿐인 경지구분도 누락으로 본다.
-        const landClassOf = (log) => (log.landClass1 && String(log.landClass1).trim()) || window.ReceptionNumber.DEFAULT_LAND_CLASS;
-        const editedBase = String(editedRow.log.receptionNumber || '').replace(/-\d+$/, '');
-        const editedClass = landClassOf(editedRow.log);
-        const siblingRows = this.flatRows.filter(r => {
-            if (r.key === key) return false;
-            if (r.log.id === editedRow.log.id) return true;
-            const rBase = String(r.log.receptionNumber || '').replace(/-\d+$/, '');
-            return editedBase && rBase === editedBase && landClassOf(r.log) === editedClass;
-        });
+    syncToSiblings(key, field, value) {
+        const editedRow = (this.allRows || this.flatRows).find(r => r.key === key);
+        if (!editedRow) return;
+        const siblingRows = this.siblingRowsOf(editedRow);
         for (const sibling of siblingRows) {
             if (!this.testResults[sibling.key]) {
                 this.testResults[sibling.key] = {};
@@ -975,6 +994,46 @@ class HeuktoramManager {
             this.testResults[sibling.key][field] = value;
         }
         this.updateSiblingCells(siblingRows, field, value);
+    }
+
+    /**
+     * 묶음 안의 빈 칸을 묶음 값으로 채운다 (SAMPL-1-200).
+     * 결과를 입력한 뒤 그룹 수정으로 묶음에 넣은 지번은 복사를 받은 적이 없어 비어 있다.
+     * 값이 하나로 모이는 칸만 채우고, 서로 다른 값이 있는 칸은 건드리지 않고 알린다(덮어쓰지 않는다).
+     * @returns {{filled: number, conflicts: Array<{label: string, field: string}>}}
+     */
+    reconcileBundleResults() {
+        const out = { filled: 0, conflicts: [] };
+        const SB = window.SampleBundle;
+        const rows = this.allRows || [];
+        const byBundle = new Map();
+        rows.forEach(r => {
+            const id = SB.bundleIdOf(r.log);
+            if (!id) return;
+            if (!byBundle.has(id)) byBundle.set(id, []);
+            byBundle.get(id).push(r);
+        });
+        byBundle.forEach((bundleRows) => {
+            const label = SB.labelOf([...new Set(bundleRows.map(r => r.log))]);
+            for (const field of this.resultFields) {
+                const values = new Set();
+                bundleRows.forEach(r => {
+                    const v = (this.testResults[r.key] || {})[field];
+                    if (v != null && String(v).trim() !== '') values.add(String(v));
+                });
+                if (values.size === 0) continue;
+                if (values.size > 1) { out.conflicts.push({ label, field }); continue; }
+                const [only] = values;
+                bundleRows.forEach(r => {
+                    const cur = (this.testResults[r.key] || {})[field];
+                    if (cur != null && String(cur).trim() !== '') return;
+                    if (!this.testResults[r.key]) this.testResults[r.key] = {};
+                    this.testResults[r.key][field] = only;
+                    out.filled++;
+                });
+            }
+        });
+        return out;
     }
 
     updateSiblingCells(siblingRows, field, value) {
