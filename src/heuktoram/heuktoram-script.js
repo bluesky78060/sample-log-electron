@@ -431,7 +431,7 @@ class HeuktoramManager {
         if (rec.filled > 0) this.saveTestResults();
         if (rec.conflicts.length > 0) {
             const head = rec.conflicts.slice(0, 3)
-                .map(c => `묶음 ${c.label} ${this.fieldRanges?.[c.field]?.label || c.field}`).join(', ');
+                .map(c => `묶음 ${c.label} ${c.field === 'landClass1' ? '경지구분' : (this.fieldRanges?.[c.field]?.label || c.field)}`).join(', ');
             const tail = rec.conflicts.length > 3 ? ` 외 ${rec.conflicts.length - 3}건` : '';
             window.showToast?.(`⚠️ 한 시료 묶음 안에 값이 서로 다른 칸이 있습니다: ${head}${tail}. 확인 후 한 번 다시 입력하세요.`, 'warning');
         }
@@ -975,12 +975,18 @@ class HeuktoramManager {
      * 검정결과를 함께 쓰는 행에 값을 복사한다 — 판정은 SampleBundle.isResultSibling 하나다.
      *  - 같은 레코드, 같은 본번(468, 468-1) + 같은 경지구분 (SAMPL-1-178)
      *  - 같은 「한 시료 묶음」(sampleBundleId) + 같은 경지구분 (SAMPL-1-200). groupId는 보지 않는다.
-     * 화면에 없는 행(토양 목록에서 일부만 골라 연 경우)에도 복사한다.
+     * 화면에 없는 행(토양 목록에서 일부만 골라 연 경우)에는 같은 묶음에만 복사한다 —
+     * 동명이번호를 목록에서 골라 구분했는데 본번만 같은 다른 접수에 쓰면 안 된다.
      */
     siblingRowsOf(row) {
         if (!row) return [];
-        const rows = this.allRows || this.flatRows;
-        return rows.filter(r => r.key !== row.key && window.SampleBundle.isResultSibling(row.log, r.log));
+        const SB = window.SampleBundle;
+        const visible = new Set((this.flatRows || []).map(r => r.key));
+        const bundle = SB.bundleIdOf(row.log);
+        return (this.allRows || this.flatRows).filter(r => {
+            if (r.key === row.key || !SB.isResultSibling(row.log, r.log)) return false;
+            return visible.has(r.key) || r.log === row.log || (bundle !== '' && SB.bundleIdOf(r.log) === bundle);
+        });
     }
 
     syncToSiblings(key, field, value) {
@@ -1000,6 +1006,7 @@ class HeuktoramManager {
      * 묶음 안의 빈 칸을 묶음 값으로 채운다 (SAMPL-1-200).
      * 결과를 입력한 뒤 그룹 수정으로 묶음에 넣은 지번은 복사를 받은 적이 없어 비어 있다.
      * 값이 하나로 모이는 칸만 채우고, 서로 다른 값이 있는 칸은 건드리지 않고 알린다(덮어쓰지 않는다).
+     * 경지구분이 섞인 묶음은 아무것도 채우지 않고 field 'landClass1' 충돌로 알린다.
      * @returns {{filled: number, conflicts: Array<{label: string, field: string}>}}
      */
     reconcileBundleResults() {
@@ -1015,6 +1022,11 @@ class HeuktoramManager {
         });
         byBundle.forEach((bundleRows) => {
             const label = SB.labelOf([...new Set(bundleRows.map(r => r.log))]);
+            // 직접 입력과 같은 경계: 경지구분이 섞인 묶음은 손상된 자료로 보고 채우지 않는다
+            if (new Set(bundleRows.map(r => SB.landClassOf(r.log))).size > 1) {
+                out.conflicts.push({ label, field: 'landClass1' });
+                return;
+            }
             for (const field of this.resultFields) {
                 const values = new Set();
                 bundleRows.forEach(r => {

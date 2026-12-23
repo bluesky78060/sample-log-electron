@@ -120,7 +120,8 @@
     /**
      * 검정결과를 함께 쓰는 레코드인가 (흙토람 결과 복사·가져오기·빈칸 채우기 공통 판정).
      *  1) 같은 레코드
-     *  2) 같은 본번(5, 5-1) + 같은 경지구분 — 작물 분할·하위필지 (기존 규칙, SAMPL-1-178)
+     *  2) 같은 본번(5, 5-1) + 같은 경지구분 — 작물 분할·하위필지 (기존 규칙, SAMPL-1-178).
+     *     단 둘 다 묶음이 있는데 서로 다르면 동명이번호의 다른 시료다
      *  3) 같은 묶음 id + 같은 경지구분 — SAMPL-1-200
      * ⚠️ groupId는 보지 않는다.
      * @param {any} a @param {any} b
@@ -129,11 +130,13 @@
         if (!a || !b) return false;
         if (a.id != null && a.id === b.id) return true;
         if (landClassOf(a) !== landClassOf(b)) return false;
+        const bundleA = bundleIdOf(a);
+        const bundleB = bundleIdOf(b);
+        if (bundleA !== '' && bundleB !== '' && bundleA !== bundleB) return false;
         const baseA = String(a.receptionNumber || '').replace(/-\d+$/, '');
         const baseB = String(b.receptionNumber || '').replace(/-\d+$/, '');
         if (baseA && baseA === baseB) return true;
-        const bundleA = bundleIdOf(a);
-        return bundleA !== '' && bundleA === bundleIdOf(b);
+        return bundleA !== '' && bundleA === bundleB;
     }
 
     // ── 접수 폼 ──────────────────────────────────────────────
@@ -199,7 +202,7 @@
 
     const api = {
         bundleIdOf, compareReceptionNumbers, membersOf, representativeOf, baseNumbersOf,
-        labelOf, indexBundles, isTrivial, isResultSibling,
+        landClassOf, labelOf, indexBundles, isTrivial, isResultSibling,
         singletonBundles, resolveBundleIds, restoreBundleNos
     };
     window.SampleBundle = api;

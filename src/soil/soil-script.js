@@ -776,7 +776,7 @@ class SoilSampleManager extends window.BaseSampleManager {
         const isRep = String(SB.representativeOf(members)?.id) === String(targetLog.id);
         const nextRep = SB.representativeOf(rest);
         const repNote = isRep && nextRep
-            ? `\n⚠️ 대표번호 ${targetLog.receptionNumber}를 지우면 ${nextRep.receptionNumber}번이 대표가 됩니다.`
+            ? `\n⚠️ ${targetLog.receptionNumber}번은 이 묶음의 대표번호입니다. 지우면 ${nextRep.receptionNumber}번이 대표가 됩니다.`
             : '';
         const dissolveNote = SB.isTrivial(rest)
             ? '\n남는 번호가 하나뿐이라 묶음이 풀립니다.'
@@ -2470,10 +2470,17 @@ class SoilSampleManager extends window.BaseSampleManager {
             //    이 필드들은 폼에 입력란이 없어 담당자가 화면에서 틀린 것을 볼 수 없다
             //    (적대적 검증 실측). 유실보다 오귀속이 나쁘다.
             // 되살린 묶음 번호는 예전 id를 잇고, 새 묶음만 새 id를 받는다
-            // 필지가 1개로 합쳐진 그룹(5, 5-1)은 묶음을 고를 수 없다 — 기존 값을 그대로 둔다(undefined)
+            // 지번이 1개만 남으면 묶음을 고를 수 없고 묶음 구실도 못 한다 — ''로 풀어 클라우드의 옛 id도 지운다.
+            // 단 이 접수 밖에도 같은 묶음 id가 있으면(가져오기·옛 자료) 이 접수가 묶음 전체가 아니므로 잇는다(undefined).
+            const SB = window.SampleBundle;
+            const inGroup = new Set(oldGroupLogs.map(l => String(l.id)));
+            const bundleReachesOutside = oldGroupLogs.some(l => {
+                const b = SB.bundleIdOf(l);
+                return b !== '' && this.sampleLogs.some(o => SB.bundleIdOf(o) === b && !inGroup.has(String(o.id)));
+            });
             const bundleIds = this.isBundleSelectable()
-                ? window.SampleBundle.resolveBundleIds(bundleNos, this.editingBundleIdsByNo, () => crypto.randomUUID())
-                : validParcels.map(() => undefined);
+                ? SB.resolveBundleIds(bundleNos, this.editingBundleIdsByNo, () => crypto.randomUUID())
+                : validParcels.map(() => (bundleReachesOutside ? undefined : ''));
             const posKey = (parcelNo, cropNo) => `${parcelNo}:${cropNo}`;
             const byPos = new Map();
             oldGroupLogs.forEach(l => {

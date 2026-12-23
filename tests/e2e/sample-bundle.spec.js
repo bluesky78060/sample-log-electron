@@ -158,6 +158,23 @@ test.describe('그룹 수정 — 묶음 복원·변경 (SAMPL-1-200)', () => {
             .toBe('B1,B1,B2,B2');
     });
 
+    test('지번을 하나만 남기고 저장하면 묶음이 풀린다 (화면과 저장값 일치)', async ({ page }) => {
+        page.on('dialog', (d) => d.accept());
+        await openSoil(page, [
+            seedRec('a', '5', { sampleBundleId: 'B', parcelIndex: 1, totalParcels: 2 }),
+            seedRec('b', '6', { sampleBundleId: 'B', parcelIndex: 2, totalParcels: 2 }),
+        ]);
+        await page.click('.nav-btn[data-view="list"]');
+        await page.locator('#logTableBody .btn-edit').first().click();
+        await page.waitForSelector('.parcel-card', { state: 'visible' });
+        await page.locator('.btn-remove-parcel').nth(1).click();
+        await expect(page.locator('#sampleBundleBox')).toBeHidden();
+        expect(await page.evaluate(() => /** @type {any} */ (window).soilManager.bundleMode)).toBe('separate');
+        await page.click('#navSubmitBtn');
+        await expect.poll(async () => (await savedLogs(page)).map((l) => `${l.id}:${l.has}:${l.b}`).join(','), { timeout: 15000 })
+            .toBe('a:true:');
+    });
+
     test('「지번마다 다른 시료」로 바꿔 저장하면 묶음이 모두 풀린다(빈 값)', async ({ page }) => {
         page.on('dialog', (d) => d.accept());
         await openSoil(page, seed());
@@ -197,7 +214,7 @@ test.describe('목록 — 완료·삭제 (SAMPL-1-200)', () => {
         await page.locator('#logTableBody tr[data-id="a"] .btn-delete').click();
         await expect.poll(async () => (await savedLogs(page)).length).toBe(4);
         expect(messages[0]).toContain('묶음 5~7 전체 삭제');
-        expect(messages[1]).toContain('6번이 대표가 됩니다');
+        expect(messages[1]).toContain('5번은 이 묶음의 대표번호입니다. 지우면 6번이 대표가 됩니다');
         const logs = await savedLogs(page);
         expect(logs.map((l) => `${l.rn}:${l.b}`)).toEqual(['6:B1', '7:B1', '8:B2', '9:B2']);
     });
@@ -311,5 +328,46 @@ test.describe('흙토람 결과 입력 — 실제 화면에서 묶음 복사 (SA
             return m.allRows.map((r) => `${r.log.receptionNumber}:${(m.testResults[r.key] || {}).pH || ''}`);
         });
         expect(ph).toEqual(['5:6.2', '6:6.2', '7:', '8:', '9:']);
+    });
+});
+
+test.describe('흙토람 — 리뷰 재현 (SAMPL-1-200 MAJOR 1·2)', () => {
+    /** @param {import('@playwright/test').Page} page @param {Array<Object>} logs @param {Object} results @param {Array<string>|null} selected */
+    async function openHeuktoram(page, logs, results, selected) {
+        await openSoil(page, logs);
+        await page.evaluate(({ y, r, sel }) => {
+            localStorage.setItem(`soilTestResults_${y}`, JSON.stringify(r));
+            localStorage.setItem('heuktoram_year', String(y));
+            if (sel) localStorage.setItem('heuktoram_selected_ids', JSON.stringify(sel));
+        }, { y: YEAR, r: results, sel: selected });
+        await page.goto('/heuktoram/');
+        await page.waitForFunction(() => !!(/** @type {any} */ (window).heuktoramManager?.flatRows?.length), { timeout: 15000 });
+    }
+    const stored = (page) => page.evaluate((y) => JSON.parse(localStorage.getItem(`soilTestResults_${y}`) || '{}'), YEAR);
+
+    test('a만 골라 연 화면에서 입력해도 고르지 않은 동명이번호(다른 묶음)는 그대로다', async ({ page }) => {
+        await openHeuktoram(page, [
+            seedRec('a', '5', { groupId: 'G1', sampleBundleId: 'B1' }), seedRec('b', '6', { groupId: 'G1', sampleBundleId: 'B1' }),
+            seedRec('x', '5', { groupId: 'G2', sampleBundleId: 'B2' }), seedRec('y', '9', { groupId: 'G2', sampleBundleId: 'B2' }),
+        ], { x_0_c0: { pH: '7.5' }, y_0_c0: { pH: '7.5' } }, ['a']);
+        await expect(page.locator('#tableBody tr')).toHaveCount(1);
+        const cell = page.locator('#tableBody tr').first().locator('[data-field="pH"]');
+        await cell.click();
+        await cell.fill('5.5');
+        await cell.press('Tab');
+        await expect.poll(async () => (await stored(page)).b_0_c0?.pH).toBe('5.5');
+        const r = await stored(page);
+        expect([r.a_0_c0?.pH, r.b_0_c0?.pH, r.x_0_c0?.pH, r.y_0_c0?.pH], JSON.stringify(r)).toEqual(['5.5', '5.5', '7.5', '7.5']);
+    });
+
+    test('경지구분이 섞인 같은 묶음 id는 열기만 해서 채우지 않고 알린다', async ({ page }) => {
+        await openHeuktoram(page, [
+            seedRec('a', '5', { sampleBundleId: 'B' }),
+            seedRec('b', '6', { sampleBundleId: 'B', landClass1: '공익직불제' }),
+        ], { a_0_c0: { pH: '6.2' } }, null);
+        await expect(page.locator('.toast', { hasText: '경지구분' }).first()).toBeVisible();
+        const r = await stored(page);
+        expect(r.b_0_c0?.pH, JSON.stringify(r)).toBeUndefined();
+        expect(await page.evaluate(() => /** @type {any} */ (window).heuktoramManager.testResults.b_0_c0?.pH)).toBeUndefined();
     });
 });

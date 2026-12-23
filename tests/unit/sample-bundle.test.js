@@ -98,6 +98,9 @@ describe('SampleBundle.isResultSibling — 결과를 함께 쓰는 레코드', (
     it('기존 규칙 유지: 같은 본번(5, 5-1)은 묶음이 없어도 함께', () => {
         expect(SB.isResultSibling(rec('a', '5'), rec('b', '5-1'))).toBe(true)
     })
+    it('🚨 음성: 본번이 같아도 서로 다른 묶음(동명이번호 접수)은 함께가 아니다', () => {
+        expect(SB.isResultSibling(rec('a', '5', { sampleBundleId: 'B1' }), rec('x', '5', { sampleBundleId: 'B2' }))).toBe(false)
+    })
 })
 
 describe('ReceptionGroup — 완료를 묶음 단위로', () => {
@@ -179,6 +182,26 @@ describe('흙토람 결과 복사 (실제 HeuktoramManager.syncToSiblings)', () 
         m.handleCellEdit(keyOf(m, 'b'), 'pH', '6.0')
         expect(m.testResults[keyOf(m, 'a')]?.pH).toBe('6.0')
     })
+    it('🚨 음성: 고르지 않은 다른 접수의 동명이번호(다른 묶음)에는 복사되지 않는다', () => {
+        const m = manager([
+            rec('a', '5', { groupId: 'G1', sampleBundleId: 'B1' }), rec('b', '6', { groupId: 'G1', sampleBundleId: 'B1' }),
+            rec('x', '5', { groupId: 'G2', sampleBundleId: 'B2' }), rec('y', '9', { groupId: 'G2', sampleBundleId: 'B2' })],
+        new Set(['a']))
+        m.testResults[keyOf(m, 'x')] = { pH: '7.5' }
+        m.testResults[keyOf(m, 'y')] = { pH: '7.5' }
+        m.handleCellEdit(keyOf(m, 'a'), 'pH', '5.5')
+        expect(['a', 'b', 'x', 'y'].map(id => m.testResults[keyOf(m, id)]?.pH)).toEqual(['5.5', '5.5', '7.5', '7.5'])
+    })
+    it('🚨 음성: 화면 밖 행에는 본번이 같다는 이유만으로 복사하지 않는다 (묶음 없는 동명이번호)', () => {
+        const m = manager([rec('a', '5', { groupId: 'G1' }), rec('x', '5', { groupId: 'G2' })], new Set(['a']))
+        m.handleCellEdit(keyOf(m, 'a'), 'pH', '5.5')
+        expect(m.testResults[keyOf(m, 'x')]?.pH).toBeUndefined()
+    })
+    it('화면에 함께 있는 5·5-1은 지금처럼 함께 복사된다 (회귀)', () => {
+        const m = manager([rec('a', '5'), rec('b', '5-1')], new Set(['a', 'b']))
+        m.handleCellEdit(keyOf(m, 'a'), 'pH', '6.6')
+        expect(m.testResults[keyOf(m, 'b')]?.pH).toBe('6.6')
+    })
     it('값을 지우면 묶음 전체에서 지워진다', () => {
         const m = manager([rec('a', '5', { sampleBundleId: 'B1' }), rec('b', '6', { sampleBundleId: 'B1' })])
         m.handleCellEdit(keyOf(m, 'a'), 'pH', '6.2')
@@ -207,6 +230,14 @@ describe('흙토람 결과 복사 (실제 HeuktoramManager.syncToSiblings)', () 
             expect(m.testResults[keyOf(m, 'b')].organicMatter).toBe('25') // 덮지 않는다
             expect(m.testResults[keyOf(m, 'c')]?.organicMatter).toBeUndefined()
             expect(out.conflicts).toEqual([{ label: '5~7', field: 'organicMatter' }])
+        })
+        it('🚨 음성: 같은 묶음 id라도 경지구분이 다르면 채우지 않고 충돌로 알린다', () => {
+            const m = manager([rec('a', '5', { sampleBundleId: 'B' }), rec('b', '6', { sampleBundleId: 'B', landClass1: '공익직불제' })])
+            m.testResults[keyOf(m, 'a')] = { pH: '6.2' }
+            const out = m.reconcileBundleResults()
+            expect(m.testResults[keyOf(m, 'b')]?.pH).toBeUndefined()
+            expect(out.filled).toBe(0)
+            expect(out.conflicts.length).toBeGreaterThan(0)
         })
         it('🚨 음성: groupId만 같은 레코드는 채우지 않는다', () => {
             const m = manager([rec('a', '5'), rec('b', '6')])
