@@ -175,6 +175,41 @@ test.describe('그룹 수정 — 묶음 복원·변경 (SAMPL-1-200)', () => {
             .toBe('a:true:');
     });
 
+    test('지운 묶음만 접수 밖으로 이어져도, 남은 지번의 묶음은 풀린다', async ({ page }) => {
+        page.on('dialog', (d) => d.accept());
+        await openSoil(page, [
+            seedRec('a', '5', { sampleBundleId: 'A', parcelIndex: 1, totalParcels: 4 }),
+            seedRec('b', '6', { sampleBundleId: 'A', parcelIndex: 2, totalParcels: 4 }),
+            seedRec('c', '7', { sampleBundleId: 'B', parcelIndex: 3, totalParcels: 4 }),
+            seedRec('d', '8', { sampleBundleId: 'B', parcelIndex: 4, totalParcels: 4 }),
+            seedRec('x', '20', { groupId: 'G-OTHER', sampleBundleId: 'B' }),
+        ]);
+        await page.click('.nav-btn[data-view="list"]');
+        await page.locator('#logTableBody tr[data-id="a"] .btn-edit').click();
+        await page.waitForSelector('.parcel-card', { state: 'visible' });
+        for (let i = 0; i < 3; i++) await page.locator('.btn-remove-parcel').nth(1).click();
+        await expect(page.locator('.parcel-card')).toHaveCount(1);
+        await page.click('#navSubmitBtn');
+        await expect.poll(async () => (await savedLogs(page)).map((l) => `${l.id}:${l.b}`).join(','), { timeout: 15000 })
+            .toBe('a:,x:B');
+    });
+
+    test('남은 지번의 묶음이 접수 밖으로 이어지면 그 id는 잇는다', async ({ page }) => {
+        page.on('dialog', (d) => d.accept());
+        await openSoil(page, [
+            seedRec('a', '5', { sampleBundleId: 'A', parcelIndex: 1, totalParcels: 2 }),
+            seedRec('b', '6', { sampleBundleId: 'A', parcelIndex: 2, totalParcels: 2 }),
+            seedRec('y', '20', { groupId: 'G-OTHER', sampleBundleId: 'A' }),
+        ]);
+        await page.click('.nav-btn[data-view="list"]');
+        await page.locator('#logTableBody tr[data-id="a"] .btn-edit').click();
+        await page.waitForSelector('.parcel-card', { state: 'visible' });
+        await page.locator('.btn-remove-parcel').nth(1).click();
+        await page.click('#navSubmitBtn');
+        await expect.poll(async () => (await savedLogs(page)).map((l) => `${l.id}:${l.b}`).join(','), { timeout: 15000 })
+            .toBe('a:A,y:A');
+    });
+
     test('「지번마다 다른 시료」로 바꿔 저장하면 묶음이 모두 풀린다(빈 값)', async ({ page }) => {
         page.on('dialog', (d) => d.accept());
         await openSoil(page, seed());

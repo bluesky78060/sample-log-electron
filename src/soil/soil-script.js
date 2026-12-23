@@ -2470,17 +2470,19 @@ class SoilSampleManager extends window.BaseSampleManager {
             //    이 필드들은 폼에 입력란이 없어 담당자가 화면에서 틀린 것을 볼 수 없다
             //    (적대적 검증 실측). 유실보다 오귀속이 나쁘다.
             // 되살린 묶음 번호는 예전 id를 잇고, 새 묶음만 새 id를 받는다
-            // 지번이 1개만 남으면 묶음을 고를 수 없고 묶음 구실도 못 한다 — ''로 풀어 클라우드의 옛 id도 지운다.
-            // 단 이 접수 밖에도 같은 묶음 id가 있으면(가져오기·옛 자료) 이 접수가 묶음 전체가 아니므로 잇는다(undefined).
+            // 지번이 1개만 남으면 묶음을 고를 수 없고 묶음 구실도 못 한다 — 남은 레코드가 이은 id를
+            // 아래에서 ''로 풀어 클라우드의 옛 id도 지운다. 단 그 id가 이 접수 밖에도 있으면
+            // (가져오기·옛 자료) 이 접수가 묶음 전체가 아니므로 잇는다. 판단은 id마다 따로 한다.
             const SB = window.SampleBundle;
+            const bundleSelectable = this.isBundleSelectable();
             const inGroup = new Set(oldGroupLogs.map(l => String(l.id)));
-            const bundleReachesOutside = oldGroupLogs.some(l => {
-                const b = SB.bundleIdOf(l);
-                return b !== '' && this.sampleLogs.some(o => SB.bundleIdOf(o) === b && !inGroup.has(String(o.id)));
-            });
-            const bundleIds = this.isBundleSelectable()
+            const outsideBundles = new Set(this.sampleLogs
+                .filter(o => !inGroup.has(String(o.id)))
+                .map(o => SB.bundleIdOf(o))
+                .filter(Boolean));
+            const bundleIds = bundleSelectable
                 ? SB.resolveBundleIds(bundleNos, this.editingBundleIdsByNo, () => crypto.randomUUID())
-                : validParcels.map(() => (bundleReachesOutside ? undefined : ''));
+                : validParcels.map(() => undefined);
             const posKey = (parcelNo, cropNo) => `${parcelNo}:${cropNo}`;
             const byPos = new Map();
             oldGroupLogs.forEach(l => {
@@ -2572,6 +2574,7 @@ class SoilSampleManager extends window.BaseSampleManager {
 
             newLogs.forEach(log => {
                 delete log.addressVerified; // 주소 편집 시 검증 초기화
+                if (!bundleSelectable && !outsideBundles.has(SB.bundleIdOf(log))) log.sampleBundleId = '';
             });
             const newIds = new Set(newLogs.map(l => l.id));
             const removedIds = oldGroupLogs.filter(l => !newIds.has(l.id)).map(l => l.id);
