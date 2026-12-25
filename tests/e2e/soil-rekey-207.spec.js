@@ -357,4 +357,40 @@ test.describe('실패한 저장과 결과 이동 (SAMPL-1-207 리뷰 MAJOR)', ()
         expect(st.idb.s_0_c0?.pH, JSON.stringify(st.idb)).toBe('6.0');
         expect(st.idb.s_0_c1?.pH, JSON.stringify(st.idb)).toBe('7.0');
     });
+
+    test('마지막 결과를 지운 연도도 다시 이관하지 않는다 — 옛 백업이 다른 작물에 붙지 않는다', async ({ page, context }) => {
+        await context.addInitScript(() => {
+            const real = Storage.prototype.setItem;
+            Storage.prototype.setItem = function (k, v) {
+                if (k === 'analysis_db_migrated_v1') throw new Error('synthetic quota');
+                return real.call(this, k, v);
+            };
+        });
+        await seed(page, [rec('s', '7', ['고추', '배추'])], { s_0_c0: { pH: '5.0' } });   // 고추만 결과가 있다
+        await openEdit(page);                       // 확인창(결과 삭제)은 받아들인다
+        await page.evaluate(async () => {
+            const W = /** @type {any} */ (window);
+            await W.AnalysisDB.init();
+            const set = Storage.prototype.setItem, rm = Storage.prototype.removeItem;
+            Storage.prototype.setItem = function (k, v) {
+                if (String(k).startsWith('soilTestResults_')) throw new Error('synthetic quota');
+                return set.call(this, k, v);
+            };
+            Storage.prototype.removeItem = function (k) {
+                if (String(k).startsWith('soilTestResults_')) throw new Error('synthetic denied');
+                return rm.call(this, k);
+            };
+        });
+        await removeCrop(page, 0);                  // 고추 삭제 → 배추 c1→c0, 그 해 결과 0건
+        await save(page);
+        await page.waitForTimeout(500);
+        const before = await stores(page);
+        expect(before.idb, JSON.stringify(before.idb)).toEqual({});
+        expect(before.ls.s_0_c0?.pH, '전제: 백업에는 고추의 옛 결과가 남는다').toBe('5.0');
+        const h = await openHeuktoram(context);
+        const view = await h.evaluate(() => /** @type {any} */ (window).heuktoramManager.testResults.s_0_c0?.pH);
+        expect(view, '🚨 고추의 옛 결과가 배추 행에 보인다').toBeUndefined();
+        const st = await stores(h);
+        expect(st.idb, JSON.stringify(st.idb)).toEqual({});
+    });
 });
