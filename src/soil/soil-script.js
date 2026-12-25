@@ -510,6 +510,7 @@ class SoilSampleManager extends window.BaseSampleManager {
 
             // 폼 리셋 시 필지도 초기화
             this.form.addEventListener('reset', () => {
+                this.bumpFormSession();   // 상단 초기화처럼 resetForm 을 거치지 않는 reset 도 기다리던 저장을 멈춘다
                 setTimeout(() => {
                     this.resetBundleState();
                     this.parcels = [];

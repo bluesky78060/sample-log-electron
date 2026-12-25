@@ -823,6 +823,30 @@ test.describe('테스트 봇 지적 (PR #66 7bc5e4b)', () => {
         expect(await page.evaluate(() => /** @type {any} */ (window).soilManager.editingId)).toBe('s');   // 다시 연 수정 화면이 닫히지 않았다
     });
 
+    for (const wait of ['readResults', 'cloud']) {
+        test(`저장이 기다리는 동안(${wait}) 상단 초기화로 화면을 버리면 이전 저장은 멈춘다 (재리뷰 MAJOR)`, async ({ page }) => {
+            await open(page, [rec('s', '7')], results('s'));
+            await page.evaluate((w) => {
+                const W = /** @type {any} */ (window);
+                const hold = (/** @type {any} */ obj, /** @type {string} */ name) => {
+                    const real = obj[name].bind(obj);
+                    obj[name] = async (/** @type {any[]} */ ...a) => { await new Promise((r) => { W.__release = r; }); return real(...a); };
+                };
+                if (w === 'cloud') hold(W.soilManager, 'fetchCloudReceptionRecords');
+                else hold(W.SoilResultRekey, 'readResults');
+            }, wait);
+            await removeCrop(page, 0);
+            await page.click('#navSubmitBtn');
+            await page.waitForFunction(() => typeof /** @type {any} */ (window).__release === 'function');
+            await page.click('#navResetBtn');
+            await page.evaluate(() => /** @type {any} */ (window).__release());
+            await page.waitForTimeout(800);
+            const logs = await page.evaluate((y) => JSON.parse(localStorage.getItem(`soilSampleLogs_${y}`) || '[]'), YEAR);
+            expect(logs[0].parcels[0].crops.map((/** @type {any} */ c) => c.name)).toEqual(['고추', '배추']);
+            expect((await stores(page)).ls.s_0_c0?.pH).toBe('1.1');
+        });
+    }
+
     test('이전 저장이 끝나기 전에 다시 연 화면에서 저장하면 알리고, 이전 저장이 멈춘 뒤에는 저장된다 (soil 재리뷰 1)', async ({ page }) => {
         await open(page, [rec('s', '7')], results('s'));
         await page.evaluate(() => {
