@@ -152,6 +152,21 @@ for (const t of TYPES) {
             expect(await page.evaluate((m) => /** @type {any} */ (window)[m].selectedYear, t.mgr)).toBe(String(YEAR - 1))
         })
 
+        test('목록의 삭제 확인에서 취소하면 단건·그룹 모두 지우지 않는다 (SAMPL-1-207 C)', async ({ page }) => {
+            await seedAndEdit(page, t, { copies: 3, group: t.key === 'water' || t.key === 'pesticide' })
+            const before = (await stored(page, t)).map(r => String(r.id)).sort()
+            page.removeAllListeners('dialog')
+            const asked = []
+            page.on('dialog', d => { asked.push(d.message()); return d.dismiss() })
+            await page.click('.nav-btn[data-view="list"]')
+            for (const name of ['무관농가', '합성농가']) {
+                await page.locator('#logTableBody tr', { hasText: name }).first().locator('.btn-delete').click()
+                await page.waitForTimeout(300)
+            }
+            expect(asked.length).toBeGreaterThanOrEqual(2)
+            expect((await stored(page, t)).map(r => String(r.id)).sort()).toEqual(before)
+        })
+
         test('「초기화」 뒤에는 수정 모드와 「수정 완료」 버튼이 남지 않는다', async ({ page }) => {
             await seedAndEdit(page, t, { copies: 1 })
             await page.click('#navResetBtn')
