@@ -1526,13 +1526,33 @@ class BaseSampleManager {
     captureSaveSnapshot(mode, oldMembers = [], editId = null, groupId = null) {
         const memberPrints = {};
         for (const m of oldMembers) memberPrints[String(m.id)] = JSON.stringify(m);
+        const memberIds = oldMembers.map(m => String(m.id)).sort();
         return {
             year: String(this.selectedYear), mode,
             editId: editId === null || editId === undefined ? null : String(editId),
             groupId: groupId || null,
-            memberIds: oldMembers.map(m => String(m.id)).sort(),
-            memberPrints
+            memberIds,
+            memberPrints,
+            storedPrints: this.guardStoredTargets && mode !== 'new' ? this.storedTargetPrints(memberIds, groupId || null) : null
         };
+    }
+
+    /**
+     * 저장소(localStorage)에 있는 대상 레코드의 지문. 다른 창은 메모리 목록에 보이지 않는다 —
+     * 그 창이 기다리는 동안 같은 접수를 저장했는지는 저장소로만 안다. 못 읽으면 null(검사하지 않는다).
+     * @param {Array<string>} ids @param {string|null} groupId
+     */
+    storedTargetPrints(ids, groupId) {
+        try {
+            const list = JSON.parse(localStorage.getItem(this.getStorageKey(this.selectedYear)) || '[]');
+            if (!Array.isArray(list)) return null;
+            const byId = new Map(list.filter(Boolean).map(l => [String(l.id), l]));
+            const prints = Object.fromEntries([...ids].sort().map(id => [id, byId.has(id) ? JSON.stringify(byId.get(id)) : null]));
+            const group = groupId ? list.filter(l => l && l.groupId === groupId).map(l => String(l.id)).sort() : [];
+            return { prints, group };
+        } catch {
+            return null;
+        }
     }
 
     /**
@@ -1552,6 +1572,10 @@ class BaseSampleManager {
         if (snap.groupId) {
             const now = this.sampleLogs.filter(l => l.groupId === snap.groupId).map(l => String(l.id)).sort();
             if (JSON.stringify(now) !== JSON.stringify(snap.memberIds)) return { ok: false, reason: 'target-changed' };
+        }
+        if (snap.storedPrints) {
+            const now = this.storedTargetPrints(snap.memberIds, snap.groupId);
+            if (now && JSON.stringify(now) !== JSON.stringify(snap.storedPrints)) return { ok: false, reason: 'target-changed' };
         }
         return { ok: true };
     }

@@ -1,0 +1,113 @@
+// @ts-check
+// SAMPL-1-207: PR #66 재리뷰 MAJOR 5건 재현 — 결과 이동이 두 창·대기 중 저장·저장 실패와 겹칠 때.
+// ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저. 합성 자료만 쓴다.
+const { test, expect } = require('@playwright/test');
+
+const YEAR = new Date().getFullYear();
+const RESULTS_KEY = `soilTestResults_${YEAR}`;
+
+/** 한 필지에 작물 crops (하위 지번 없음) */
+function rec(id, rn, crops) {
+    return {
+        id, receptionNumber: rn, date: `${YEAR}-03-01`, name: '이동시험', phoneNumber: '010-0000-2070',
+        address: '경북 봉화군 봉화읍 내성리', landClass1: '농가의뢰', receptionMethod: '직접',
+        subCategory: '밭', purpose: '일반재배', note: '', groupId: `G-${id}`, sampleBundleId: '',
+        parcelIndex: 1, totalParcels: 1, isComplete: false, mailDate: '',
+        createdAt: `${YEAR}-03-01T00:00:00.000Z`, updatedAt: `${YEAR}-03-01T00:00:00.000Z`,
+        parcels: [{ id: `z-${id}`, lotAddress: '내성리 100', isMountain: false, subLots: [],
+            crops: crops.map(name => ({ name, area: '10', unit: 'm2' })), category: '밭', purpose: '일반재배', note: '' }],
+        lotAddress: '내성리 100', area: String(10 * crops.length), cropsDisplay: crops.join(', ')
+    };
+}
+
+/** @param {import('@playwright/test').Page} page */
+async function seed(page, logs, res) {
+    await page.goto('/soil/');
+    await page.evaluate(({ y, logs, res, rk }) => {
+        localStorage.clear();
+        localStorage.setItem(`soilSampleLogs_${y}`, JSON.stringify(logs));
+        localStorage.setItem(rk, JSON.stringify(res));
+    }, { y: YEAR, logs, res, rk: RESULTS_KEY });
+}
+
+/** 토양 화면에서 첫 접수의 수정 화면을 연다 (dialogs 에 확인창 문구를 모은다) @param {import('@playwright/test').Page} page */
+async function openEdit(page, /** @type {string[]} */ dialogs = [], answer = (/** @type {string} */ _msg) => true) {
+    page.on('dialog', (d) => { dialogs.push(d.message()); return answer(d.message()) ? d.accept() : d.dismiss(); });
+    await page.goto('/soil/');
+    await page.waitForFunction(() => !!(/** @type {any} */ (window).soilManager), null, { timeout: 15000 });
+    await page.evaluate(() => {
+        const W = /** @type {any} */ (window);
+        W.soilManager.firebaseDeleteRecords = () => {};
+        W.soilManager.firebaseSaveRecords = () => {};
+    });
+    await page.click('.nav-btn[data-view="list"]');
+    await page.locator('#logTableBody .btn-edit').first().click();
+    await page.waitForSelector('.parcel-card', { state: 'visible' });
+}
+
+async function removeCrop(page, i) {
+    await page.locator('.btn-add-crop-compact').first().click();
+    await page.waitForSelector('#cropAreaModal:not(.hidden)');
+    await page.locator('#cropAreaModal .btn-remove-row').nth(i).click();
+    await page.click('#confirmCropAreaBtn');
+    await page.waitForSelector('#cropAreaModal.hidden', { state: 'attached' });
+}
+
+async function save(page) {
+    await page.click('#navSubmitBtn');
+    await page.waitForSelector('#listView.active', { timeout: 15000 });
+}
+
+/** 농가 선택을 붙잡는다 — window.__releaseFarmer() 로 푼다 */
+async function holdFarmer(page) {
+    await page.evaluate(() => {
+        const W = /** @type {any} */ (window);
+        const m = W.soilManager;
+        const real = m.linkFarmerRecordsInteractive.bind(m);
+        m.linkFarmerRecordsInteractive = async (/** @type {any[]} */ ...a) => {
+            await new Promise((r) => { W.__releaseFarmer = r; });
+            return real(...a);
+        };
+    });
+}
+
+async function stores(page) {
+    return page.evaluate(async (rk) => {
+        const W = /** @type {any} */ (window);
+        await W.AnalysisDB.init();
+        return { idb: await W.AnalysisDB.getMap('soil', rk.split('_')[1]), ls: JSON.parse(localStorage.getItem(rk) || '{}') };
+    }, RESULTS_KEY);
+}
+
+const storedCrops = (page) => page.evaluate((y) =>
+    JSON.parse(localStorage.getItem(`soilSampleLogs_${y}`) || '[]')[0].parcels[0].crops.map((/** @type {any} */ c) => c.name), YEAR);
+
+async function openHeuktoram(context) {
+    const h = await context.newPage();
+    await h.goto('/heuktoram/');
+    await h.waitForFunction(() => !!(/** @type {any} */ (window).heuktoramManager?.allRows?.length), null, { timeout: 15000 });
+    return h;
+}
+
+test.describe('PR #66 재리뷰 MAJOR (SAMPL-1-207)', () => {
+    test('1) 두 창에서 같은 수정을 저장해도 먼저 옮긴 결과를 지우지 않는다', async ({ page, context }) => {
+        await seed(page, [rec('s', '7', ['고추', '배추'])], { s_0_c0: { pH: '1.1' }, s_0_c1: { pH: '2.2' } });
+        await openEdit(page);
+        const b = await context.newPage();
+        await openEdit(b);
+        await holdFarmer(page);
+        await removeCrop(page, 0);                  // 창 A: 고추 삭제 — 농가 선택에서 기다린다
+        await page.click('#navSubmitBtn');
+        await page.waitForFunction(() => typeof /** @type {any} */ (window).__releaseFarmer === 'function');
+        await removeCrop(b, 0);                     // 창 B: 같은 수정을 끝까지 저장
+        await save(b);
+        await expect.poll(async () => (await stores(b)).idb.s_0_c0?.pH).toBe('2.2');
+        await page.evaluate(() => /** @type {any} */ (window).__releaseFarmer());
+        await expect(page.locator('body')).toContainText('다른 곳에서 이 접수가 바뀌었습니다', { timeout: 5000 });   // 저장소 대조가 멈춘다
+        await page.waitForTimeout(500);
+        const st = await stores(page);
+        expect(st.idb.s_0_c0?.pH, JSON.stringify(st.idb)).toBe('2.2');
+        expect(st.ls.s_0_c0?.pH, JSON.stringify(st.ls)).toBe('2.2');
+        expect(await storedCrops(page)).toEqual(['배추']);
+    });
+});

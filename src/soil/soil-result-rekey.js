@@ -498,12 +498,24 @@
     }
 
     /**
-     * 계획을 IndexedDB(건드리는 키만, 한 트랜잭션) → localStorage 순으로 적용한다.
+     * 계획을 세운 뒤 다른 창이 같은 레코드의 결과를 옮겼는가 (seenMoveIds = 계획 때 있던 기록).
+     * 그 창이 이미 옮긴 결과에 같은 이동을 또 하면 비워진 출발 칸으로 남은 결과를 지운다.
+     * @param {{before?: Record<string, string>, seenMoveIds?: Array<string>}} plan @param {string|number} year
+     */
+    function movedSincePlan(plan, year) {
+        if (!Array.isArray(plan.seenMoveIds)) return false;
+        const seen = new Set(plan.seenMoveIds);
+        const ids = Object.keys(plan.before || {});
+        return readMoves(year).some(e => !seen.has(e.id) && e.before && ids.some(id => Object.prototype.hasOwnProperty.call(e.before, id)));
+    }
+
+    /**
+     * 계획을 IndexedDB(건드리는 키만, 한 트랜잭션) → localStorage 순으로 적용한다. 창끼리 한 줄로 선다(withResultsLock).
      * 저장소마다 자기 출발 값을 옮기고, 그 키가 없을 때만 다른 저장소 값을 빌린다(한쪽에만 남은 결과도 따라간다).
      * localStorage는 쓰기 직전에 다시 읽는다 — 기다리는 동안 다른 창이 쓴 값을 옛 사본으로 지우지 않게.
      * IndexedDB가 실패하면 localStorage도 쓰지 않는다 — 두 저장소가 옛 키 그대로 남아 결과가 사라지지 않는다.
-     * @param {{moves: Array<[string, string]>, remove: Array<string>}} plan @param {string|number} year
-     * @returns {Promise<{ok: boolean, error?: any}>}
+     * @param {{moves: Array<[string, string]>, remove: Array<string>, seenMoveIds?: Array<string>}} plan @param {string|number} year
+     * @returns {Promise<{ok: boolean, error?: any, conflict?: boolean}>}
      */
     async function applyPlan(plan, year) {
         const keys = touchedKeys(plan);
@@ -523,24 +535,25 @@
             }
             return v;
         };
-        /** @type {Record<string, any>|null} IndexedDB가 트랜잭션 안에서 읽은 출발 값 */
-        let idbSeen = null;
-        let DB = null;
-        try {
-            DB = await openDB();
-            if (DB) {
-                await DB.updateKeys('soil', year, keys, (/** @type {Record<string, any>} */ partial) => {
-                    idbSeen = { ...partial };
-                    /** @type {Record<string, any>|null} */
-                    let ls = null;
-                    try { ls = readLS(year); } catch { /* 백업을 못 읽으면 IndexedDB 값만 */ }
-                    return applyToMap(partial, plan, sources(partial, ls));
-                });
+        return withResultsLock(async () => {
+            if (movedSincePlan(plan, year)) return { ok: false, conflict: true };
+            /** @type {Record<string, any>|null} IndexedDB가 트랜잭션 안에서 읽은 출발 값 */
+            let idbSeen = null;
+            let DB = null;
+            try {
+                DB = await openDB();
+                if (DB) {
+                    await DB.updateKeys('soil', year, keys, (/** @type {Record<string, any>} */ partial) => {
+                        idbSeen = { ...partial };
+                        /** @type {Record<string, any>|null} */
+                        let ls = null;
+                        try { ls = readLS(year); } catch { /* 백업을 못 읽으면 IndexedDB 값만 */ }
+                        return applyToMap(partial, plan, sources(partial, ls));
+                    });
+                }
+            } catch (error) {
+                return { ok: false, error };
             }
-        } catch (error) {
-            return { ok: false, error };
-        }
-        return withResultsLock(() => {
             try {
                 const ls = readLS(year);
                 if (ls != null) localStorage.setItem(lsKey(year), JSON.stringify(applyToMap(ls, plan, sources(ls, idbSeen))));

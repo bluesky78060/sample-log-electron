@@ -66,6 +66,8 @@ class SoilSampleManager extends window.BaseSampleManager {
         });
 
         // Soil-specific state
+        // 수정 저장은 검정결과를 옮긴다 — 다른 창이 그 사이 같은 접수를 저장했으면 같은 이동을 두 번 하지 않게 멈춘다 (SAMPL-1-207)
+        this.guardStoredTargets = true;
         this.parcels = [];
         this.parcelIdCounter = 0;
         this.resetBundleState();
@@ -2952,9 +2954,11 @@ class SoilSampleManager extends window.BaseSampleManager {
 
     async planResultRekey(oldLogs, newLogs) {
         const RK = window.SoilResultRekey;
+        const seenMoveIds = RK.readMoves(this.selectedYear).map(e => e.id);   // 이 뒤에 다른 창이 옮기면 applyPlan 이 멈춘다
         const { maps, complete } = await RK.readResults(this.selectedYear);
         const plan = RK.planRekey(oldLogs, newLogs, complete ? maps : null,
             { isSibling: (a, b) => window.SampleBundle.isResultSibling(a, b) });
+        plan.seenMoveIds = seenMoveIds;
         if (!complete) {
             (window.logger?.warn || console.warn)('[soil] 검정결과 저장소를 다 읽지 못했습니다 — 지워질 결과를 확인할 수 없습니다');
             plan.unknownRows = RK.unclaimedOldRows(oldLogs, plan);
@@ -2993,6 +2997,10 @@ class SoilSampleManager extends window.BaseSampleManager {
         if (!rekey || (!rekey.changed && !rekey.reshaped)) return;
         const r = await window.SoilResultRekey.applyPlan(rekey, this.selectedYear);
         if (r.ok) return;
+        if (r.conflict) {
+            this.showToast('다른 창에서 이 접수의 흙토람 검정결과를 먼저 옮겨, 이 창은 결과를 옮기지 않았습니다. 흙토람 화면에서 작물별 값을 확인하세요.', 'warning');
+            return;
+        }
         (window.logger?.error || console.error)('[soil] 검정결과 자리 옮기기 실패:', r.error);
         this.showToast('흙토람 검정결과를 새 자리로 옮기지 못했습니다. 결과는 예전 자리에 그대로 있으니 흙토람 화면에서 작물별 값을 확인하세요.', 'error');
     }

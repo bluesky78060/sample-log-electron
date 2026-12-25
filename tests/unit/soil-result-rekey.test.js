@@ -198,6 +198,29 @@ describe('applyPlan — 저장소 두 곳', () => {
     })
 })
 
+describe('applyPlan — 계획 뒤 다른 창이 같은 레코드를 옮겼으면 멈춘다 (SAMPL-1-207 MAJOR 1)', () => {
+    it('계획 때 없던 이동 기록이 같은 레코드를 건드렸으면 쓰지 않고 conflict', async () => {
+        const y = 2033
+        localStorage.setItem(`soilTestResults_${y}`, JSON.stringify({ s_0_c0: { pH: '2.2' } }))   // 다른 창이 이미 c1→c0
+        localStorage.setItem(`soilResultMoves_${y}`, JSON.stringify([{ id: 'other', moves: [['s_0_c1', 's_0_c0']], remove: ['s_0_c0'], before: { s: 'x' }, after: { s: 'y' } }]))
+        const plan = { moves: [['s_0_c1', 's_0_c0']], remove: ['s_0_c0'], before: { s: 'x' }, after: { s: 'y' }, seenMoveIds: [] }
+        const r = await RK.applyPlan(plan, y)
+        expect(r).toMatchObject({ ok: false, conflict: true })
+        expect(JSON.parse(localStorage.getItem(`soilTestResults_${y}`) || '{}')).toEqual({ s_0_c0: { pH: '2.2' } })
+        expect(RK.readMoves(y).map((/** @type {any} */ e) => e.id)).toEqual(['other'])
+    })
+    it('다른 레코드의 기록이나 계획 때 본 기록은 막지 않는다', async () => {
+        const y = 2034
+        localStorage.setItem(`soilTestResults_${y}`, JSON.stringify({ s_0_c0: { pH: '1.1' }, s_0_c1: { pH: '2.2' } }))
+        localStorage.setItem(`soilResultMoves_${y}`, JSON.stringify([
+            { id: 'seen', moves: [], remove: [], before: { s: 'w' }, after: { s: 'x' } },
+            { id: 'o', moves: [], remove: [], before: { o: 'a' }, after: { o: 'b' } }]))
+        const plan = { moves: [['s_0_c1', 's_0_c0']], remove: ['s_0_c0'], before: { s: 'x' }, after: { s: 'y' }, seenMoveIds: ['seen'] }
+        expect((await RK.applyPlan(plan, y)).ok).toBe(true)
+        expect(JSON.parse(localStorage.getItem(`soilTestResults_${y}`) || '{}')).toEqual({ s_0_c0: { pH: '2.2' } })
+    })
+})
+
 describe('planRekey — 저장소마다 잃는 결과를 본다 (독립 리뷰 MAJOR)', () => {
     it('IndexedDB 행이 비어 있어도 백업에 값이 있으면 지워질 결과로 알린다', () => {
         const oldL = log('s', { crops: [crop('고추'), crop('배추')], subLots: [] })
