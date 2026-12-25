@@ -598,9 +598,37 @@
         <!-- 타임라인 -->
         <div class="timeline">
 
-            <!-- v1.20.0 -->
+            <!-- v1.20.1 -->
             <div class="version-entry">
                 <div class="version-dot latest"></div>
+                <div class="version-card">
+                    <div class="version-card-header">
+                        <div>
+                            <div class="version-meta">
+                                <span class="version-number">v1.20.1</span>
+                                <span class="version-date">2026-12-25</span>
+                            </div>
+                            <div class="version-title">접수 수정 중 삭제·가져오기, 두 창 동시 수정, 저장 실패에서 검정결과가 사라지거나 다른 작물에 붙던 문제를 고쳤습니다</div>
+                        </div>
+                        <div class="badge-row">
+                            <span class="badge badge-latest">★ 최신</span>
+                            <span class="badge badge-fix">버그 수정</span>
+                        </div>
+                    </div>
+                    <ul class="change-list">
+                        <li><strong>수정하던 접수를 지우거나 불러온 자료가 바꾸면 수정을 취소합니다</strong> — 접수를 수정하는 도중 그 접수(그룹 수정이면 같은 그룹의 지번)를 지우거나 JSON 불러오기가 그 접수를 바꾸면 수정 상태를 풉니다. 전에는 저장할 때 지운 접수가 되살아나거나, 불러온 기록을 입력 중이던 값으로 덮었습니다. 수질·퇴비·중금속·잔류농약 화면도 같습니다. 토양 화면에서 그룹 삭제 확인창을 취소하면 아무것도 지우지 않습니다.</li>
+                        <li><strong>두 창에서 같은 토양 접수를 고쳐도 검정결과가 지워지지 않습니다</strong> — 다른 창에서 같은 접수를 먼저 저장했으면 늦게 저장하는 창은 저장하지 않고 창을 다시 열라고 알립니다. 흙토람 화면에서 결과를 입력하는 동안 토양 화면에서 작물을 지우거나 순서를 바꿔도, 입력한 값은 그 작물의 새 자리에 들어갑니다. 어느 작물인지 가릴 수 없으면 반영하지 않고 다시 입력하라고 알립니다.</li>
+                        <li><strong>저장이 실패해도 결과를 지우거나 다른 작물에 붙이지 않습니다</strong> — 저장 공간이 부족해 백업 사본을 고치지 못하거나 결과 저장이 실패한 경우에도, 다른 접수의 결과를 함께 지우거나 한 작물의 값을 다른 작물 행에 쓰지 않습니다. 저장을 기다리는 동안 지워질 행에 새 결과가 들어오면 다시 묻습니다.</li>
+                        <li><strong>접수대장 가져오기를 고쳤습니다</strong> — 행이 5-2, 5-1 순서여도 하위번호와 지번이 맞게 들어갑니다. 「접수번호 자동부여」를 켜도 5, 5-1, 5-2 행을 한 접수로 묶습니다.</li>
+                        <li><strong>연도를 빠르게 바꿔도 이전 연도의 클라우드 자료가 화면을 덮지 않습니다.</strong></li>
+                        <li><strong>⚠️ 남는 한계 — 확인이 필요합니다</strong> — ① 옛 하위필지 배정 자료에 검정결과가 있으면 그 결과가 다른 작물 행에 보일 수 있습니다. 처음 열 때 경고가 뜨지만, 토양 화면에서 그 접수를 한 번 저장한 뒤에는 경고 없이 보입니다. 경고가 뜨면 그 자리에서 흙토람의 해당 행 결과를 확인해 주세요. ② 수질·퇴비·중금속·잔류농약은 두 창에서 같은 접수를 고치면 나중에 저장한 내용이 남습니다. 한 접수는 한 창에서만 고쳐 주세요. ③ 접수대장을 내보냈다 다시 가져오면 작물별 면적과 평 단위는 되살아나지 않습니다(필지 합계가 첫 작물에 ㎡로 들어갑니다). ④ 예전 버전에서 이미 밀려난 결과는 자동으로 복구되지 않습니다.</li>
+                    </ul>
+                </div>
+            </div>
+
+            <!-- v1.20.0 -->
+            <div class="version-entry">
+                <div class="version-dot"></div>
                 <div class="version-card">
                     <div class="version-card-header">
                         <div>
@@ -611,7 +639,6 @@
                             <div class="version-title">설정에서 하위필지 접수를 켜고 끌 수 있고, 하위필지·작물 순서 변경에서 결과가 어긋나던 문제를 고쳤습니다</div>
                         </div>
                         <div class="badge-row">
-                            <span class="badge badge-latest">★ 최신</span>
                             <span class="badge badge-feature">기능 추가</span>
                             <span class="badge badge-fix">버그 수정</span>
                         </div>
