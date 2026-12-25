@@ -501,6 +501,7 @@ describe('computePreview — 서브넘버 행은 한 접수로 묶는다 (SAMPL-
     const run = (rows, opts = {}) => preview({
         rows, mapping: MAP, landClass1: '농가의뢰', dupPolicy: opts.dupPolicy || 'skip',
         logs: opts.logs || [],
+        autoNumber: opts.autoNumber,
         nextNumber: opts.nextNumber ?? 1,
         nextFillNumber: opts.nextFillNumber ?? 1,
     })
@@ -539,6 +540,60 @@ describe('computePreview — 서브넘버 행은 한 접수로 묶는다 (SAMPL-
         // 같은 접수이므로 groupId를 공유하고 cropIndex가 0,1로 붙는다
         expect(r.items[0].group.id).toBe(r.items[1].group.id)
         expect(r.items.map(i => i.group.cropIndex)).toEqual([0, 1])
+    })
+
+    // SAMPL-1-206: 「접수번호 자동부여」(기본 켬)를 켜면 파일의 번호를 그룹 판별에도 안 써서
+    // 하위필지 행이 각각 별도 접수로 새 번호를 받았다
+    it('자동부여를 켜도 하위필지는 한 접수로 묶고 새 번호 하나만 쓴다', () => {
+        const r = run([
+            ['5', 'A', '문단리 224', '고추'],
+            ['5-1', 'A', '문단리 225', '마늘'],
+            ['5-2', 'A', '문단리 226', '무'],
+            ['6', 'B', '문단리 300', '배추'],
+        ], { autoNumber: true, nextNumber: 11 })
+        expect(r.items.map(i => i.status)).toEqual(['new', 'sub', 'sub', 'new'])
+        expect(r.items.map(i => i.display)).toEqual(['11', '11-1', '11-2', '12'])
+        expect(r.willImport).toBe(2)
+        expect(r.items[0].group.subLots.map(l => l.lotAddress)).toEqual(['문단리 225', '문단리 226'])
+    })
+
+    it('자동부여를 켜도 같은 지번의 여러 작물(분할)은 새 번호의 가지번호로 묶는다', () => {
+        const r = run([
+            ['5', 'A', '문단리 224', '고추'],
+            ['5-1', 'A', '문단리 224', '배추'],
+        ], { autoNumber: true, nextNumber: 11 })
+        expect(r.items.map(i => i.display)).toEqual(['11', '11-1'])
+        expect(r.items[0].group.id).toBe(r.items[1].group.id)
+        expect(r.items.every(i => i.auto)).toBe(true)
+    })
+
+    it('자동부여 — 가지번호 행이 본번 행보다 앞서 와도 본번은 본번 행이 받는다', () => {
+        const r = run([
+            ['5-1', 'A', '문단리 225', '마늘'],
+            ['5', 'A', '문단리 224', '고추'],
+        ], { autoNumber: true, nextNumber: 11 })
+        expect(r.items.map(i => i.display)).toEqual(['11-1', '11'])
+    })
+
+    // SAMPL-1-207 D1 (soil PR #15 리뷰): 파일의 하위번호 순서와 행 순서가 다르면 지번이 뒤바뀌었다
+    for (const autoNumber of [false, true]) it(`행 순서가 5, 5-2, 5-1 이어도 하위번호와 지번이 맞는다${autoNumber ? ' (자동부여)' : ''}`, () => {
+        const r = run([
+            ['5', 'A', '문단리 224', '고추'],
+            ['5-2', 'A', '문단리 226', '무'],
+            ['5-1', 'A', '문단리 225', '마늘'],
+        ], autoNumber ? { autoNumber: true, nextNumber: 11 } : {})
+        expect(r.items[0].group.subLots.map(l => l.lotAddress)).toEqual(['문단리 225', '문단리 226'])
+        if (autoNumber) expect(r.items.map(i => i.display)).toEqual(['11', '11-2', '11-1'])
+        else expect(r.items.map(i => i.display)).toEqual(['5', '5-2', '5-1'])
+    })
+
+    it('자동부여를 켜고 번호 열이 없으면 묶지 않는다 (판단 근거 없음)', () => {
+        const r = preview({
+            rows: [['A', '문단리 224', '고추'], ['A', '문단리 225', '마늘']],
+            mapping: { name: 0, lotAddress: 1, cropsDisplay: 2 }, landClass1: '농가의뢰', logs: [],
+            autoNumber: true, nextNumber: 1, nextFillNumber: 1,
+        })
+        expect(r.items.map(i => i.display)).toEqual(['1', '2'])
     })
 
     it('진짜 같은 번호는 여전히 dup이다 (과잉수정 방지)', () => {

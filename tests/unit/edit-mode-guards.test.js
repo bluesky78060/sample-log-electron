@@ -209,3 +209,30 @@ describe('notifyEditTargetMissing', () => {
         expect(analysis).toContain('입력할')
     })
 })
+
+// SAMPL-1-206: Firebase 모드에서 연도를 빠르게 두 번 바꾸면 늦게 도착한 이전 연도 응답이 화면을 덮었다
+describe('loadYearData 낡은 응답', () => {
+    it('먼저 시작한 연도의 응답이 늦게 도착해도 나중 연도 자료를 덮지 않는다', async () => {
+        const manager = createManager()
+        localStorage.clear()
+        document.body.innerHTML = '<input type="text" id="receptionNumber" />'
+        manager.filterAndRenderLogs = vi.fn()
+        manager.updateRecordCount = vi.fn()
+        manager.triggerAutoSave = vi.fn()
+        window.firebaseConfig = { isEnabled: () => true }
+        window.firestoreDb = undefined
+
+        let release2025
+        manager.loadFromFirebase = (year) => year === '2025'
+            ? new Promise(resolve => { release2025 = () => resolve({ data: [{ id: 'old', receptionNumber: '1', updatedAt: '2025-01-01' }], fromCache: false }) })
+            : Promise.resolve({ data: [{ id: 'new', receptionNumber: '1', updatedAt: '2026-01-01' }], fromCache: false })
+
+        const slow = manager.loadYearData('2025')
+        await manager.loadYearData('2026')
+        expect(manager.sampleLogs.map(l => l.id)).toEqual(['new'])
+        release2025()
+        await slow
+        expect(manager.sampleLogs.map(l => l.id)).toEqual(['new'])
+        window.firebaseConfig = undefined
+    })
+})

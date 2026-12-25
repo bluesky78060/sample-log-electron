@@ -418,6 +418,7 @@
      * 옮긴 기록을 남긴다 — 흙토람 창이 아직 쓰지 못한 자기 변경(옛 키)을 새 키로 옮길 때 읽는다.
      * before·after는 레코드별 행 모양이다 — 입력 중인 칸이 어느 작물인지 끊김 없이 따라갔는지 확인한다(traceKey).
      * @param {{moves: Array<[string, string]>, remove: Array<string>, before?: Record<string, string>, after?: Record<string, string>}} plan @param {string|number} year
+     * @returns {string|null} 남긴 기록 id
      */
     function recordMoves(plan, year) {
         try {
@@ -426,8 +427,10 @@
             const id = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
             list.push({ id, moves: plan.moves, remove: plan.remove, before: plan.before, after: plan.after });
             localStorage.setItem(movesKey(year), JSON.stringify(list.slice(-MOVE_LOG_LIMIT)));
+            return id;
         } catch (e) {
             (/** @type {any} */ (window).logger?.warn || console.warn)('[SoilResultRekey] 옮긴 기록 저장 실패:', e);
+            return null;
         }
     }
 
@@ -498,18 +501,33 @@
     }
 
     /**
-     * 계획을 IndexedDB(건드리는 키만, 한 트랜잭션) → localStorage 순으로 적용한다.
+     * 계획을 세운 뒤 다른 창이 같은 레코드의 결과를 옮겼는가 (seenMoveIds = 계획 때 있던 기록).
+     * 그 창이 이미 옮긴 결과에 같은 이동을 또 하면 비워진 출발 칸으로 남은 결과를 지운다.
+     * @param {{before?: Record<string, string>, seenMoveIds?: Array<string>}} plan @param {string|number} year
+     */
+    function movedSincePlan(plan, year) {
+        if (!Array.isArray(plan.seenMoveIds)) return false;
+        const seen = new Set(plan.seenMoveIds);
+        const ids = Object.keys(plan.before || {});
+        return readMoves(year).some(e => !seen.has(e.id) && e.before && ids.some(id => Object.prototype.hasOwnProperty.call(e.before, id)));
+    }
+
+    /**
+     * 계획을 IndexedDB(건드리는 키만, 한 트랜잭션) → localStorage 순으로 적용한다. 창끼리 한 줄로 선다(withResultsLock).
      * 저장소마다 자기 출발 값을 옮기고, 그 키가 없을 때만 다른 저장소 값을 빌린다(한쪽에만 남은 결과도 따라간다).
      * localStorage는 쓰기 직전에 다시 읽는다 — 기다리는 동안 다른 창이 쓴 값을 옛 사본으로 지우지 않게.
      * IndexedDB가 실패하면 localStorage도 쓰지 않는다 — 두 저장소가 옛 키 그대로 남아 결과가 사라지지 않는다.
-     * @param {{moves: Array<[string, string]>, remove: Array<string>}} plan @param {string|number} year
-     * @returns {Promise<{ok: boolean, error?: any}>}
+     * 백업(localStorage)만 실패하면 건드리는 키를 백업에서 뺀다(backup: 'dropped') — IndexedDB를 못 읽을 때 흙토람이
+     * 백업을 읽는데, 옛 자리 값이 다른 작물 행에 보이는 것보다 비어 있는 편이 낫다. 그것도 못 하면 backup: 'stale'.
+     * @param {{moves: Array<[string, string]>, remove: Array<string>, seenMoveIds?: Array<string>}} plan @param {string|number} year
+     * @returns {Promise<{ok: boolean, error?: any, conflict?: boolean, backup?: 'dropped'|'stale', moveId?: string|null}>}
      */
     async function applyPlan(plan, year) {
         const keys = touchedKeys(plan);
         if (keys.length === 0) {
-            if (/** @type {any} */ (plan).reshaped) await withResultsLock(() => recordMoves(plan, year));   // 결과는 그대로여도 행 모양이 바뀐 기록 (traceKey)
-            return { ok: true };
+            // 결과는 그대로여도 행 모양이 바뀐 기록 (traceKey)
+            const moveId = /** @type {any} */ (plan).reshaped ? await withResultsLock(() => recordMoves(plan, year)) : null;
+            return { ok: true, moveId };
         }
         // 저장소마다 자기 값을 옮긴다. 다른 저장소 값은 이 저장소에 그 키가 아예 없을 때만 빌린다 —
         // 두 값이 어긋났으면 어느 쪽이 새 값인지 모르므로 한쪽으로 덮지 않는다(흙토람의 재시도가 맞춘다)
@@ -523,24 +541,27 @@
             }
             return v;
         };
-        /** @type {Record<string, any>|null} IndexedDB가 트랜잭션 안에서 읽은 출발 값 */
-        let idbSeen = null;
-        let DB = null;
-        try {
-            DB = await openDB();
-            if (DB) {
-                await DB.updateKeys('soil', year, keys, (/** @type {Record<string, any>} */ partial) => {
-                    idbSeen = { ...partial };
-                    /** @type {Record<string, any>|null} */
-                    let ls = null;
-                    try { ls = readLS(year); } catch { /* 백업을 못 읽으면 IndexedDB 값만 */ }
-                    return applyToMap(partial, plan, sources(partial, ls));
-                });
+        return withResultsLock(async () => {
+            if (movedSincePlan(plan, year)) return { ok: false, conflict: true };
+            /** @type {Record<string, any>|null} IndexedDB가 트랜잭션 안에서 읽은 출발 값 */
+            let idbSeen = null;
+            let DB = null;
+            try {
+                DB = await openDB();
+                if (DB) {
+                    await DB.updateKeys('soil', year, keys, (/** @type {Record<string, any>} */ partial) => {
+                        idbSeen = { ...partial };
+                        /** @type {Record<string, any>|null} */
+                        let ls = null;
+                        try { ls = readLS(year); } catch { /* 백업을 못 읽으면 IndexedDB 값만 */ }
+                        return applyToMap(partial, plan, sources(partial, ls));
+                    });
+                }
+            } catch (error) {
+                return { ok: false, error };
             }
-        } catch (error) {
-            return { ok: false, error };
-        }
-        return withResultsLock(() => {
+            /** @type {'dropped'|'stale'|undefined} */
+            let backup;
             try {
                 const ls = readLS(year);
                 if (ls != null) localStorage.setItem(lsKey(year), JSON.stringify(applyToMap(ls, plan, sources(ls, idbSeen))));
@@ -548,13 +569,89 @@
                 // IndexedDB에 썼으면 그쪽이 기준(흙토람이 먼저 읽는다)이고 백업만 어긋난다. 못 썼으면 실패다
                 if (!DB) return { ok: false, error };
                 (/** @type {any} */ (window).logger?.warn || console.warn)('[SoilResultRekey] localStorage 백업 갱신 실패:', error);
+                backup = await dropFromBackup(plan, year, DB, (ls) => sources(ls, idbSeen)) ? 'dropped' : 'stale';
             }
-            recordMoves(plan, year);
-            return { ok: true };
+            const moveId = recordMoves(plan, year);
+            return backup ? { ok: true, backup, moveId } : { ok: true, moveId };
         });
     }
 
-    const api = { ROW_KEY, readResults, applyPlan, withResultsLock, markMoving, movingPending, readMoves, remapKey, traceKey, fingerprint, remapOps, unclaimedOldRows, diffOps, mergeOps, applyOps, rowsOf, tagFormParcel, tagCrops, tagSubLots, stripRowTags, planRekey, applyToMap, touchedKeys, hasData };
+    /**
+     * 백업을 고치지 못했을 때 옮긴 행을 백업에서 뺀다. 지우는 것은 IndexedDB에 같은 값이 있는 칸뿐이다 —
+     * 백업에만 있는 결과(앞선 IndexedDB 저장 실패분, 이동 대상이 아닌 접수 포함)는 유일한 사본이라 남긴다.
+     * 줄이는 쓰기도 못 하면, 백업 전체가 IndexedDB에 있을 때만 통째로 지운다.
+     * @param {{moves: Array<[string, string]>, remove: Array<string>}} plan @param {string|number} year @param {any} DB
+     * @param {(ls: Record<string, any>) => Map<string, any>} sourcesOf
+     * @returns {Promise<boolean>} 백업에 옛 자리 값이 남지 않았는가
+     */
+    async function dropFromBackup(plan, year, DB, sourcesOf) {
+        /** @type {Record<string, any>|null} */
+        let ls;
+        try { ls = readLS(year); } catch { return false; }
+        if (ls == null) return true;
+        /** @type {Record<string, any>|null} */
+        let idb = null;
+        try { idb = (await DB.getMap('soil', year)) || {}; } catch { /* 대조할 수 없으면 아무것도 지우지 않는다 */ }
+        if (!idb) return false;
+        const known = /** @type {Record<string, any>} */ (idb);
+        const after = applyToMap(JSON.parse(JSON.stringify(ls)), plan, sourcesOf(ls));
+        const covered = (/** @type {string} */ k) => same(known[k], after[k]);
+        for (const k of touchedKeys(plan)) if (k in after && covered(k)) delete after[k];
+        try {
+            localStorage.setItem(lsKey(year), JSON.stringify(after));
+            return true;
+        } catch { /* 아래에서 통째로 지울 수 있는지 본다 */ }
+        if (Object.keys(after).some(k => !covered(k))) return false;
+        try { localStorage.removeItem(lsKey(year)); return true; } catch { return false; }
+    }
+
+    // ── 옛 꼬리표 이관과 결과 (SAMPL-1-207 B) ──────────────────────────
+    // 흙토람은 v1.17.10(SAMPL-1-161)부터 읽을 때마다 이관한 배치로 행 키를 만든다. 그래서 그 뒤 입력한 결과는 이관 뒤
+    // 배치의 키에, 그 전 입력은 이관 전 배치의 키에 있다. 키만으로는 시기를 가릴 수 없어 결과는 옮기지 않고 확인을 권한다.
+
+    /** 레코드에 옛 꼬리표(하위 지번을 가리키는 subLotTarget)가 있는가 @param {any} log */
+    function hasLegacyTargets(log) {
+        const all = /** @type {any} */ (window).SubLotIdentity?.ALL ?? 'all';
+        return Array.isArray(log?.parcels) && log.parcels.some((/** @type {any} */ p) => Array.isArray(p?.crops)
+            && p.crops.some((/** @type {any} */ c) => c && c.subLotTarget != null && String(c.subLotTarget) !== all));
+    }
+
+    /**
+     * 이관으로 같은 키의 작물이 바뀐 화면 행(이관 뒤) 중 결과가 있는 것
+     * @param {any} before @param {any} after @param {Array<Record<string, any>>} maps
+     */
+    function shiftedRows(before, after, maps) {
+        /** @param {any} r */
+        const ident = (r) => (r ? (r.crop ? `${r.crop.name ?? ''}|${r.crop.area ?? ''}|${r.crop.unit ?? ''}` : '-') : '');
+        const old = new Map(rowsOf(before).map(r => [r.key, r]));
+        return rowsOf(after).filter(r => ident(r) !== ident(old.get(r.key)) && (maps || []).some(m => hasData(m?.[r.key])));
+    }
+
+    /**
+     * 이관한 레코드 중 결과가 다른 작물 행에 보일 수 있는 것의 경고 문구. 이미 알린 레코드(warned)는 빼고, 알린 것을 warned에 더한다.
+     * @param {Array<{before: any, after: any}>} pairs @param {Array<Record<string, any>>} maps
+     * @param {Set<string>} warned @param {string|number} year @returns {string|null}
+     */
+    function legacyShiftMessage(pairs, maps, warned, year) {
+        /** @type {Array<string>} */
+        const rows = [];
+        /** @type {Array<string>} */
+        const numbers = [];
+        for (const { before, after } of pairs || []) {
+            const id = `${year}:${after?.id}`;
+            if (warned.has(id)) continue;
+            const hit = shiftedRows(before, after, maps);
+            if (hit.length === 0) continue;
+            warned.add(id);
+            numbers.push(String(after.receptionNumber || after.id));
+            rows.push(...hit.map(r => `${r.display}${r.crop?.name ? ` ${r.crop.name}` : '(작물 없음)'}`));
+        }
+        if (numbers.length === 0) return null;
+        const list = (/** @type {Array<string>} */ a) => (a.length > 3 ? `${a.slice(0, 3).join(', ')} 외 ${a.length - 3}건` : a.join(', '));
+        return `⚠️ 접수 ${list(numbers)}은(는) 옛 하위필지 배정을 옮긴 기록이라, 이 컴퓨터에서 v1.17.10 전에 입력한 검정결과가 다른 작물 행에 보일 수 있습니다. 흙토람에서 ${list(rows)} 행의 결과를 확인하세요.`;
+    }
+
+    const api = { hasLegacyTargets, shiftedRows, legacyShiftMessage, ROW_KEY, readResults, applyPlan, withResultsLock, markMoving, movingPending, readMoves, remapKey, traceKey, fingerprint, remapOps, unclaimedOldRows, diffOps, mergeOps, applyOps, rowsOf, tagFormParcel, tagCrops, tagSubLots, stripRowTags, planRekey, applyToMap, touchedKeys, hasData };
     if (typeof window !== 'undefined') /** @type {any} */ (window).SoilResultRekey = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

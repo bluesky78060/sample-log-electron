@@ -32,6 +32,11 @@ const TABLE = 'analysisResults';
 const MIGRATION_FLAG = 'analysis_db_migrated_v1';
 // 마이그레이션 대상 localStorage 키 패턴: `${type}TestResults_${year}` (현재 type=soil만 사용)
 const LS_KEY_PATTERN = /^([a-zA-Z][a-zA-Z0-9]*)TestResults_(\d{4})$/;
+// 「IDB가 이 type·연도를 맡았다」는 표시 행 { type: OWNED_TYPE, year, sampleKey: <type> }.
+// 같은 테이블에 두어 스토어·버전을 바꾸지 않는다. 결과 조회는 모두 [type+year]라 이 행은 섞이지 않는다.
+// 결과 건수로 가리면 마지막 결과를 지운 연도를 처음 보는 연도로 여겨 옛 백업을 다시 이관한다
+const OWNED_TYPE = '__owned__';
+const ownedRow = (/** @type {string} */ t, /** @type {string} */ y) => ({ type: OWNED_TYPE, year: y, sampleKey: t });
 
 const db = new Dexie(DB_NAME);
 db.version(1).stores({
@@ -90,7 +95,7 @@ async function saveMap(type, year, map) {
     await db.transaction('rw', db.table(TABLE), async () => {
         // 기존 동일 (type, year) 모두 삭제 → 신규 일괄 삽입 (연도 단위 동기화)
         await db.table(TABLE).where('[type+year]').equals([t, y]).delete();
-        if (rows.length > 0) await db.table(TABLE).bulkPut(rows);
+        await db.table(TABLE).bulkPut([...rows, ownedRow(t, y)]);
     });
 }
 
@@ -100,10 +105,10 @@ async function saveMap(type, year, map) {
  */
 async function saveOne(type, year, sampleKey, fields) {
     if (!_ready) return;
-    await db.table(TABLE).put({
+    await db.table(TABLE).bulkPut([{
         type: String(type), year: String(year), sampleKey: String(sampleKey),
         ...(fields && typeof fields === 'object' ? fields : {})
-    });
+    }, ownedRow(String(type), String(year))]);
 }
 
 /**
@@ -133,7 +138,7 @@ async function updateKeys(type, year, keys, updater) {
             type: t, year: y, sampleKey,
             ...(fields && typeof fields === 'object' ? fields : {})
         }));
-        if (rows.length > 0) await table.bulkPut(rows);
+        await table.bulkPut([...rows, ownedRow(t, y)]);
     });
 }
 
@@ -178,12 +183,24 @@ async function migrateFromLocalStorage() {
             (window.logger?.warn || console.warn)(`[AnalysisDB] ${key} 파싱 실패:`, e);
         }
     }
-    // 2단계: 트랜잭션으로 일괄 삽입(중간 실패 시 일부만 들어가는 부분 상태 방지)
+    // 2단계: 트랜잭션으로 일괄 삽입(중간 실패 시 일부만 들어가는 부분 상태 방지).
+    // IDB가 맡은 연도(OWNED_TYPE 표시)는 건너뛴다 — 이관 표시를 쓰지 못한 PC(용량 부족)는 창을 열 때마다 여기 오는데,
+    // 그때 백업은 IDB보다 옛것일 수 있어(결과 이동 뒤 백업만 못 고친 경우) 덮으면 다른 작물 행에 옛 값이 들어간다
     if (rowsToInsert.length > 0) {
         await db.transaction('rw', db.table(TABLE), async () => {
-            await db.table(TABLE).bulkPut(rowsToInsert);
+            const groups = [...new Set(rowsToInsert.map(r => `${r.type}\u0000${r.year}`))];
+            const filled = new Set();
+            for (const g of groups) {
+                const [type, year] = g.split('\u0000');
+                const owned = await db.table(TABLE).get([OWNED_TYPE, year, type]);
+                // 표시를 쓰지 않던 옛 버전이 이관한 연도는 결과가 남아 있는지로 가린다
+                if (owned || await db.table(TABLE).where('[type+year]').equals([type, year]).count() > 0) filled.add(g);
+            }
+            const rows = rowsToInsert.filter(r => !filled.has(`${r.type}\u0000${r.year}`));
+            const marks = groups.map(g => { const [type, year] = g.split('\u0000'); return ownedRow(type, year); });
+            await db.table(TABLE).bulkPut([...rows, ...marks]);
+            migrated = rows.length;
         });
-        migrated = rowsToInsert.length;
     }
     return { migrated, scanned };
 }

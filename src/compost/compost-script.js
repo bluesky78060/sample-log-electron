@@ -1212,6 +1212,7 @@ class CompostSampleManager extends window.BaseSampleManager {
                     this.saveLogs();
                     this.filterAndRenderLogs();
                     this.selectAllCheckbox.checked = false;
+                    this._cancelEditIfDeleted(selectedIds);
 
                     // Firebase에서도 삭제 (await로 완료 보장)
                     if (window.firestoreDb?.isEnabled()) {
@@ -1923,7 +1924,7 @@ class CompostSampleManager extends window.BaseSampleManager {
     setupJSONHandlers() {
         const jsonHandlerOptions = {
             getData: () => this.sampleLogs,
-            setData: (data) => { this.sampleLogs = data; },
+            setData: (data) => this.applyImportedLogs(data),
             saveData: () => this.saveLogs(),
             renderData: () => this.filterAndRenderLogs(),
             showToast: window.showToast

@@ -27,7 +27,8 @@ class BaseSampleManager {
     /** 모달 대기 뒤 재검증 실패 안내 (SAMPL-1-193 §1.6) */
     static SNAPSHOT_ABORT_MESSAGES = {
         'year-changed': '기다리는 동안 연도가 바뀌었습니다. 다시 저장해 주세요.',
-        'target-changed': '다른 곳에서 이 접수가 바뀌었습니다. 다시 저장해 주세요.'
+        'target-changed': '다른 곳에서 이 접수가 바뀌었습니다. 다시 저장해 주세요.',
+        'stale-window': '다른 창에서 이 접수를 먼저 저장했습니다. 이 창의 목록은 그 전 것이라 저장하지 않았습니다. 창을 다시 연 뒤 수정해 주세요.'
     };
 
     /**
@@ -331,6 +332,7 @@ class BaseSampleManager {
         // 로컬 삭제 먼저 (UI 블로킹 방지)
         this.sampleLogs = this.sampleLogs.filter(l => String(l.id) !== String(id));
         await this.saveLogs();
+        this._cancelEditIfDeleted([id]);
         this.filterAndRenderLogs();
         this.showToast('삭제되었습니다.', 'success');
 
@@ -397,6 +399,9 @@ class BaseSampleManager {
     async loadYearData(year) {
         this.listViewStale = true;  // PER-5
         this.log(`📅 ${year}년 데이터 로드 시작`);
+        // 연도를 빠르게 두 번 바꾸면 먼저 시작한 로드의 클라우드 응답이 늦게 와서 나중 연도 화면을 덮는다 (SAMPL-1-206)
+        const loadSeq = this._loadYearSeq = (this._loadYearSeq || 0) + 1;
+        const superseded = () => loadSeq !== this._loadYearSeq;
 
         try {
             const yearStorageKey = this.getStorageKey(year);
@@ -419,6 +424,7 @@ class BaseSampleManager {
                         firebaseLogs = res.data;
                         fromCache = res.fromCache === true;
                     }
+                    if (superseded()) { this.log(` ${year}년 응답이 늦어 버립니다 (더 나중 로드가 있음)`); return; }
 
                     if (firebaseLogs && firebaseLogs.length > 0) {
                         this.log(` Firebase 데이터:`, firebaseLogs.length, '건', `(fromCache=${fromCache})`);
@@ -494,6 +500,7 @@ class BaseSampleManager {
             // 후처리 hook (예: water의 smartMerge)
             const processed = this.onAfterLoad(this.sampleLogs, year);
             if (processed) this.sampleLogs = processed;
+            this._staleTargetIds = null;   // 다시 읽었다 — 다른 창이 먼저 저장한 대상도 이제 최신이다 (markStaleTargets)
 
             // UI 업데이트 (기본 필터 적용)
             this.filterAndRenderLogs();
@@ -511,6 +518,7 @@ class BaseSampleManager {
                 }
             }
 
+            if (superseded()) return;
             // FileAPI 경로 업데이트
             if (this.FileAPI) {
                 await this.FileAPI.updateAutoSavePath(year);
@@ -1090,6 +1098,41 @@ class BaseSampleManager {
         }
     }
 
+    /** 지운 레코드가 고치던 레코드(그룹 수정이면 그 구성원)면 수정을 취소한다 — 남기면 저장할 때 되살아난다 */
+    _cancelEditIfDeleted(ids) {
+        const gone = new Set(ids.map(String));
+        if (gone.has(String(this.editingId)) || (this.editingGroupIds || []).some(id => gone.has(String(id)))) {
+            this.cancelEditMode();
+        }
+    }
+
+    /**
+     * 가져온 대장이 고치던 기록을 바꿀 수 있는가. 대체 가져오기는 객체가 전부 새것이라 항상 그렇다.
+     * 병합은 기존 객체를 그대로 두고 새 ID 만 앞에 붙이므로, 고치던 기록이 그 객체 그대로이고
+     * 새로 붙은 기록이 같은 groupId 도 같은 id(String 비교)도 아니면 폼을 둔다 — 그룹 저장은 같은 groupId 를 전부 갈아 끼워서
+     * 같은 그룹으로 붙은 새 기록은 삼켜진다.
+     */
+    importTouchesEdit(data) {
+        const editIds = new Set([this.editingId, ...(this.editingGroupIds || [])].filter(Boolean).map(String));
+        const current = new Set(this.sampleLogs);
+        const edited = this.sampleLogs.filter(l => editIds.has(String(l.id)));
+        if (edited.length === 0) return true;
+        if (!edited.every(l => data.includes(l))) return true;
+        const groupIds = new Set(edited.map(l => l.groupId).filter(Boolean));
+        // 새로 붙은 기록이 같은 그룹이거나, 저장이 String 비교로 찾는 id 와 겹치면(병합은 id 를 엄격 비교해 1 과 "1" 이 둘 다 남는다)
+        return data.some(l => !current.has(l)
+            && (editIds.has(String(l.id)) || (l.groupId && groupIds.has(l.groupId))));
+    }
+
+    /** JSON 가져오기의 setData — 고치던 기록이 바뀔 수 있으면 수정을 취소하고 알린다 */
+    applyImportedLogs(data) {
+        if (this.isEditing() && this.importTouchesEdit(data)) {
+            this.cancelEditMode();
+            this.showToast('가져오기로 고치던 기록이 바뀌어 수정을 취소했습니다.', 'info');
+        }
+        this.sampleLogs = data;
+    }
+
     /**
      * 편집 취소 — 타입별 정식 편집 해제 API (SAMPL-1-147)
      * soil은 동일 구현, pesticide는 구분/필지 정리를 더한 확장 구현으로 오버라이드한다.
@@ -1485,13 +1528,33 @@ class BaseSampleManager {
     captureSaveSnapshot(mode, oldMembers = [], editId = null, groupId = null) {
         const memberPrints = {};
         for (const m of oldMembers) memberPrints[String(m.id)] = JSON.stringify(m);
+        const memberIds = oldMembers.map(m => String(m.id)).sort();
         return {
             year: String(this.selectedYear), mode,
             editId: editId === null || editId === undefined ? null : String(editId),
             groupId: groupId || null,
-            memberIds: oldMembers.map(m => String(m.id)).sort(),
-            memberPrints
+            memberIds,
+            memberPrints,
+            storedPrints: this.guardStoredTargets && mode !== 'new' ? this.storedTargetPrints(memberIds, groupId || null) : null
         };
+    }
+
+    /**
+     * 저장소(localStorage)에 있는 대상 레코드의 지문. 다른 창은 메모리 목록에 보이지 않는다 —
+     * 그 창이 기다리는 동안 같은 접수를 저장했는지는 저장소로만 안다. 못 읽으면 null(검사하지 않는다).
+     * @param {Array<string>} ids @param {string|null} groupId
+     */
+    storedTargetPrints(ids, groupId) {
+        try {
+            const list = JSON.parse(localStorage.getItem(this.getStorageKey(this.selectedYear)) || '[]');
+            if (!Array.isArray(list)) return null;
+            const byId = new Map(list.filter(Boolean).map(l => [String(l.id), l]));
+            const prints = Object.fromEntries([...ids].sort().map(id => [id, byId.has(id) ? JSON.stringify(byId.get(id)) : null]));
+            const group = groupId ? list.filter(l => l && l.groupId === groupId).map(l => String(l.id)).sort() : [];
+            return { prints, group };
+        } catch {
+            return null;
+        }
     }
 
     /**
@@ -1501,6 +1564,7 @@ class BaseSampleManager {
     validateSnapshot(snap) {
         if (String(this.selectedYear) !== snap.year) return { ok: false, reason: 'year-changed' };
         if (snap.mode === 'new') return { ok: true };
+        if (snap.memberIds.some(id => this._staleTargetIds?.has(id))) return { ok: false, reason: 'stale-window' };
         const byId = new Map(this.sampleLogs.map(l => [String(l.id), l]));
         if (snap.editId && !byId.has(snap.editId)) return { ok: false, reason: 'target-missing' };
         for (const id of snap.memberIds) {
@@ -1512,7 +1576,22 @@ class BaseSampleManager {
             const now = this.sampleLogs.filter(l => l.groupId === snap.groupId).map(l => String(l.id)).sort();
             if (JSON.stringify(now) !== JSON.stringify(snap.memberIds)) return { ok: false, reason: 'target-changed' };
         }
+        if (snap.storedPrints) {
+            const now = this.storedTargetPrints(snap.memberIds, snap.groupId);
+            if (now && JSON.stringify(now) !== JSON.stringify(snap.storedPrints)) return this.markStaleTargets(snap.memberIds);
+        }
         return { ok: true };
+    }
+
+    /**
+     * 다른 창이 먼저 저장한 대상 — 이 창의 메모리는 그 전 것이라, 다시 저장해도 같은 옛 값으로 덮는다.
+     * 다시 읽을 때까지(loadYearData) 그 대상의 저장을 막는다.
+     * @param {Array<string>} ids @returns {{ ok: false, reason: string }}
+     */
+    markStaleTargets(ids) {
+        if (!this._staleTargetIds) this._staleTargetIds = new Set();
+        ids.forEach(id => this._staleTargetIds.add(String(id)));
+        return { ok: false, reason: 'stale-window' };
     }
 
     /**
