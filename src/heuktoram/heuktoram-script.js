@@ -344,6 +344,7 @@ class HeuktoramManager {
         // 연도 변경
         this.yearSelect?.addEventListener('change', async () => {
             this.selectedYear = this.yearSelect.value;
+            this._reloadDefers = 0;   // 기다린 횟수는 연도마다 새로 센다
             this.preSelectedLogIds = null;  // 연도 변경 시 필터 초기화 (전체 표시)
             await this.loadData();
             this.render();
@@ -354,9 +355,11 @@ class HeuktoramManager {
         window.addEventListener('storage', (e) => {
             // 옮긴 기록도 본다 — 결과가 IndexedDB에만 있으면 결과 쪽 이벤트 없이 기록만 늦게 온다
             const y = this.selectedYear;
-            if (![`soilTestResults_${y}`, `soilSampleLogs_${y}`, `soilResultMoves_${y}`].includes(e.key)) return;
+            if (![`soilTestResults_${y}`, `soilSampleLogs_${y}`, `soilResultMoves_${y}`].includes(e.key)
+                && !e.key?.startsWith(`soilResultMoving_${y}:`)) return;
             this.scheduleExternalReload(100);
         });
+        window.addEventListener('pagehide', () => this.flushLsJobs());
 
         // 전체 선택 체크박스
         this.selectAllCheckbox?.addEventListener('change', () => {
@@ -480,6 +483,11 @@ class HeuktoramManager {
         const editing = [...(this._heldEdits || [])];
         const focused = this.captureEditingCell();
         if (focused) editing.push(focused);
+        // 토양 창이 결과를 옮기는 중이면 기다린다 — 옮기기 전 배치로 입력하면 뒤이어 오는 이동이 그 칸을 덮는다
+        if (window.SoilResultRekey.movingPending(this.selectedYear)) {
+            this.scheduleExternalReload(150);
+            return;
+        }
         if (editing.length > 0 && (this._reloadDefers || 0) < 20) {
             const logs = this.loadSampleLogs();
             const moves = window.SoilResultRekey.readMoves(this.selectedYear);
@@ -600,6 +608,7 @@ class HeuktoramManager {
             }
         }
         // 폴백: localStorage (IDB 미초기화 또는 오류 시)
+        if (this._pendingLsSave) await this._pendingLsSave;
         try {
             const data = localStorage.getItem(lsKey);
             if (!data) return {};
@@ -639,10 +648,12 @@ class HeuktoramManager {
             (window.logger?.warn || console.warn)('[heuktoram] 저장하지 못했던 변경이 다른 창의 수정과 겹쳐 버렸습니다:', conflicts);
             window.showToast?.(`⚠️ 저장하지 못했던 결과 ${conflicts.length}칸이 다른 창(토양 접수 수정)에서 옮겨진 값과 겹쳐 반영하지 않았습니다. 값을 확인하세요.`, 'warning');
         };
-        // LS 백업(용량 초과 시 IDB는 계속) — 못 쓴 변경은 다음 저장에 다시
-        const lsRetry = failed.ls;
-        failed.ls = new Map();
-        if (lsRetry.size > 0 || ops.size > 0) {
+        // LS 백업(용량 초과 시 IDB는 계속) — 못 쓴 변경은 다음 저장에 다시.
+        // 다른 창과 겹쳐 쓰지 않게 락 안에서 쓴다(withResultsLock). 락을 기다리는 동안 창이 닫히면 flushLsJobs가 바로 쓴다
+        (this._lsJobs || (this._lsJobs = [])).push(() => {
+            const lsRetry = failed.ls;
+            failed.ls = new Map();
+            if (lsRetry.size === 0 && ops.size === 0) return;
             const conflicts = [];
             try {
                 let map;
@@ -654,7 +665,9 @@ class HeuktoramManager {
                 (window.logger?.warn || console.warn)('LS 백업 실패(다음 저장 때 다시):', e);
             }
             if (!window.AnalysisDB?.isReady?.()) reportConflicts(conflicts); // IDB가 없으면 LS가 기준이다
-        }
+        });
+        this._pendingLsSave = RP.withResultsLock(() => this.flushLsJobs())
+            .catch(e => (window.logger?.warn || console.warn)('LS 백업 실패:', e));
         // IDB 영속 저장 — 진행 중 promise를 보관해 loadTestResults에서 await(fire-and-forget 갭 차단).
         // 앞 저장이 끝난 뒤, 그때까지 실패한 변경을 합쳐 쓴다(키 단위 쓰기는 순서가 바뀌면 옛 값이 이긴다)
         if (window.AnalysisDB?.isReady?.()) {
@@ -673,6 +686,12 @@ class HeuktoramManager {
                     });
             });
         }
+    }
+
+    /** 쌓인 LS 백업 쓰기를 순서대로 실행한다 */
+    flushLsJobs() {
+        const jobs = (this._lsJobs || []).splice(0);
+        for (const job of jobs) job();
     }
 
     /**

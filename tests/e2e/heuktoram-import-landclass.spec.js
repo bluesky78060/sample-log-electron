@@ -44,7 +44,8 @@ async function importAndRead(page, tsv) {
     const summary = await page.locator('#importerSummary').innerText();
     const list = await page.locator('#importerPreviewList').innerText();
     await page.locator('#saveResultImporterBtn').click();
-    const stored = await page.evaluate((year) => {
+    const stored = await page.evaluate(async (year) => {
+        await /** @type {any} */ (window).heuktoramManager?._pendingLsSave;   // LS 백업은 락 안에서 쓴다
         const ls = JSON.parse(localStorage.getItem(`soilTestResults_${year}`) || '{}');
         return Object.fromEntries(['a', 'b', 'c'].map((id) => [id, ls[`${id}_0_0`]?.pH ?? null]));
     }, YEAR);
@@ -70,7 +71,8 @@ const rangeLogs = (landClass1, prefix, n) =>
     Array.from({ length: n }, (_, i) => log(`${prefix}${i + 1}`, String(i + 1), landClass1));
 
 /** 저장된 분석값(pH) 건수와 키 */
-const storedPh = (page) => page.evaluate((year) => {
+const storedPh = (page) => page.evaluate(async (year) => {
+    await /** @type {any} */ (window).heuktoramManager?._pendingLsSave;   // LS 백업은 락 안에서 쓴다
     const ls = JSON.parse(localStorage.getItem(`soilTestResults_${year}`) || '{}');
     return Object.keys(ls).filter((k) => ls[k]?.pH != null && ls[k].pH !== '');
 }, YEAR);

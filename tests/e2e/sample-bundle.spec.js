@@ -432,7 +432,10 @@ test.describe('흙토람 — 리뷰 재현 (SAMPL-1-200 MAJOR 1·2)', () => {
         await page.goto('/heuktoram/');
         await page.waitForFunction(() => !!(/** @type {any} */ (window).heuktoramManager?.flatRows?.length), { timeout: 15000 });
     }
-    const stored = (page) => page.evaluate((y) => JSON.parse(localStorage.getItem(`soilTestResults_${y}`) || '{}'), YEAR);
+    const stored = (page) => page.evaluate(async (y) => {
+        await /** @type {any} */ (window).heuktoramManager?._pendingLsSave;   // LS 백업은 락 안에서 쓴다
+        return JSON.parse(localStorage.getItem(`soilTestResults_${y}`) || '{}');
+    }, YEAR);
 
     test('a만 골라 연 화면에서 입력해도 고르지 않은 동명이번호(다른 묶음)는 그대로다', async ({ page }) => {
         await openHeuktoram(page, [

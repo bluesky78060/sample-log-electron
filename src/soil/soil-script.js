@@ -2342,7 +2342,15 @@ class SoilSampleManager extends window.BaseSampleManager {
 
     async submitForm() {
         // 이중 제출은 같은 번호 두 건을 만든다(SAMPL-1-167). 가드는 runGuardedSubmit 하나가 소유한다 (SAMPL-1-193)
-        return this.runGuardedSubmit(() => this._submitFormInner());
+        // 다시 연 화면의 저장이 이전 저장(멈추기를 기다리는 중)에 막히면 조용히 버리지 않고 알린다
+        if (this._submitting && this._submitSession !== (this._formSession || 0)) {
+            this.showToast('이전 저장이 아직 끝나지 않았습니다. 잠시 뒤 다시 저장하세요.', 'warning');
+            return;
+        }
+        return this.runGuardedSubmit(() => {
+            this._submitSession = this._formSession || 0;
+            return this._submitFormInner();
+        });
     }
 
     /**
@@ -2406,6 +2414,7 @@ class SoilSampleManager extends window.BaseSampleManager {
             // 대기와 무관한 차이로 매번 중단되지 않는다(적용은 지금처럼 그 멤버도 갈아 끼운다)
             const groupMembers = groupId ? this.sampleLogs.filter(l => l.groupId === groupId) : oldGroupLogs;
             const snap = this.captureSaveSnapshot('group-edit', groupMembers, oldGroupLogs[0].id, groupId || null);
+            snap.formSession = this._formSession || 0;
             const editNumbersToCheck = validParcels.map((_, index) => {
                 const num = baseNumber + index;
                 return isFillNumber ? `F${num}` : String(num);
@@ -2425,6 +2434,7 @@ class SoilSampleManager extends window.BaseSampleManager {
 
                 // 등록과 같은 규칙: 확인할 수 있으면 강해지고, 못 하면 막지 않는다
                 const cloud = await this.fetchCloudReceptionRecords(this.selectedYear);
+                if (this.staleSave(snap)) return;
                 if (cloud.unavailable) {
                     this.showToast(
                         '클라우드를 확인하지 못했습니다 — 이 컴퓨터의 기록만으로 접수번호를 검사합니다. ' +
@@ -2561,6 +2571,7 @@ class SoilSampleManager extends window.BaseSampleManager {
             });
             // 흙토람 결과를 어디로 옮길지 먼저 정하고 행 키 표시를 뗀다 (SAMPL-1-202)
             const rekey = await this.planResultRekey(oldGroupLogs, newLogs);
+            if (this.staleSave(snap)) return;
             newLogs.splice(0, newLogs.length, ...newLogs.map(l => window.SoilResultRekey.stripRowTags(l)));
             const newIds = new Set(newLogs.map(l => l.id));
             const removedIds = oldGroupLogs.filter(l => !newIds.has(l.id)).map(l => l.id);
@@ -2586,21 +2597,27 @@ class SoilSampleManager extends window.BaseSampleManager {
             if (!this.confirmResultLoss(rekey)) return;
             // 농가 선택은 취소할 수 있는 확인 뒤에 (SAMPL-1-190). await 뒤에는 commit까지 동기
             const prepared = await this.linkFarmerRecordsInteractive(newLogs, oldGroupLogs);
+            if (this.staleSave(snap)) return;
             if (!prepared) return; // 접수 화면으로 돌아가기 — 폼·편집 상태 그대로
             let linkedLogs = newLogs;
-            const saved = this.commitFarmerSave(prepared, snap, (records) => {
-                linkedLogs = records;
-                const oldIds = new Set(snap.memberIds);
-                this.sampleLogs = this.sampleLogs.filter(l => !oldIds.has(String(l.id)));
-                this.sampleLogs.push(...records);
-            }, removedIds,
-            () => this.recheckReceptionNumbers(editNumbersToCheck, commonData.landClass1, { ids: editingIdsNow, groupId }));
-            if (!saved) return;
-            await this.applyResultRekey(rekey);
+            const doneMoving = this.markResultMoving(rekey);
+            let saved;
+            try {
+                saved = this.commitFarmerSave(prepared, snap, (records) => {
+                    linkedLogs = records;
+                    const oldIds = new Set(snap.memberIds);
+                    this.sampleLogs = this.sampleLogs.filter(l => !oldIds.has(String(l.id)));
+                    this.sampleLogs.push(...records);
+                }, removedIds,
+                () => this.recheckReceptionNumbers(editNumbersToCheck, commonData.landClass1, { ids: editingIdsNow, groupId }));
+            } catch (e) { doneMoving(); throw e; }
+            if (!saved) { doneMoving(); return; }
+            try { await this.applyResultRekey(rekey); } finally { doneMoving(); }
             this.filterAndRenderLogs();
             this.validateAndMarkLogs(linkedLogs).catch(err => // 그룹 수정 후 재검증 (백그라운드)
                 (window.logger?.error || console.error)('VWORLD 재검증 오류:', err)
             );
+            if (this.formReopened(snap, `${linkedLogs.length}건의 시료가 수정되었습니다.`)) return;
             this.cancelEditMode();
             this.showToast(`${linkedLogs.length}건의 시료가 수정되었습니다.`, 'success');
             this.switchView('list');
@@ -2622,6 +2639,7 @@ class SoilSampleManager extends window.BaseSampleManager {
             const soleGroupId = existingLog.groupId
                 && this.sampleLogs.filter(l => l.groupId === existingLog.groupId).length === 1 ? existingLog.groupId : null;
             const snap = this.captureSaveSnapshot('edit', [existingLog], editId, soleGroupId);
+            snap.formSession = this._formSession || 0;
             const editedNumber = String(formData.get('receptionNumber') || '').trim();
             const editedLandClass1 = formData.get('landClass1') || existingLog.landClass1 || LAND_CLASS1_DEFAULT;
             const numberExclude = { ids: [editId], groupId: existingLog.groupId };
@@ -2634,6 +2652,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                     const yearStorageKey = this.getStorageKey(this.selectedYear);
                     const localLogs = SampleUtils.safeParseJSON(yearStorageKey, []);
                     const cloud = await this.fetchCloudReceptionRecords(this.selectedYear);
+                    if (this.staleSave(snap)) return;
                     if (cloud.unavailable) {
                         this.showToast(
                             '클라우드를 확인하지 못했습니다 — 이 컴퓨터의 기록만으로 접수번호를 검사합니다. ' +
@@ -2695,26 +2714,33 @@ class SoilSampleManager extends window.BaseSampleManager {
 
             delete updatedLog.addressVerified; // 주소 편집 시 검증 초기화 (초안에만)
             const rekey = await this.planResultRekey([existingLog], [updatedLog]);
+            if (this.staleSave(snap)) return;
             updatedLog = window.SoilResultRekey.stripRowTags(updatedLog);
             if (!this.confirmResultLoss(rekey)) return;
             const prepared = await this.linkFarmerRecordsInteractive([updatedLog], [existingLog]);
+            if (this.staleSave(snap)) return;
             if (!prepared) return;
             let linkedLog = updatedLog;
-            const saved = this.commitFarmerSave(prepared, snap, (records) => {
-                linkedLog = records[0];
-                // 대기 중 목록이 바뀌었을 수 있다 — 캡처한 logIndex가 아니라 ID로 다시 찾는다
-                const i = this.sampleLogs.findIndex(l => String(l.id) === editId);
-                this.sampleLogs[i] = linkedLog;
-            }, [],
-            () => editedNumber
-                ? this.recheckReceptionNumbers([editedNumber.split('-')[0]], editedLandClass1, numberExclude)
-                : { ok: true });
-            if (!saved) return;
-            await this.applyResultRekey(rekey);
+            const doneMoving = this.markResultMoving(rekey);
+            let saved;
+            try {
+                saved = this.commitFarmerSave(prepared, snap, (records) => {
+                    linkedLog = records[0];
+                    // 대기 중 목록이 바뀌었을 수 있다 — 캡처한 logIndex가 아니라 ID로 다시 찾는다
+                    const i = this.sampleLogs.findIndex(l => String(l.id) === editId);
+                    this.sampleLogs[i] = linkedLog;
+                }, [],
+                () => editedNumber
+                    ? this.recheckReceptionNumbers([editedNumber.split('-')[0]], editedLandClass1, numberExclude)
+                    : { ok: true });
+            } catch (e) { doneMoving(); throw e; }
+            if (!saved) { doneMoving(); return; }
+            try { await this.applyResultRekey(rekey); } finally { doneMoving(); }
             this.filterAndRenderLogs();
             this.validateAndMarkLogs([linkedLog]).catch(err => // 편집 후 재검증 (백그라운드)
                 (window.logger?.error || console.error)('VWORLD 재검증 오류:', err)
             );
+            if (this.formReopened(snap, '수정이 완료되었습니다.')) return;
             this.cancelEditMode();
             this.showToast('수정이 완료되었습니다.', 'success');
             this.switchView('list');
@@ -2901,10 +2927,33 @@ class SoilSampleManager extends window.BaseSampleManager {
      * 수정 저장이 흙토람 검정결과(이 PC)를 어디로 옮길지 계산한다 — 쓰지 않는다 (SAMPL-1-202).
      * 결과를 다 읽지 못해도 자리 정리는 한다(지운 작물 결과가 새 작물에 붙지 않게). 대신 확인창이 그 사실을 말한다.
      */
+    /**
+     * 수정 저장이 기다리는 동안(클라우드 번호 확인·결과 읽기·농가 선택) 수정 화면을 비웠거나 다시 열었는가.
+     * 그러면 이 저장은 버린 화면의 값이다 — 레코드가 그대로라 스냅샷 검사로는 못 잡는다.
+     */
+    staleSave(snap) {
+        if ((this._formSession || 0) === snap.formSession) return false;
+        this.showToast('수정 화면을 다시 열어 이전 저장을 멈췄습니다. 지금 화면에서 다시 저장하세요.', 'warning');
+        return true;
+    }
+
+    /** 수정 화면을 비우거나 다시 열 때마다 — 기다리던 이전 저장은 staleSave 에서 멈춘다 */
+    bumpFormSession() {
+        this._formSession = (this._formSession || 0) + 1;
+        if (this._submitting) this.setSubmitBusy(false);   // 새 화면의 저장 버튼은 눌려야 submitForm 이 알릴 수 있다
+    }
+
+    /** 결과를 옮기는 동안 수정 화면을 다시 열었으면 저장은 끝났어도 새 화면은 닫지 않는다 */
+    formReopened(snap, savedMsg) {
+        if ((this._formSession || 0) === snap.formSession) return false;
+        this.showToast(savedMsg, 'success');
+        return true;
+    }
+
     async planResultRekey(oldLogs, newLogs) {
         const RK = window.SoilResultRekey;
-        const { map, complete } = await RK.readResults(this.selectedYear);
-        const plan = RK.planRekey(oldLogs, newLogs, complete ? map : null,
+        const { maps, complete } = await RK.readResults(this.selectedYear);
+        const plan = RK.planRekey(oldLogs, newLogs, complete ? maps : null,
             { isSibling: (a, b) => window.SampleBundle.isResultSibling(a, b) });
         if (!complete) {
             (window.logger?.warn || console.warn)('[soil] 검정결과 저장소를 다 읽지 못했습니다 — 지워질 결과를 확인할 수 없습니다');
@@ -2934,6 +2983,12 @@ class SoilSampleManager extends window.BaseSampleManager {
     }
 
     /** 접수 저장이 끝난 뒤 결과를 새 자리로 옮긴다. 실패하면 결과는 예전 자리에 남고 알린다 */
+    /** 결과를 옮길 저장이면 접수를 쓰기 전에 흙토람에 알린다 (SoilResultRekey.markMoving) */
+    markResultMoving(rekey) {
+        if (!rekey || (!rekey.changed && !rekey.reshaped)) return () => {};
+        return window.SoilResultRekey.markMoving(this.selectedYear);
+    }
+
     async applyResultRekey(rekey) {
         if (!rekey || (!rekey.changed && !rekey.reshaped)) return;
         const r = await window.SoilResultRekey.applyPlan(rekey, this.selectedYear);
@@ -2987,6 +3042,7 @@ class SoilSampleManager extends window.BaseSampleManager {
     // Override: 리셋 후 타입 고유 초기화 (구분 옵션 재주입/주소/필지)
     // 공통 골격(form.reset/yearSelect/편집해제/navSubmitBtn/날짜/접수번호)은 Base.resetForm
     onAfterFormReset() {
+        this.bumpFormSession();
         const subCatSelect = document.getElementById('subCategory');
         if (subCatSelect) {
             subCatSelect.disabled = false;
@@ -3033,6 +3089,7 @@ class SoilSampleManager extends window.BaseSampleManager {
     // — resolveParcelCategory / resolveParcelPurpose / cropsFromDisplay
 
     populateFormForEdit(log) {
+        this.bumpFormSession();
         this.editingId = log.id;
         this.editingGroupIds = [];
 
@@ -3114,6 +3171,7 @@ class SoilSampleManager extends window.BaseSampleManager {
     }
 
     populateFormForGroupEdit(groupLogs) {
+        this.bumpFormSession();
         const firstLog = groupLogs[0];
 
         // 그룹 수정 모드 플래그 (editingGroupIds: 순서 보존 — submitForm에서 id/createdAt 위치 매핑)

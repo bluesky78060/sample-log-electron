@@ -385,7 +385,9 @@ test.describe('결과를 옮길 수 없을 때 · 저장 실패 · 다른 창 (S
         expect(view).toEqual({ c0: '7.0', c1: '3.3' });
         const st = await stores(h);
         expect([st.idb.s_0_c0?.pH, st.idb.s_0_c1?.pH, st.idb.s_0_c2], JSON.stringify(st.idb)).toEqual(['7.0', '3.3', undefined]);
-        expect([st.ls.s_0_c0?.pH, st.ls.s_0_c1?.pH, st.ls.s_0_c2], JSON.stringify(st.ls)).toEqual(['7.0', '3.3', undefined]);
+        // 결과를 옮길 때 저장소마다 자기 값을 옮긴다(어느 쪽이 새 값인지 토양 화면은 모른다). 백업의 옛 값은 흙토람이
+        // 옮긴 기록으로 자기 실패분을 새 키로 옮겨 다시 쓸 때 맞춰진다 — 기록이 없으면 백업만 옛 값으로 남는다(값은 IndexedDB에 있다)
+        expect([st.ls.s_0_c0?.pH, st.ls.s_0_c1?.pH, st.ls.s_0_c2], JSON.stringify(st.ls)).toEqual([noMoveLog ? '2.2' : '7.0', '3.3', undefined]);
         expect(st.idb.o_0_c0?.ec).toBe('0.7');
     });
 
@@ -759,5 +761,175 @@ test.describe('테스트 봇 지적 (PR #66 7bc5e4b)', () => {
         await h.waitForTimeout(500);
         const st = JSON.stringify(await stores(h));
         expect(st.includes('9.9') || st.includes('2026-01-02'), st).toBe(false);
+    });
+    /** IndexedDB 쪽만 몇 키를 다른 값으로 바꿔 두 저장소를 어긋나게 한다 @param {import('@playwright/test').Page} page @param {Record<string, any>} rows */
+    async function divergeIdb(page, rows) {
+        await page.evaluate(async ({ y, rows }) => {
+            const W = /** @type {any} */ (window);
+            await W.AnalysisDB.init();
+            await W.AnalysisDB.updateKeys('soil', y, Object.keys(rows), (/** @type {any} */ p) => ({ ...p, ...rows }));
+        }, { y: String(YEAR), rows });
+    }
+
+    test('두 저장소 값이 어긋난 결과를 옮길 때 각 저장소는 자기 값을 옮긴다 — 백업의 새 값을 옛 IndexedDB 값으로 덮지 않는다 (독립 리뷰 MAJOR)', async ({ page }) => {
+        // 흙토람에서 배추 2.2 → 7.0, IndexedDB 저장만 실패하고 백업(localStorage)은 성공한 상태
+        await open(page, [rec('s', '7')], { ...results('s'), s_0_c1: { pH: '7.0' } });
+        await divergeIdb(page, { s_0_c1: { pH: '2.2' } });
+        await removeCrop(page, 0);
+        await save(page);
+        const st = await stores(page);
+        expect(st.ls.s_0_c0?.pH, JSON.stringify(st)).toBe('7.0');
+        expect(st.idb.s_0_c0?.pH, JSON.stringify(st)).toBe('2.2');
+        expect(st.ls.s_0_c1).toBeUndefined();
+        expect(st.idb.s_0_c1).toBeUndefined();
+    });
+
+    test('IndexedDB 쪽 행이 비어 있어도 백업에 값이 있으면 지워질 결과로 묻고, 취소하면 그대로다 (독립 리뷰 MAJOR)', async ({ page }) => {
+        const dialogs = [];
+        await open(page, [rec('s', '7')], { ...results('s'), s_0_c1: { pH: '7.0' } });
+        page.removeAllListeners('dialog');
+        page.on('dialog', (d) => { dialogs.push(d.message()); d.dismiss(); });
+        await divergeIdb(page, { s_0_c1: {} });
+        await removeCrop(page, 1);                 // 배추를 지운다 — 백업의 7.0 이 버려진다
+        await page.click('#navSubmitBtn');
+        await page.waitForTimeout(800);
+        expect(dialogs.some((m) => m.includes('지워집니다') && m.includes('배추')), JSON.stringify(dialogs)).toBe(true);
+        const st = await stores(page);
+        expect(st.ls.s_0_c1?.pH, JSON.stringify(st)).toBe('7.0');
+        const logs = await page.evaluate((y) => JSON.parse(localStorage.getItem(`soilSampleLogs_${y}`) || '[]'), YEAR);
+        expect(logs[0].parcels[0].crops.map((/** @type {any} */ c) => c.name)).toEqual(['고추', '배추']);
+    });
+    test('저장이 결과를 읽는 동안 같은 접수를 다시 열면 이전 저장은 멈춘다 — 다시 연 수정 화면도 그대로다 (soil 리뷰 2)', async ({ page }) => {
+        await open(page, [rec('s', '7')], results('s'));
+        await page.evaluate(() => {
+            const W = /** @type {any} */ (window);
+            const real = W.SoilResultRekey.readResults;
+            W.SoilResultRekey.readResults = async (/** @type {any} */ y) => {
+                await new Promise((r) => { W.__releaseRead = r; });
+                return real(y);
+            };
+        });
+        await removeCrop(page, 0);                                     // 고추를 지운 수정
+        await page.click('#navSubmitBtn');
+        await page.waitForFunction(() => typeof /** @type {any} */ (window).__releaseRead === 'function');
+        await page.click('.nav-btn[data-view="list"]');                // 저장을 기다리는 동안 목록으로 가서
+        await page.locator('#logTableBody .btn-edit').first().click(); // 같은 접수를 다시 연다
+        await page.waitForSelector('.parcel-card', { state: 'visible' });
+        await page.evaluate(() => /** @type {any} */ (window).__releaseRead());
+        await page.waitForTimeout(800);
+        const logs = await page.evaluate((y) => JSON.parse(localStorage.getItem(`soilSampleLogs_${y}`) || '[]'), YEAR);
+        expect(logs[0].parcels[0].crops.map((/** @type {any} */ c) => c.name)).toEqual(['고추', '배추']);
+        expect((await stores(page)).ls.s_0_c0?.pH).toBe('1.1');
+        expect(await page.evaluate(() => /** @type {any} */ (window).soilManager.editingId)).toBe('s');   // 다시 연 수정 화면이 닫히지 않았다
+    });
+
+    test('이전 저장이 끝나기 전에 다시 연 화면에서 저장하면 알리고, 이전 저장이 멈춘 뒤에는 저장된다 (soil 재리뷰 1)', async ({ page }) => {
+        await open(page, [rec('s', '7')], results('s'));
+        await page.evaluate(() => {
+            const W = /** @type {any} */ (window);
+            const real = W.SoilResultRekey.readResults;
+            let first = true;
+            W.SoilResultRekey.readResults = async (/** @type {any} */ y) => {
+                if (first) { first = false; await new Promise((r) => { W.__releaseRead = r; }); }
+                return real(y);
+            };
+        });
+        await removeCrop(page, 0);
+        await page.click('#navSubmitBtn');
+        await page.waitForFunction(() => typeof /** @type {any} */ (window).__releaseRead === 'function');
+        await page.click('.nav-btn[data-view="list"]');
+        await page.locator('#logTableBody .btn-edit').first().click();
+        await page.waitForSelector('.parcel-card', { state: 'visible' });
+        await removeCrop(page, 1);                                     // 다시 연 화면에서는 배추를 지운다
+        await page.click('#navSubmitBtn');
+        await expect(page.getByText('이전 저장이 아직 끝나지 않았습니다').first()).toBeVisible();
+        await page.evaluate(() => /** @type {any} */ (window).__releaseRead());
+        await expect(page.locator('#navSubmitBtn')).toBeEnabled();
+        await page.click('#navSubmitBtn');
+        await page.waitForSelector('#listView.active', { timeout: 15000 });
+        const logs = await page.evaluate((y) => JSON.parse(localStorage.getItem(`soilSampleLogs_${y}`) || '[]'), YEAR);
+        expect(logs[0].parcels[0].crops.map((/** @type {any} */ c) => c.name)).toEqual(['고추']);
+    });
+
+    test('결과를 옮기는 동안 다시 연 수정 화면은 이전 저장이 끝나도 닫히지 않는다 (9라운드 MAJOR 1)', async ({ page }) => {
+        await open(page, [rec('s', '7')], results('s'));
+        await page.evaluate(() => {
+            const W = /** @type {any} */ (window);
+            const real = W.SoilResultRekey.applyPlan;
+            W.SoilResultRekey.applyPlan = async (/** @type {any} */ plan, /** @type {any} */ y) => {
+                await new Promise((r) => { W.__releaseApply = r; });
+                return real(plan, y);
+            };
+        });
+        await removeCrop(page, 0);
+        await page.click('#navSubmitBtn');
+        await page.waitForFunction(() => typeof /** @type {any} */ (window).__releaseApply === 'function');
+        await page.click('.nav-btn[data-view="list"]');
+        await page.locator('#logTableBody .btn-edit').first().click();
+        await page.waitForSelector('.parcel-card', { state: 'visible' });
+        await page.evaluate(() => /** @type {any} */ (window).__releaseApply());
+        await page.waitForTimeout(800);
+        const logs = await page.evaluate((y) => JSON.parse(localStorage.getItem(`soilSampleLogs_${y}`) || '[]'), YEAR);
+        expect(logs[0].parcels[0].crops.map((/** @type {any} */ c) => c.name)).toEqual(['배추']);   // 이전 저장은 끝났다
+        expect((await stores(page)).ls.s_0_c0?.pH).toBe('2.2');
+        expect(await page.evaluate(() => /** @type {any} */ (window).soilManager.editingId)).toBe('s');
+        await expect(page.locator('.parcel-card').first()).toBeVisible();
+    });
+
+    test('입력 중이 아니어도 결과를 옮기기 전에는 바뀐 작물 배치를 보여 주지 않는다 (9라운드 MAJOR 3)', async ({ page, context }) => {
+        await open(page, [rec('s', '7')], results('s'));
+        const h = await context.newPage();
+        await h.goto('/heuktoram/');
+        await h.waitForFunction(() => !!(/** @type {any} */ (window).heuktoramManager?.allRows?.length));
+        await page.evaluate(() => {
+            const W = /** @type {any} */ (window);
+            const real = W.SoilResultRekey.applyPlan;
+            W.SoilResultRekey.applyPlan = async (/** @type {any} */ plan, /** @type {any} */ y) => {
+                await new Promise((r) => { W.__releaseApply = r; });
+                return real(plan, y);
+            };
+        });
+        await removeCrop(page, 0);
+        await page.click('#navSubmitBtn');
+        await page.waitForFunction(() => typeof /** @type {any} */ (window).__releaseApply === 'function');
+        await h.waitForTimeout(600);                                   // 접수는 바뀌었고 결과는 아직 옛 자리
+        const mid = await h.evaluate(() => {
+            const m = /** @type {any} */ (window).heuktoramManager;
+            return { rows: m.allRows.length, pending: m._reloadPending };
+        });
+        expect(mid).toEqual({ rows: 4, pending: true });
+        await page.evaluate(() => /** @type {any} */ (window).__releaseApply());
+        await h.waitForFunction(() => {
+            const m = /** @type {any} */ (window).heuktoramManager;
+            return m.allRows.length === 3 && (m.testResults[m.allRows[0].key] || {}).pH === '2.2' && !m._reloadPending;
+        }, null, { timeout: 10000 });
+    });
+
+    test('IndexedDB 를 못 쓸 때 흙토람 창 둘이 거의 같이 저장해도 서로의 입력을 지우지 않는다 (soil 리뷰 1)', async ({ page, context }) => {
+        await context.addInitScript(() => { Object.defineProperty(window, 'indexedDB', { get: () => undefined }); });
+        await page.goto('/soil/');
+        await page.evaluate(({ y, logs, res, rk }) => {
+            localStorage.clear();
+            localStorage.setItem(`soilSampleLogs_${y}`, JSON.stringify(logs));
+            localStorage.setItem(rk, JSON.stringify(res));
+        }, { y: YEAR, logs: [rec('s', '7'), rec('t', '8')], res: { ...results('s'), ...results('t') }, rk: RESULTS_KEY });
+        const [h1, h2] = [await context.newPage(), await context.newPage()];
+        for (const h of [h1, h2]) {
+            await h.goto('/heuktoram/');
+            await h.waitForFunction(() => !!(/** @type {any} */ (window).heuktoramManager?.allRows?.length));
+            expect(await h.evaluate(() => /** @type {any} */ (window).heuktoramManager._resultsSource)).toBe('ls');
+        }
+        // h2 가 바쁜 동안 h1 이 쓴다 — h2 의 localStorage 사본은 h1 의 쓰기를 아직 못 받았다
+        const busy = h2.evaluate(() => {
+            const t = Date.now(); while (Date.now() - t < 600) { /* 바쁜 창 */ }
+            /** @type {any} */ (window).heuktoramManager.handleCellEdit('t_0_c0', 'pH', '6.1');
+        });
+        await h1.waitForTimeout(150);
+        await h1.evaluate(() => /** @type {any} */ (window).heuktoramManager.handleCellEdit('s_0_c0', 'pH', '6.5'));
+        await busy;
+        await h1.waitForTimeout(500);
+        const ls = await h1.evaluate((rk) => JSON.parse(localStorage.getItem(rk) || '{}'), RESULTS_KEY);
+        expect(ls.s_0_c0?.pH, JSON.stringify(ls)).toBe('6.5');
+        expect(ls.t_0_c0?.pH, JSON.stringify(ls)).toBe('6.1');
     });
 });

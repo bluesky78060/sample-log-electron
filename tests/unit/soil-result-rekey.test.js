@@ -166,6 +166,24 @@ describe('applyPlan — 저장소 두 곳', () => {
         expect(JSON.parse(localStorage.getItem('soilTestResults_2030') || '{}')).toEqual({ s_0_c0: { pH: '6.5' } })
         delete W.AnalysisDB
     })
+    it('두 저장소 값이 어긋나면 저장소마다 자기 값을 옮긴다 — 한쪽 값으로 덮지 않는다 (독립 리뷰 MAJOR)', async () => {
+        /** @type {Record<string, any>} */
+        const idb = { s_0_c1: { pH: '2.2' } }
+        const W = /** @type {any} */ (window)
+        W.AnalysisDB = {
+            isReady: () => true, init: async () => {},
+            updateKeys: async (/** @type {any} */ _t, /** @type {any} */ _y, /** @type {string[]} */ keys, /** @type {any} */ fn) => {
+                const partial = Object.fromEntries(keys.filter(k => k in idb).map(k => [k, idb[k]]))
+                const next = fn(partial)
+                for (const k of keys) { if (k in next) idb[k] = next[k]; else delete idb[k] }
+            },
+        }
+        localStorage.setItem('soilTestResults_2032', JSON.stringify({ s_0_c1: { pH: '7.0' } }))
+        expect((await RK.applyPlan(plan, 2032)).ok).toBe(true)
+        expect(idb).toEqual({ s_0_c0: { pH: '2.2' } })
+        expect(JSON.parse(localStorage.getItem('soilTestResults_2032') || '{}')).toEqual({ s_0_c0: { pH: '7.0' } })
+        delete W.AnalysisDB
+    })
     it('IndexedDB가 없고 localStorage 쓰기도 실패하면 ok=false (리뷰 MAJOR 6)', async () => {
         localStorage.setItem('soilTestResults_2031', JSON.stringify({ s_0_c1: { pH: '6.5' } }))
         const spy = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('quota') })
@@ -176,6 +194,24 @@ describe('applyPlan — 저장소 두 곳', () => {
             spy.mockRestore()
         }
         expect(JSON.parse(localStorage.getItem('soilTestResults_2031') || '{}')).toEqual({ s_0_c1: { pH: '6.5' } })
+    })
+})
+
+describe('planRekey — 저장소마다 잃는 결과를 본다 (독립 리뷰 MAJOR)', () => {
+    it('IndexedDB 행이 비어 있어도 백업에 값이 있으면 지워질 결과로 알린다', () => {
+        const oldL = log('s', { crops: [crop('고추'), crop('배추')], subLots: [] })
+        const newL = log('s', { crops: [crop('고추', 's_0_c0')], subLots: [] })
+        const idb = { s_0_c0: { pH: '1.1' }, s_0_c1: {} }
+        const ls = { s_0_c0: { pH: '1.1' }, s_0_c1: { pH: '7.0' } }
+        expect(RK.planRekey([oldL], [newL], idb).lost).toEqual([])
+        expect(RK.planRekey([oldL], [newL], [idb, ls]).lost.map((/** @type {any} */ l) => l.key)).toEqual(['s_0_c1'])
+    })
+    it('한 저장소에서만 남는 행에 같은 값이 있으면 그 저장소에서는 잃지 않는다 — 다른 저장소 기준으로 따로 본다', () => {
+        const oldL = log('s', { crops: [crop('고추'), crop('배추')], subLots: [] })
+        const newL = log('s', { crops: [crop('고추', 's_0_c0')], subLots: [] })
+        const idb = { s_0_c0: { pH: '7.0' }, s_0_c1: { pH: '7.0' } }
+        const ls = { s_0_c0: { pH: '1.1' }, s_0_c1: { pH: '7.0' } }
+        expect(RK.planRekey([oldL], [newL], [idb, ls]).lost.map((/** @type {any} */ l) => l.key)).toEqual(['s_0_c1'])
     })
 })
 
@@ -277,5 +313,35 @@ describe('traceKey — 입력 중인 칸이 어느 행이 됐는지 옮긴 기�
         const p = RK.planRekey([a], [b], {})
         expect(p.changed).toBe(false)
         expect(p.reshaped).toBe(true)
+    })
+})
+
+describe('markMoving / movingPending — 결과를 옮기는 중 표시', () => {
+    it('표시가 있으면 그 연도만 기다리고, 지우면 끝난다', () => {
+        const done = RK.markMoving(2033)
+        expect(RK.movingPending(2033)).toBe(true)
+        expect(RK.movingPending(2034)).toBe(false)
+        done()
+        expect(RK.movingPending(2033)).toBe(false)
+    })
+    it('두 저장의 표시는 따로 지워진다', () => {
+        const a = RK.markMoving(2033)
+        const b = RK.markMoving(2033)
+        a()
+        expect(RK.movingPending(2033)).toBe(true)
+        b()
+        expect(RK.movingPending(2033)).toBe(false)
+    })
+    it('새 표시를 남길 때 오래된 표시는 치운다', () => {
+        localStorage.setItem('soilResultMoving_2033:old', String(Date.now() - 20000))
+        const done = RK.markMoving(2033)
+        expect(localStorage.getItem('soilResultMoving_2033:old')).toBeNull()
+        done()
+    })
+    it('창이 닫혀 남은 표시는 10초 뒤 보지 않는다', () => {
+        const done = RK.markMoving(2033)
+        expect(RK.movingPending(2033, Date.now() + 9000)).toBe(true)
+        expect(RK.movingPending(2033, Date.now() + 10001)).toBe(false)
+        done()
     })
 })

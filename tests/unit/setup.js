@@ -27,5 +27,6 @@ global.localStorage = {
     setItem: (k, v) => _store.set(k, String(v)),
     removeItem: (k) => _store.delete(k),
     clear: () => _store.clear(),
+    key: (i) => [..._store.keys()][i] ?? null,
     get length() { return _store.size }
 }
