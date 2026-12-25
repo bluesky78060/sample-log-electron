@@ -275,11 +275,12 @@
      *
      * @param {Array<Array<string>>} rows
      * @param {Object} mapping
-     * @param {boolean} autoAll  자동부여 강제 여부 — 참이면 수동 번호가 없어 그룹도 없다
+     * 자동부여가 켜져 있어도 번호 열이 있으면 파일의 번호는 **묶음 판별에만** 쓴다(번호 자체는 새로 매긴다) —
+     * 버리면 하위필지 행이 각각 별도 접수가 된다 (SAMPL-1-206). 번호 열이 없으면 판단 근거가 없어 묶지 않는다.
      */
-    function buildSubNumberGroups(rows, mapping, autoAll) {
+    function buildSubNumberGroups(rows, mapping) {
         const groupOf = new Map();
-        if (autoAll || mapping.receptionNumber == null) return groupOf;
+        if (mapping.receptionNumber == null) return groupOf;
         // ⚠️ 지번주소 컬럼이 매핑되지 않으면 모든 주소가 ''이라 **무조건 같아 보인다**
         //    → 전부 분할모드로 오판한다. 하위필지인지 판단할 정보가 없으면 묶지 않는다
         //    (독립 리뷰 지적). 묶지 않아도 각 행은 자기 번호로 등록되므로 유실은 없다.
@@ -423,7 +424,9 @@
         // ⚠️ **본번 행(`5`)이 배치에 있을 때만 묶는다.** `5-1`, `5-2`만 온 파일은
         //    의도를 알 수 없으므로 추측하지 않고 각자 원문 번호로 등록한다.
         //    이 티켓의 목적은 "묶는 것"이 아니라 **조용한 유실을 없애는 것**이다.
-        const groupOf = buildSubNumberGroups(rows, mapping, autoAll);
+        const groupOf = buildSubNumberGroups(rows, mapping);
+        /** 자동부여로 묶인 그룹이 받은 새 본번 (그룹 id → '11' 또는 'F3') */
+        const autoGroupBase = new Map();
 
         const items = [];
         // `sub` = 하위필지로 선두 행에 접힌 행. 신규도 중복도 아니므로 따로 센다 —
@@ -553,17 +556,30 @@
             }
 
             if (useAuto) {
-                // 기존·배치 양쪽을 피해 증가시킨다
-                let candidate = isFill ? nextFill : nextNum;
-                while (pool.has(String(candidate)) || seenPool.has(String(candidate))) candidate++;
-                seenPool.add(String(candidate));
-                recNo = isFill ? `F${candidate}` : String(candidate);
-                // 뒤따르는 수동 행이 이 번호와 충돌하는 것을 감지해야 한다
-                seenLiteralInBatch.add(recNo);
-                if (isFill) nextFill = candidate + 1;
-                else nextNum = candidate + 1;
-                stats.new++;
-                items.push({ status: 'new', display: recNo, rec: { ...rec, receptionNumber: undefined }, auto: true });
+                // 파일에서 한 접수로 묶인 행(5, 5-1…)은 새 번호 하나를 나눠 쓴다 — 첫 행이 번호를 받고 나머지는 가지번호
+                const autoGroup = autoAll ? groupOf.get(rowIndex) : undefined;
+                let baseAuto = autoGroup ? autoGroupBase.get(autoGroup.id) : undefined;
+                if (baseAuto === undefined) {
+                    // 기존·배치 양쪽을 피해 증가시킨다
+                    let candidate = isFill ? nextFill : nextNum;
+                    while (pool.has(String(candidate)) || seenPool.has(String(candidate))) candidate++;
+                    seenPool.add(String(candidate));
+                    baseAuto = isFill ? `F${candidate}` : String(candidate);
+                    // 뒤따르는 수동 행이 이 번호와 충돌하는 것을 감지해야 한다
+                    seenLiteralInBatch.add(baseAuto);
+                    if (isFill) nextFill = candidate + 1;
+                    else nextNum = candidate + 1;
+                    if (autoGroup) autoGroupBase.set(autoGroup.id, baseAuto);
+                }
+                // 본번 행보다 가지번호 행이 먼저 와도 본번은 본번 행의 몫이다
+                recNo = autoGroup && autoGroup.cropIndex > 0 ? `${baseAuto}-${autoGroup.cropIndex}` : baseAuto;
+                if (autoGroup && autoGroup.mode === 'sublot' && autoGroup.cropIndex > 0) {
+                    stats.sub++;
+                    items.push({ status: 'sub', display: recNo, rec: { ...rec, receptionNumber: recNo }, group: autoGroup, auto: true });
+                } else {
+                    stats.new++;
+                    items.push({ status: 'new', display: recNo, rec: { ...rec, receptionNumber: undefined }, auto: true, group: autoGroup });
+                }
             } else {
                 const literal = String(recNo).trim();
                 const base = literal.split('-')[0].trim();
