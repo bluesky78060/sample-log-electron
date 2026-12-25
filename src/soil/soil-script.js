@@ -2572,6 +2572,7 @@ class SoilSampleManager extends window.BaseSampleManager {
             // 흙토람 결과를 어디로 옮길지 먼저 정하고 행 키 표시를 뗀다 (SAMPL-1-202)
             const rekey = await this.planResultRekey(oldGroupLogs, newLogs);
             if (this.staleSave(snap)) return;
+            const taggedLogs = newLogs.slice();   // 농가 선택 뒤 다시 계산할 때 쓴다 (recheckResultLoss)
             newLogs.splice(0, newLogs.length, ...newLogs.map(l => window.SoilResultRekey.stripRowTags(l)));
             const newIds = new Set(newLogs.map(l => l.id));
             const removedIds = oldGroupLogs.filter(l => !newIds.has(l.id)).map(l => l.id);
@@ -2599,8 +2600,11 @@ class SoilSampleManager extends window.BaseSampleManager {
             const prepared = await this.linkFarmerRecordsInteractive(newLogs, oldGroupLogs);
             if (this.staleSave(snap)) return;
             if (!prepared) return; // 접수 화면으로 돌아가기 — 폼·편집 상태 그대로
+            const rekeyNow = await this.recheckResultLoss(rekey, oldGroupLogs, taggedLogs);
+            if (this.staleSave(snap)) return;
+            if (!rekeyNow) return;
             let linkedLogs = newLogs;
-            const doneMoving = this.markResultMoving(rekey);
+            const doneMoving = this.markResultMoving(rekeyNow);
             let saved;
             try {
                 saved = this.commitFarmerSave(prepared, snap, (records) => {
@@ -2612,7 +2616,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                 () => this.recheckReceptionNumbers(editNumbersToCheck, commonData.landClass1, { ids: editingIdsNow, groupId }));
             } catch (e) { doneMoving(); throw e; }
             if (!saved) { doneMoving(); return; }
-            try { await this.applyResultRekey(rekey); } finally { doneMoving(); }
+            try { await this.applyResultRekey(rekeyNow); } finally { doneMoving(); }
             this.filterAndRenderLogs();
             this.validateAndMarkLogs(linkedLogs).catch(err => // 그룹 수정 후 재검증 (백그라운드)
                 (window.logger?.error || console.error)('VWORLD 재검증 오류:', err)
@@ -2715,13 +2719,17 @@ class SoilSampleManager extends window.BaseSampleManager {
             delete updatedLog.addressVerified; // 주소 편집 시 검증 초기화 (초안에만)
             const rekey = await this.planResultRekey([existingLog], [updatedLog]);
             if (this.staleSave(snap)) return;
+            const taggedLog = updatedLog;
             updatedLog = window.SoilResultRekey.stripRowTags(updatedLog);
             if (!this.confirmResultLoss(rekey)) return;
             const prepared = await this.linkFarmerRecordsInteractive([updatedLog], [existingLog]);
             if (this.staleSave(snap)) return;
             if (!prepared) return;
+            const rekeyNow = await this.recheckResultLoss(rekey, [existingLog], [taggedLog]);
+            if (this.staleSave(snap)) return;
+            if (!rekeyNow) return;
             let linkedLog = updatedLog;
-            const doneMoving = this.markResultMoving(rekey);
+            const doneMoving = this.markResultMoving(rekeyNow);
             let saved;
             try {
                 saved = this.commitFarmerSave(prepared, snap, (records) => {
@@ -2735,7 +2743,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                     : { ok: true });
             } catch (e) { doneMoving(); throw e; }
             if (!saved) { doneMoving(); return; }
-            try { await this.applyResultRekey(rekey); } finally { doneMoving(); }
+            try { await this.applyResultRekey(rekeyNow); } finally { doneMoving(); }
             this.filterAndRenderLogs();
             this.validateAndMarkLogs([linkedLog]).catch(err => // 편집 후 재검증 (백그라운드)
                 (window.logger?.error || console.error)('VWORLD 재검증 오류:', err)
@@ -2966,8 +2974,21 @@ class SoilSampleManager extends window.BaseSampleManager {
         return plan;
     }
 
+    /**
+     * 농가 선택을 기다리는 동안 다른 흙토람 창이 지울 행에 결과를 넣었을 수 있다 — 결과를 다시 읽어 계산하고,
+     * 처음 확인 때 없던 손실만 다시 묻는다. 취소면 null. 이동 충돌 검사는 처음 계획의 기록을 기준으로 한다(applyPlan)
+     */
+    async recheckResultLoss(rekey, oldLogs, taggedNewLogs) {
+        const now = await this.planResultRekey(oldLogs, taggedNewLogs);
+        now.seenMoveIds = rekey.seenMoveIds;
+        const asked = new Set([...(rekey.lost || []), ...(rekey.unknownRows || [])].map(r => r.key));
+        const fresh = { ...now, lost: now.lost.filter(r => !asked.has(r.key)),
+            unknownRows: now.unknownRows && now.unknownRows.filter(r => !asked.has(r.key)) };
+        return this.confirmResultLoss(fresh, '저장을 기다리는 동안 흙토람에 결과가 새로 입력됐습니다. ') ? now : null;
+    }
+
     /** 옮길 곳이 없는 결과가 있으면 저장 전에 묻는다. 취소면 false — 접수·결과 모두 그대로 */
-    confirmResultLoss(rekey) {
+    confirmResultLoss(rekey, prefix = '') {
         if (!rekey) return true;
         const label = (rows) => {
             const list = rows.slice(0, 5).map(r => `${r.display}${r.crop?.name || r.crop ? ` ${r.crop?.name || r.crop}` : ''}`).join(', ');
@@ -2975,12 +2996,12 @@ class SoilSampleManager extends window.BaseSampleManager {
         };
         if (rekey.unknown) {
             if (!rekey.unknownRows || rekey.unknownRows.length === 0) return true;
-            return confirm(
+            return confirm(prefix +
                 `이 컴퓨터의 흙토람 검정결과를 읽지 못했습니다. 저장하면 ${label(rekey.unknownRows)}에 입력된 결과가 있었다면 지워집니다. ` +
                 '계속하시겠습니까?');
         }
         if (rekey.lost.length === 0) return true;
-        return confirm(
+        return confirm(prefix +
             `흙토람 검정결과가 입력된 ${rekey.lost.length}개 행(${label(rekey.lost)})의 결과가 저장하면 지워집니다. ` +
             '작물을 지웠거나 어느 작물인지 확인할 수 없어 결과를 이어 붙일 자리가 없습니다. ' +
             '(이 컴퓨터에 입력된 결과만 확인합니다.) 계속하시겠습니까?');

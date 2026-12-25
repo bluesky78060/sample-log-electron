@@ -198,4 +198,30 @@ test.describe('PR #66 재리뷰 MAJOR (SAMPL-1-207)', () => {
         expect(st.ls.s_0_c0?.pH, JSON.stringify(st.ls)).not.toBe('5.0');   // 배추 자리에 고추 값이 남지 않는다
         await expect(page.locator('body')).toContainText('백업', { timeout: 5000 });
     });
+
+    test('5) 손실 확인 뒤 기다리는 동안 지울 행에 결과가 들어오면 다시 묻고, 취소하면 그대로다', async ({ page }) => {
+        await seed(page, [rec('s', '7', ['고추', '배추'])], { s_0_c1: { pH: '2.2' } });   // 고추는 결과 없음 — 처음에는 묻지 않는다
+        const dialogs = [];
+        await openEdit(page, dialogs, (msg) => !msg.includes('검정결과'));
+        await holdFarmer(page);
+        await removeCrop(page, 0);
+        await page.click('#navSubmitBtn');
+        await page.waitForFunction(() => typeof /** @type {any} */ (window).__releaseFarmer === 'function');
+        expect(dialogs.filter(d => d.includes('검정결과'))).toEqual([]);
+        await page.evaluate(async () => {   // 다른 흙토람 창이 고추 행에 결과를 입력·저장했다
+            const W = /** @type {any} */ (window);
+            await W.AnalysisDB.init();
+            await W.AnalysisDB.updateKeys('soil', String(new Date().getFullYear()), ['s_0_c0'], (/** @type {any} */ p) => ({ ...p, s_0_c0: { pH: '9.9' } }));
+            const ls = JSON.parse(localStorage.getItem(`soilTestResults_${new Date().getFullYear()}`) || '{}');
+            ls.s_0_c0 = { pH: '9.9' };
+            localStorage.setItem(`soilTestResults_${new Date().getFullYear()}`, JSON.stringify(ls));
+            W.__releaseFarmer();
+        });
+        await page.waitForTimeout(1000);
+        expect(dialogs.filter(d => d.includes('검정결과')).length).toBe(1);
+        const st = await stores(page);
+        expect(st.idb.s_0_c0?.pH, JSON.stringify(st.idb)).toBe('9.9');
+        expect(st.idb.s_0_c1?.pH).toBe('2.2');
+        expect(await storedCrops(page)).toEqual(['고추', '배추']);
+    });
 });
