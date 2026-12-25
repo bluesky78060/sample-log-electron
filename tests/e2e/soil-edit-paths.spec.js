@@ -184,4 +184,28 @@ test.describe('토양 수정 중 어긋남 (SAMPL-1-205)', () => {
         await page.waitForTimeout(300)
         expect(await page.evaluate(() => /** @type {HTMLInputElement} */ (document.getElementById('receptionNumber')).value)).toBe('700')
     })
+
+    // mergeJSONData 는 id 를 엄격 비교한다 — 기존 숫자 1 과 가져온 문자열 "1" 이 둘 다 남고,
+    // 저장은 String 비교로 찾아 앞에 붙은 가져온 기록을 폼 값으로 덮는다
+    test('③-d 병합으로 같은 id(자료형만 다름)가 들어오면 수정을 취소한다', async ({ page }) => {
+        await seed(page, [
+            mk({ id: 1, groupId: 'ga', receptionNumber: '501', lotAddress: '내성리 1',
+                parcels: [{ id: 'pa', lotAddress: '내성리 1', isMountain: false, subLots: [], crops: [{ name: '고추', area: '1' }], category: '밭', purpose: '무농약', note: '' }] }),
+        ])
+        await page.locator('#logTableBody .btn-edit').first().click()
+        await page.waitForSelector('.parcel-card', { state: 'visible' })
+        await page.waitForTimeout(200)
+        await page.fill('#name', '폼에서고친이름')
+        const imported = [mk({ id: '1', groupId: 'gz', receptionNumber: '901', name: '가져온이름', lotAddress: '내성리 9',
+            parcels: [{ id: 'pz', lotAddress: '내성리 9', isMountain: false, subLots: [], crops: [{ name: '고추', area: '1' }], category: '밭', purpose: '무농약', note: '' }] })]
+        await page.setInputFiles('#loadJsonInput', {
+            name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(imported)),
+        })
+        await page.waitForTimeout(600)
+        expect(await page.evaluate(() => window.soilManager.isEditing())).toBe(false)
+        await page.evaluate(() => window.soilManager.form.requestSubmit())
+        await page.waitForTimeout(800)
+        const after = await stored(page)
+        expect(after.find(x => x.groupId === 'gz')?.name).toBe('가져온이름')   // 가져온 기록이 폼 값으로 덮이지 않는다
+    })
 })
