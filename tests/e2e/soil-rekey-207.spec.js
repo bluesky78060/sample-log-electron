@@ -177,4 +177,25 @@ test.describe('PR #66 재리뷰 MAJOR (SAMPL-1-207)', () => {
         expect(st.idb.s_0_c1?.pH, JSON.stringify(st.idb)).toBe('2.2');
         if (!noMoveLog) expect(st.idb.s_0_c0?.pH, JSON.stringify(st.idb)).toBe('7.0');
     });
+
+    test('4) 결과 백업(localStorage)만 옮기지 못하면 백업에 남은 옛 자리 값이 다른 작물에 보이지 않는다', async ({ page }) => {
+        await seed(page, [rec('s', '7', ['고추', '배추'])], { s_0_c0: { pH: '5.0' }, s_0_c1: { pH: '6.0' } });
+        await openEdit(page);
+        await page.evaluate(async () => {
+            const W = /** @type {any} */ (window);
+            await W.AnalysisDB.init();
+            const real = Storage.prototype.setItem;
+            Storage.prototype.setItem = function (k, v) {
+                if (String(k).startsWith('soilTestResults_')) throw new Error('synthetic quota');
+                return real.call(this, k, v);
+            };
+        });
+        await removeCrop(page, 0);
+        await save(page);
+        await page.waitForTimeout(500);
+        const st = await stores(page);
+        expect(st.idb.s_0_c0?.pH, JSON.stringify(st.idb)).toBe('6.0');
+        expect(st.ls.s_0_c0?.pH, JSON.stringify(st.ls)).not.toBe('5.0');   // 배추 자리에 고추 값이 남지 않는다
+        await expect(page.locator('body')).toContainText('백업', { timeout: 5000 });
+    });
 });

@@ -514,8 +514,10 @@
      * 저장소마다 자기 출발 값을 옮기고, 그 키가 없을 때만 다른 저장소 값을 빌린다(한쪽에만 남은 결과도 따라간다).
      * localStorage는 쓰기 직전에 다시 읽는다 — 기다리는 동안 다른 창이 쓴 값을 옛 사본으로 지우지 않게.
      * IndexedDB가 실패하면 localStorage도 쓰지 않는다 — 두 저장소가 옛 키 그대로 남아 결과가 사라지지 않는다.
+     * 백업(localStorage)만 실패하면 건드리는 키를 백업에서 뺀다(backup: 'dropped') — IndexedDB를 못 읽을 때 흙토람이
+     * 백업을 읽는데, 옛 자리 값이 다른 작물 행에 보이는 것보다 비어 있는 편이 낫다. 그것도 못 하면 backup: 'stale'.
      * @param {{moves: Array<[string, string]>, remove: Array<string>, seenMoveIds?: Array<string>}} plan @param {string|number} year
-     * @returns {Promise<{ok: boolean, error?: any, conflict?: boolean}>}
+     * @returns {Promise<{ok: boolean, error?: any, conflict?: boolean, backup?: 'dropped'|'stale'}>}
      */
     async function applyPlan(plan, year) {
         const keys = touchedKeys(plan);
@@ -554,6 +556,8 @@
             } catch (error) {
                 return { ok: false, error };
             }
+            /** @type {'dropped'|'stale'|undefined} */
+            let backup;
             try {
                 const ls = readLS(year);
                 if (ls != null) localStorage.setItem(lsKey(year), JSON.stringify(applyToMap(ls, plan, sources(ls, idbSeen))));
@@ -561,10 +565,26 @@
                 // IndexedDB에 썼으면 그쪽이 기준(흙토람이 먼저 읽는다)이고 백업만 어긋난다. 못 썼으면 실패다
                 if (!DB) return { ok: false, error };
                 (/** @type {any} */ (window).logger?.warn || console.warn)('[SoilResultRekey] localStorage 백업 갱신 실패:', error);
+                backup = dropFromBackup(keys, year) ? 'dropped' : 'stale';
             }
             recordMoves(plan, year);
-            return { ok: true };
+            return backup ? { ok: true, backup } : { ok: true };
         });
+    }
+
+    /**
+     * 백업에서 키를 뺀다(줄어드는 쓰기라 용량 초과로는 잘 실패하지 않는다). 그것도 못 하면 그 연도 백업을 통째로 지운다.
+     * @param {Array<string>} keys @param {string|number} year @returns {boolean} 백업에 옛 자리 값이 남지 않았는가
+     */
+    function dropFromBackup(keys, year) {
+        try {
+            const ls = readLS(year);
+            if (ls == null) return true;
+            for (const k of keys) delete ls[k];
+            localStorage.setItem(lsKey(year), JSON.stringify(ls));
+            return true;
+        } catch { /* 통째로 지운다 */ }
+        try { localStorage.removeItem(lsKey(year)); return true; } catch { return false; }
     }
 
     const api = { ROW_KEY, readResults, applyPlan, withResultsLock, markMoving, movingPending, readMoves, remapKey, traceKey, fingerprint, remapOps, unclaimedOldRows, diffOps, mergeOps, applyOps, rowsOf, tagFormParcel, tagCrops, tagSubLots, stripRowTags, planRekey, applyToMap, touchedKeys, hasData };

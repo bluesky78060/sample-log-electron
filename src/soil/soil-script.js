@@ -2996,6 +2996,12 @@ class SoilSampleManager extends window.BaseSampleManager {
     async applyResultRekey(rekey) {
         if (!rekey || (!rekey.changed && !rekey.reshaped)) return;
         const r = await window.SoilResultRekey.applyPlan(rekey, this.selectedYear);
+        if (r.ok && r.backup) {
+            this.showToast(r.backup === 'dropped'
+                ? '흙토람 검정결과는 옮겼지만 백업 사본을 고치지 못해, 옮긴 행의 백업을 비웠습니다. 저장 공간을 확인하세요.'
+                : '흙토람 검정결과는 옮겼지만 백업 사본을 고치지도 비우지도 못했습니다. 백업에는 예전 자리 값이 남아 있으니 저장 공간을 확인하세요.', 'warning');
+            return;
+        }
         if (r.ok) return;
         if (r.conflict) {
             this.showToast('다른 창에서 이 접수의 흙토람 검정결과를 먼저 옮겨, 이 창은 결과를 옮기지 않았습니다. 흙토람 화면에서 작물별 값을 확인하세요.', 'warning');
