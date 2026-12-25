@@ -4580,11 +4580,18 @@ class SoilSampleManager extends window.BaseSampleManager {
         });
     }
 
+    /** 저장소·파일에서 복원한 기록에 로드 때와 같은 이관(옛 subLotTarget 등)을 건다. 배열을 제자리에서 고친다 */
+    restoreSavedLogs(data) {
+        let out = data;
+        for (const migrate of this.getAdditionalMigrations()) out = migrate(out) || out;
+        return out;
+    }
+
     async loadAutoSaveForSelectedYear() {
         if (!window.isElectron || !this.FileAPI?.autoSavePath || this.sampleLogs.length > 0) return;
         const autoSaveData = await window.loadFromAutoSaveFile();
         if (autoSaveData && autoSaveData.length > 0) {
-            this.sampleLogs = autoSaveData;
+            this.sampleLogs = this.restoreSavedLogs(autoSaveData);
             localStorage.setItem(this.getStorageKey(this.selectedYear), JSON.stringify(this.sampleLogs));
             this.filterAndRenderLogs();
             if (this.receptionNumberInput) {
@@ -4936,7 +4943,8 @@ class SoilSampleManager extends window.BaseSampleManager {
 
                             if (choice) {
                                 this.deleteGroup(targetLog.groupId, baseNumber);
-                            } else {
+                            } else if (confirm(this.deleteConfirmText(targetLog))) {
+                                // 취소·Esc 도 이 갈래로 오므로 한 번 더 확인해야 삭제를 물릴 수 있다
                                 this.deleteSample(id, targetLog.receptionNumber);
                             }
                             return;
@@ -5343,7 +5351,7 @@ class SoilSampleManager extends window.BaseSampleManager {
         SampleUtils.setupJSONLoadHandler({
             inputElement: loadJsonInput,
             getData: () => this.sampleLogs,
-            setData: (data) => this.applyImportedLogs(data),
+            setData: (data) => this.applyImportedLogs(this.restoreSavedLogs(data)),
             saveData: () => { this.saveLogs(); this.firebaseBatchSync(); },
             renderData: () => this.filterAndRenderLogs(),
             showToast: (msg, type) => this.showToast(msg, type),
@@ -5924,7 +5932,7 @@ class SoilSampleManager extends window.BaseSampleManager {
         if (window.isElectron && this.FileAPI?.autoSavePath && !window.firebaseConfig?.isEnabled()) {
             const autoSaveData = await window.loadFromAutoSaveFile();
             if (autoSaveData && autoSaveData.length > 0 && this.sampleLogs.length === 0) {
-                this.sampleLogs = autoSaveData;
+                this.sampleLogs = this.restoreSavedLogs(autoSaveData);
                 localStorage.setItem(this.getStorageKey(this.selectedYear), JSON.stringify(this.sampleLogs));
                 this.log('로컬 모드: 자동 저장 파일에서 데이터 로드됨:', autoSaveData.length, '건');
                 this.filterAndRenderLogs();
