@@ -311,7 +311,9 @@
             if (members.filter((m) => m.recNo === base).length > 1) continue;
 
             const leadAddr = cell(leader.row, 'lotAddress');
-            const followers = members.filter((m) => m !== leader);
+            // 하위번호 순으로 — 파일이 5-2, 5-1 순이어도 5-1 이 첫 하위필지다 (subLots 순서가 곧 하위번호)
+            const subNo = (m) => { const n = parseInt(m.recNo.split('-')[1], 10); return Number.isNaN(n) ? Infinity : n; };
+            const followers = members.filter((m) => m !== leader).sort((a, b) => subNo(a) - subNo(b));
 
             // ⚠️ 주소 칸이 **비어 있으면** 컬럼이 매핑됐어도 판단 근거가 없다.
             //    빈 값끼리는 `'' === ''`로 "같아 보여" 분할모드로 오판한다
@@ -664,6 +666,7 @@
             } else if (it.status === 'sub') {
                 if (!subLotsByGroup.has(it.group.id)) subLotsByGroup.set(it.group.id, []);
                 subLotsByGroup.get(it.group.id).push({
+                    cropIndex: it.group.cropIndex,
                     lotAddress: it.rec.lotAddress || '',
                     cropsDisplay: it.rec.cropsDisplay || '',
                     area: it.rec.area || '',
@@ -671,7 +674,9 @@
             }
         }
         for (const [gid, lead] of leadsByGroup) {
-            lead.group = { ...lead.group, subLots: subLotsByGroup.get(gid) || [] };
+            const subs = (subLotsByGroup.get(gid) || []).sort((a, b) => a.cropIndex - b.cropIndex)
+                .map(({ cropIndex: _ci, ...lot }) => lot);
+            lead.group = { ...lead.group, subLots: subs };
         }
 
         const { bundles, dropped } = resolveImportBundles(items);

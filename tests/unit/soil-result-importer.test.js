@@ -575,6 +575,18 @@ describe('computePreview — 서브넘버 행은 한 접수로 묶는다 (SAMPL-
         expect(r.items.map(i => i.display)).toEqual(['11-1', '11'])
     })
 
+    // SAMPL-1-207 D1 (soil PR #15 리뷰): 파일의 하위번호 순서와 행 순서가 다르면 지번이 뒤바뀌었다
+    for (const autoNumber of [false, true]) it(`행 순서가 5, 5-2, 5-1 이어도 하위번호와 지번이 맞는다${autoNumber ? ' (자동부여)' : ''}`, () => {
+        const r = run([
+            ['5', 'A', '문단리 224', '고추'],
+            ['5-2', 'A', '문단리 226', '무'],
+            ['5-1', 'A', '문단리 225', '마늘'],
+        ], autoNumber ? { autoNumber: true, nextNumber: 11 } : {})
+        expect(r.items[0].group.subLots.map(l => l.lotAddress)).toEqual(['문단리 225', '문단리 226'])
+        if (autoNumber) expect(r.items.map(i => i.display)).toEqual(['11', '11-2', '11-1'])
+        else expect(r.items.map(i => i.display)).toEqual(['5', '5-2', '5-1'])
+    })
+
     it('자동부여를 켜고 번호 열이 없으면 묶지 않는다 (판단 근거 없음)', () => {
         const r = preview({
             rows: [['A', '문단리 224', '고추'], ['A', '문단리 225', '마늘']],
