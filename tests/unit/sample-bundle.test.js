@@ -17,6 +17,7 @@ beforeAll(async () => {
     await import('../../src/soil/soil-result-importer.js')
     await import('../../src/heuktoram/preview-table.js')
     await import('../../src/heuktoram/heuktoram-result-importer.js')
+    await import('../../src/soil/soil-result-rekey.js')
     SB = W.SampleBundle
     RG = W.ReceptionGroup
     SLR = W.SoilLogRecord

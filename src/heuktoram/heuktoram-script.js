@@ -346,6 +346,14 @@ class HeuktoramManager {
             this.render();
         });
 
+        // 다른 창(토양 접수 수정)이 접수나 결과 자리를 바꾸면 다시 읽는다 (SAMPL-1-202).
+        // 옛 사본을 들고 있다가 다음 입력에서 연도 전체를 다시 쓰면 옮겨 둔 결과를 옛 자리로 되돌린다.
+        window.addEventListener('storage', (e) => {
+            if (e.key !== `soilTestResults_${this.selectedYear}` && e.key !== `soilSampleLogs_${this.selectedYear}`) return;
+            clearTimeout(this._externalReloadTimer);
+            this._externalReloadTimer = setTimeout(() => this.reloadFromOtherWindow(), 100);
+        });
+
         // 전체 선택 체크박스
         this.selectAllCheckbox?.addEventListener('change', () => {
             this.toggleSelectAll(this.selectAllCheckbox.checked);
@@ -415,6 +423,32 @@ class HeuktoramManager {
 
         // 검정 결과 로드 (IDB 우선, 실패 시 localStorage 폴백)
         this.testResults = await this.loadTestResults();
+        // 저장 때 이 창이 바꾼 칸만 가려 쓰는 기준 (saveTestResults)
+        try { this._savedResults = JSON.parse(JSON.stringify(this.testResults)); } catch { this._savedResults = null; }
+        // 아직 쓰지 못한 이 창의 변경은 다른 창이 옮긴 자리로 따라 옮긴 뒤, 다시 읽은 값 위에 얹어 보여 준다
+        const RP = window.SoilResultRekey;
+        if (!this._seenMoves) this._seenMoves = {};
+        const seen = this._seenMoves[this.selectedYear];
+        const failed = this._failedOps?.[this.selectedYear];
+        const moveLog = RP.readMoves(this.selectedYear);
+        if (seen && failed) {
+            for (const entry of moveLog) {
+                if (seen.has(entry.id)) continue;
+                failed.ls = RP.remapOps(failed.ls, entry);
+                failed.idb = RP.remapOps(failed.idb, entry);
+            }
+        }
+        this._seenMoves[this.selectedYear] = new Set(moveLog.map(e => e.id));
+        // 읽어 온 저장소의 실패분만, 바꾸기 전 값이 그대로인 칸에만 얹는다. 기준 사본도 같이 맞춰
+        // 다음 저장이 이것을 새 변경으로 보고 대조 없이 쓰지 않게 한다 — 다시 쓰기는 실패 대기열이 대조하며 한다
+        const pending = failed && (this._resultsSource === 'idb' ? failed.idb : failed.ls);
+        if (pending && pending.size > 0) {
+            const before = JSON.stringify(this.testResults);
+            RP.applyOps(this.testResults, pending, { cas: true });
+            if (this._savedResults && JSON.stringify(this.testResults) !== before) {
+                try { this._savedResults = JSON.parse(JSON.stringify(this.testResults)); } catch { /* 기준 사본은 그대로 */ }
+            }
+        }
 
         // flat rows 생성
         this.buildFlatRows();
@@ -428,6 +462,16 @@ class HeuktoramManager {
             const tail = rec.conflicts.length > 3 ? ` 외 ${rec.conflicts.length - 3}건` : '';
             window.showToast?.(`⚠️ 한 시료 묶음 안에 값이 서로 다른 칸이 있습니다: ${head}${tail}. 확인 후 한 번 다시 입력하세요.`, 'warning');
         }
+    }
+
+    /** 보던 접수만 다시 보여 준다 — 토양 목록에서 골라 연 화면이 전체로 바뀌지 않게 */
+    async reloadFromOtherWindow() {
+        const all = this.allRows || [];
+        if (all.length > 0 && this.flatRows.length < all.length) {
+            this.preSelectedLogIds = new Set(this.flatRows.map(r => r.log.id));
+        }
+        await this.loadData();
+        this.render();
     }
 
     loadSampleLogs() {
@@ -476,12 +520,14 @@ class HeuktoramManager {
 
     async loadTestResults() {
         // IDB 우선 (init에서 마이그레이션 완료 보장)
+        this._resultsSource = 'ls';
         const lsKey = `soilTestResults_${this.selectedYear}`;
         if (window.AnalysisDB?.isReady?.()) {
             try {
                 // fire-and-forget IDB write의 갭 차단: 진행 중 저장 완료까지 대기
                 if (this._pendingIdbSave) { await this._pendingIdbSave.catch(() => {}); }
                 const map = await window.AnalysisDB.getMap('soil', this.selectedYear);
+                this._resultsSource = 'idb';
                 return map || {};
             } catch (e) {
                 (window.logger?.warn || console.warn)('IDB 검정 결과 로드 실패, LS 폴백:', e);
@@ -505,19 +551,61 @@ class HeuktoramManager {
      */
     saveTestResults() {
         const lsKey = `soilTestResults_${this.selectedYear}`;
+        const year = this.selectedYear;
+        const RP = window.SoilResultRekey;
         // 진짜 스냅샷(깊은 복사): 이후 this.testResults 변경이 IDB 비동기 write에 영향 주지 않도록
         let snapshot;
         try { snapshot = JSON.parse(JSON.stringify(this.testResults || {})); }
         catch { snapshot = { ...(this.testResults || {}) }; } // 순환참조 등 극단 케이스 폴백
-        // LS 백업(용량 초과 시 무시 — IDB가 진짜 저장소)
-        try { localStorage.setItem(lsKey, JSON.stringify(snapshot)); }
-        catch (e) { (window.logger?.warn || console.warn)('LS 백업 실패(IDB는 계속):', e); }
-        // IDB 영속 저장 — 진행 중 promise를 보관해 loadTestResults에서 await(fire-and-forget 갭 차단)
+        // 이 창이 바꾼 칸만 쓴다 (SAMPL-1-202) — 연도 전체·행 통째로 쓰면 다른 창(토양 접수 수정)이
+        // 옮겨 둔 결과를 이 창의 옛 사본으로 되돌린다. 쓰지 못한 변경은 남겨 다음 저장 때 다시 쓰되,
+        // 그 칸이 아직 바꾸기 전 값일 때만 쓴다(그 사이 다른 작물의 결과가 옮겨 왔으면 덮지 않는다).
+        const ops = RP.diffOps(this._savedResults, snapshot);
+        this._savedResults = snapshot;
+        if (!this._failedOps) this._failedOps = {};
+        const failed = this._failedOps[year] || (this._failedOps[year] = { ls: new Map(), idb: new Map() });
+        const write = (map, retry, conflicts) => {
+            RP.applyOps(map, retry, { cas: true, conflicts });
+            return RP.applyOps(map, ops);
+        };
+        const reportConflicts = (conflicts) => {
+            if (conflicts.length === 0) return;
+            (window.logger?.warn || console.warn)('[heuktoram] 저장하지 못했던 변경이 다른 창의 수정과 겹쳐 버렸습니다:', conflicts);
+            window.showToast?.(`⚠️ 저장하지 못했던 결과 ${conflicts.length}칸이 다른 창(토양 접수 수정)에서 옮겨진 값과 겹쳐 반영하지 않았습니다. 값을 확인하세요.`, 'warning');
+        };
+        // LS 백업(용량 초과 시 IDB는 계속) — 못 쓴 변경은 다음 저장에 다시
+        const lsRetry = failed.ls;
+        failed.ls = new Map();
+        if (lsRetry.size > 0 || ops.size > 0) {
+            const conflicts = [];
+            try {
+                let map;
+                try { map = JSON.parse(localStorage.getItem(lsKey) || '{}') || {}; }
+                catch { map = JSON.parse(JSON.stringify(snapshot)); } // 깨진 백업은 이 창 사본으로 갈아 끼운다
+                localStorage.setItem(lsKey, JSON.stringify(write(map, lsRetry, conflicts)));
+            } catch (e) {
+                failed.ls = RP.mergeOps(RP.mergeOps(lsRetry, ops), failed.ls);
+                (window.logger?.warn || console.warn)('LS 백업 실패(다음 저장 때 다시):', e);
+            }
+            if (!window.AnalysisDB?.isReady?.()) reportConflicts(conflicts); // IDB가 없으면 LS가 기준이다
+        }
+        // IDB 영속 저장 — 진행 중 promise를 보관해 loadTestResults에서 await(fire-and-forget 갭 차단).
+        // 앞 저장이 끝난 뒤, 그때까지 실패한 변경을 합쳐 쓴다(키 단위 쓰기는 순서가 바뀌면 옛 값이 이긴다)
         if (window.AnalysisDB?.isReady?.()) {
-            this._pendingIdbSave = window.AnalysisDB.saveMap('soil', this.selectedYear, snapshot)
-                .catch(e => {
-                    (window.logger?.error || console.error)('IDB 검정 결과 저장 실패:', e);
-                });
+            const DB = window.AnalysisDB;
+            this._pendingIdbSave = (this._pendingIdbSave || Promise.resolve()).then(() => {
+                const retry = failed.idb;
+                failed.idb = new Map();
+                if (retry.size === 0 && ops.size === 0) return;
+                const conflicts = [];
+                const keys = [...new Set([...retry.keys(), ...ops.keys()])];
+                return DB.updateKeys('soil', year, keys, (partial) => write(partial, retry, conflicts))
+                    .then(() => reportConflicts(conflicts))
+                    .catch(e => {
+                        failed.idb = RP.mergeOps(RP.mergeOps(retry, ops), failed.idb);
+                        (window.logger?.error || console.error)('IDB 검정 결과 저장 실패(다음 저장 때 다시):', e);
+                    });
+            });
         }
     }
 

@@ -141,3 +141,355 @@ test.describe('작물 순서가 바뀌어도 검정결과가 작물을 따라간
     });
 });
 
+
+/** 저장소 두 곳(IndexedDB·localStorage)의 결과 */
+async function stores(page) {
+    return page.evaluate(async (rk) => {
+        const W = /** @type {any} */ (window);
+        await W.AnalysisDB.init();
+        const y = rk.split('_')[1];
+        return { idb: await W.AnalysisDB.getMap('soil', y), ls: JSON.parse(localStorage.getItem(rk) || '{}') };
+    }, RESULTS_KEY);
+}
+
+test.describe('결과를 옮길 수 없을 때 · 저장 실패 · 다른 창 (SAMPL-1-202)', () => {
+    test('지워질 결과 확인창에서 취소하면 접수와 결과가 모두 그대로다', async ({ page }) => {
+        const dialogs = [];
+        page.on('dialog', (d) => { dialogs.push(d.message()); d.dismiss(); });
+        await page.goto('/soil/');
+        await page.evaluate(({ y, logs, res, rk }) => {
+            localStorage.clear();
+            localStorage.setItem(`soilSampleLogs_${y}`, JSON.stringify(logs));
+            localStorage.setItem(rk, JSON.stringify(res));
+        }, { y: YEAR, logs: [rec('s', '7')], res: results('s'), rk: RESULTS_KEY });
+        await page.reload();
+        await page.waitForFunction(() => !!(/** @type {any} */ (window).soilManager));
+        const before = await page.evaluate((y) => localStorage.getItem(`soilSampleLogs_${y}`), YEAR);
+        await page.click('.nav-btn[data-view="list"]');
+        await page.locator('#logTableBody .btn-edit').first().click();
+        await page.waitForSelector('.parcel-card', { state: 'visible' });
+        await removeCrop(page, 0);
+        await page.click('#navSubmitBtn');
+        await expect.poll(() => dialogs.length).toBeGreaterThan(0);
+        expect(dialogs[0]).toContain('7 고추');
+        await expect(page.locator('#formView')).toHaveClass(/active/);
+        expect(await page.evaluate((y) => localStorage.getItem(`soilSampleLogs_${y}`), YEAR)).toBe(before);
+        const st = await stores(page);
+        expect(st.ls).toEqual(results('s'));
+        expect(st.idb).toEqual(results('s'));
+    });
+
+    test('남는 행에 같은 값이 있으면 확인창 없이 저장한다 (흙토람은 한 접수 행에 같은 값을 복사한다)', async ({ page }) => {
+        const same = Object.fromEntries(Object.keys(results('s')).map((k) => [k, { pH: '6.0' }]));
+        const dialogs = [];
+        await open(page, [rec('s', '7')], same);
+        page.on('dialog', (d) => dialogs.push(d.message()));
+        await removeCrop(page, 0);
+        await save(page);
+        expect(dialogs).toEqual([]);
+        const st = await stores(page);
+        expect(Object.keys(st.idb).sort()).toEqual(['s_0_c0', 's_0_s0_c0', 's_0_s0_c1']);
+    });
+
+    test('지운 작물의 결과는 나중에 더한 작물에 되살아나지 않는다 (옛 잔재 키 포함)', async ({ page }) => {
+        // s_0_c2는 이 수정 전부터 남아 있던 잔재(예전 버전의 밀림)다
+        await open(page, [rec('s', '7')], { ...results('s'), s_0_c2: { pH: '9.9' } });
+        await removeCrop(page, 1); // 배추 삭제
+        await save(page);
+        await page.goto('/soil/');
+        await page.waitForFunction(() => !!(/** @type {any} */ (window).soilManager));
+        await page.click('.nav-btn[data-view="list"]');
+        await page.locator('#logTableBody .btn-edit').first().click();
+        await page.waitForSelector('.parcel-card', { state: 'visible' });
+        await page.locator('.btn-add-crop-compact').first().click();
+        await page.waitForSelector('#cropAreaModal:not(.hidden)');
+        for (const name of ['상추', '시금치']) {
+            await page.click('#addCropAreaBtn');
+            const last = page.locator('#cropAreaModal .crop-area-input-row').last();
+            await last.locator('.crop-search-input').fill(name);
+            await last.locator('.area-input').fill('10');
+        }
+        await page.click('#confirmCropAreaBtn');
+        await save(page);
+        const ph = await heuktoramPH(page);
+        expect(ph, JSON.stringify(ph)).toEqual({ 고추: '1.1', 상추: '', 시금치: '', 마늘: '3.3', 무: '4.4' });
+    });
+
+    test('저장 레코드에 행 키 표시가 남지 않는다', async ({ page }) => {
+        await open(page, [rec('s', '7')], results('s'));
+        await removeCrop(page, 0);
+        await save(page);
+        const raw = await page.evaluate((y) => localStorage.getItem(`soilSampleLogs_${y}`) || '', YEAR);
+        expect(raw.includes('_origRowKey'), raw.slice(0, 300)).toBe(false);
+    });
+
+    test('결과 저장소 쓰기가 실패하면 결과는 예전 자리에 남고 알린다', async ({ page }) => {
+        await open(page, [rec('s', '7')], results('s'));
+        await page.evaluate(async () => {
+            const W = /** @type {any} */ (window);
+            await W.AnalysisDB.init();
+            W.AnalysisDB.updateKeys = async () => { throw new Error('synthetic IDB failure'); };
+        });
+        await removeCrop(page, 0);
+        await page.click('#navSubmitBtn');
+        await expect(page.locator('body')).toContainText('새 자리로 옮기지 못했습니다', { timeout: 15000 });
+        const st = await stores(page);
+        expect(st.idb).toEqual(results('s'));
+        expect(st.ls).toEqual(results('s'));
+    });
+
+    test('흙토람 창이 열려 있어도 옮긴 결과를 다시 읽고, 다음 입력이 옛 자리로 되돌리지 않는다', async ({ page, context }) => {
+        await open(page, [rec('s', '7')], results('s'));
+        const h = await context.newPage();
+        await h.goto('/heuktoram/');
+        await h.waitForFunction(() => !!(/** @type {any} */ (window).heuktoramManager?.allRows?.length));
+        await removeCrop(page, 0);
+        await save(page);
+        await h.waitForFunction(() => {
+            const m = /** @type {any} */ (window).heuktoramManager;
+            return m.allRows.length === 3 && (m.testResults[m.allRows[0].key] || {}).pH === '2.2';
+        }, null, { timeout: 10000 });
+        // 흙토람 창에서 다른 칸을 고치면 연도 전체를 다시 쓴다 — 옮긴 자리가 유지돼야 한다
+        await h.evaluate(() => {
+            const m = /** @type {any} */ (window).heuktoramManager;
+            m.handleCellEdit(m.allRows[0].key, 'ec', '0.5');
+        });
+        await h.waitForTimeout(500);
+        const st = await stores(h);
+        expect(st.idb.s_0_c0?.pH, JSON.stringify(st.idb)).toBe('2.2');
+        expect(st.idb.s_0_c1, JSON.stringify(st.idb)).toBeUndefined();
+    });
+
+    test('흙토람 창이 다시 읽기 전에 다른 칸을 고쳐도 옮긴 결과를 되돌리지 않는다 (리뷰 MAJOR 4)', async ({ page, context }) => {
+        const other = rec('o', '8', { groupId: 'G-o' });
+        other.parcels[0].subLots = [];
+        other.parcels[0].crops = [{ name: '상추', area: '10', unit: 'm2' }];
+        other.cropsDisplay = '상추';
+        await open(page, [rec('s', '7'), other], { ...results('s'), o_0_c0: { pH: '5.5' } });
+        const h = await context.newPage();
+        await h.goto('/heuktoram/');
+        await h.waitForFunction(() => !!(/** @type {any} */ (window).heuktoramManager?.allRows?.length));
+        await h.evaluate(() => { /** @type {any} */ (window).heuktoramManager.reloadFromOtherWindow = async () => {}; });
+        await removeCrop(page, 0);
+        await save(page);
+        await h.evaluate(() => {
+            const m = /** @type {any} */ (window).heuktoramManager;
+            m.handleCellEdit('o_0_c0', 'ec', '0.7');
+        });
+        await h.waitForTimeout(500);
+        const st = await stores(h);
+        expect(st.idb.s_0_c0?.pH, JSON.stringify(st.idb)).toBe('2.2');
+        expect(st.idb.s_0_c1, JSON.stringify(st.idb)).toBeUndefined();
+        expect(st.idb.o_0_c0, JSON.stringify(st.idb)).toEqual({ pH: '5.5', ec: '0.7' });
+        expect(st.ls.s_0_c0?.pH, JSON.stringify(st.ls)).toBe('2.2');
+    });
+
+    test('흙토람 창이 다시 읽기 전에 검정일을 모두 지워도 옮긴 결과는 그대로다 (2라운드 MAJOR 2)', async ({ page, context }) => {
+        const dated = Object.fromEntries(Object.entries(results('s')).map(([k, v]) => [k, { ...v, testDate: `${YEAR}-12-01` }]));
+        await open(page, [rec('s', '7')], dated);
+        const h = await context.newPage();
+        await h.goto('/heuktoram/');
+        await h.waitForFunction(() => !!(/** @type {any} */ (window).heuktoramManager?.allRows?.length));
+        await h.evaluate(() => { /** @type {any} */ (window).heuktoramManager.reloadFromOtherWindow = async () => {}; });
+        await removeCrop(page, 0);
+        await save(page);
+        await h.evaluate(() => {
+            const m = /** @type {any} */ (window).heuktoramManager;
+            for (const r of m.allRows) m.setResultWithSiblings(r, 'testDate', '');
+            m.saveTestResults();
+        });
+        await h.waitForTimeout(500);
+        const st = await stores(h);
+        expect(st.idb.s_0_c0, JSON.stringify(st.idb)).toEqual({ pH: '2.2', testDate: '' });
+        expect(st.idb.s_0_c1, JSON.stringify(st.idb)).toBeUndefined();
+        expect(st.ls.s_0_c0, JSON.stringify(st.ls)).toEqual({ pH: '2.2', testDate: '' });
+    });
+
+    test('흙토람의 결과 저장이 실패해도 그 변경은 다음 저장 때 다시 쓰이고, 다시 읽어도 보인다 (2라운드 MAJOR 3·4)', async ({ page }) => {
+        await page.goto('/heuktoram/');
+        await page.evaluate(({ y, logs, res, rk }) => {
+            localStorage.clear();
+            localStorage.setItem(`soilSampleLogs_${y}`, JSON.stringify(logs));
+            localStorage.setItem(rk, JSON.stringify(res));
+        }, { y: YEAR, logs: [rec('s', '7'), Object.assign(rec('o', '8'), { landClass1: '기타' })], res: { ...results('s'), o_0_c0: { pH: '5.0' } }, rk: RESULTS_KEY });
+        await page.reload();
+        await page.waitForFunction(() => !!(/** @type {any} */ (window).heuktoramManager?.allRows?.length));
+        const out = await page.evaluate(async () => {
+            const W = /** @type {any} */ (window);
+            const m = W.heuktoramManager;
+            const real = W.AnalysisDB.updateKeys;
+            let fails = 2;
+            W.AnalysisDB.updateKeys = (...a) => (fails-- > 0 ? Promise.reject(new Error('synthetic')) : real(...a));
+            m.handleCellEdit('o_0_c0', 'ec', '0.9');   // 실패
+            m.handleCellEdit('s_0_c0', 'ec', '1.5');   // 실패 전에 대기열에 들어간 저장 — 앞 변경을 합쳐 쓰다 또 실패
+            await m._pendingIdbSave;
+            const afterFail = await W.AnalysisDB.getMap('soil', m.selectedYear);
+            await m.loadData();                         // 다시 읽어도 못 쓴 변경이 보인다
+            const shown = m.testResults.o_0_c0?.ec;
+            const shownS = m.testResults.s_0_c0?.ec;
+            m.handleCellEdit('s_0_c0', 'ec', '1.6');   // 다음 저장이 못 쓴 변경까지 쓴다
+            await m._pendingIdbSave;
+            return { afterFail: afterFail.o_0_c0?.ec ?? null, shown, shownS, final: await W.AnalysisDB.getMap('soil', m.selectedYear) };
+        });
+        expect(out.afterFail).toBeNull();
+        expect(out.shown).toBe('0.9');
+        expect(out.shownS).toBe('1.5');
+        expect(out.final.o_0_c0?.ec, JSON.stringify(out.final)).toBe('0.9');
+        expect(out.final.s_0_c0?.ec, JSON.stringify(out.final)).toBe('1.6');
+    });
+
+    for (const noMoveLog of [false, true]) test(`흙토람에서 백업 쓰기에 실패한 변경은 결과를 옮긴 뒤 다른 작물을 덮지 않는다 (3라운드 MAJOR 1${noMoveLog ? ' · 이동 기록 저장 실패 4라운드 MAJOR 1' : ''})`, async ({ page, context }) => {
+        const three = rec('s', '7');
+        three.parcels[0].subLots = [];
+        three.parcels[0].crops = [{ name: '고추', area: '10', unit: 'm2' }, { name: '배추', area: '10', unit: 'm2' }, { name: '무', area: '10', unit: 'm2' }];
+        const other = Object.assign(rec('o', '8', { groupId: 'G-o' }), { cropsDisplay: '상추' });
+        other.parcels[0].subLots = [];
+        other.parcels[0].crops = [{ name: '상추', area: '10', unit: 'm2' }];
+        await open(page, [three, other], { s_0_c0: { pH: '1.1' }, s_0_c1: { pH: '2.2' }, s_0_c2: { pH: '3.3' }, o_0_c0: { pH: '5.5' } });
+        const h = await context.newPage();
+        await h.goto('/heuktoram/');
+        await h.waitForFunction(() => !!(/** @type {any} */ (window).heuktoramManager?.allRows?.length));
+        await h.evaluate(async () => {
+            const m = /** @type {any} */ (window).heuktoramManager;
+            const real = Storage.prototype.setItem;
+            let fails = 1;
+            Storage.prototype.setItem = function (k, v) {
+                if (String(k).startsWith('soilTestResults_') && fails-- > 0) throw new Error('synthetic quota');
+                return real.call(this, k, v);
+            };
+            m.testResults.s_0_c1.pH = '7.0';   // 배추 — IndexedDB에는 쓰이고 백업만 실패
+            m.saveTestResults();
+            await m._pendingIdbSave;
+            Storage.prototype.setItem = real;
+        });
+        if (noMoveLog) await page.evaluate(() => {
+            const real = Storage.prototype.setItem;
+            Storage.prototype.setItem = function (k, v) {
+                if (String(k).startsWith('soilResultMoves_')) throw new Error('synthetic quota');
+                return real.call(this, k, v);
+            };
+        });
+        await removeCrop(page, 0);           // 고추 삭제 → c1→c0, c2→c1
+        await save(page);
+        await h.waitForFunction(() => {
+            const m = /** @type {any} */ (window).heuktoramManager;
+            return m.allRows.length === 3 && m.testResults.s_0_c0?.pH === '7.0';
+        }, null, { timeout: 10000 });
+        const view = await h.evaluate(async () => {
+            const m = /** @type {any} */ (window).heuktoramManager;
+            const v = { c0: m.testResults.s_0_c0?.pH, c1: m.testResults.s_0_c1?.pH };
+            m.testResults.o_0_c0.ec = '0.7';
+            m.saveTestResults();
+            await m._pendingIdbSave;
+            return v;
+        });
+        expect(view).toEqual({ c0: '7.0', c1: '3.3' });
+        const st = await stores(h);
+        expect([st.idb.s_0_c0?.pH, st.idb.s_0_c1?.pH, st.idb.s_0_c2], JSON.stringify(st.idb)).toEqual(['7.0', '3.3', undefined]);
+        expect([st.ls.s_0_c0?.pH, st.ls.s_0_c1?.pH, st.ls.s_0_c2], JSON.stringify(st.ls)).toEqual(['7.0', '3.3', undefined]);
+        expect(st.idb.o_0_c0?.ec).toBe('0.7');
+    });
+
+    test('결과를 옮기는 동안 다른 창이 백업에 쓴 값을 지우지 않는다 (3라운드 MAJOR 2)', async ({ page }) => {
+        await open(page, [rec('s', '7')], { ...results('s'), o_0_c0: { pH: '5.5' } });
+        await page.evaluate(() => {
+            const W = /** @type {any} */ (window);
+            let n = 0;
+            W.AnalysisDB.isReady = () => false;
+            W.AnalysisDB.init = async () => {
+                n++;
+                if (n === 2) { // 결과를 옮기기 시작한 뒤 — 다른 창(흙토람)이 백업에 쓴다
+                    const k = String(Object.keys(localStorage).find((x) => x.startsWith('soilTestResults_')));
+                    const m = JSON.parse(localStorage.getItem(k) || '{}');
+                    m.o_0_c0 = { ...m.o_0_c0, ec: '0.7' };
+                    localStorage.setItem(k, JSON.stringify(m));
+                }
+                throw new Error('no IndexedDB');
+            };
+        });
+        await removeCrop(page, 0);
+        await save(page);
+        const ls = await page.evaluate((rk) => JSON.parse(localStorage.getItem(rk) || '{}'), RESULTS_KEY);
+        expect(ls.o_0_c0, JSON.stringify(ls)).toEqual({ pH: '5.5', ec: '0.7' });
+        expect(ls.s_0_c0?.pH, JSON.stringify(ls)).toBe('2.2');
+    });
+
+    test('백업만 실패한 뒤 둘 다 실패한 변경도 다시 읽은 화면과 저장소에 같은 값으로 남는다 (5라운드 MAJOR 2)', async ({ page }) => {
+        await page.goto('/heuktoram/');
+        await page.evaluate(({ y, logs, res, rk }) => {
+            localStorage.clear();
+            localStorage.setItem(`soilSampleLogs_${y}`, JSON.stringify(logs));
+            localStorage.setItem(rk, JSON.stringify(res));
+        }, { y: YEAR, logs: [rec('s', '7'), Object.assign(rec('o', '8'), { landClass1: '기타' })], res: { s_0_c0: { pH: '5.0' }, o_0_c0: { pH: '1.0' } }, rk: RESULTS_KEY });
+        await page.reload();
+        await page.waitForFunction(() => !!(/** @type {any} */ (window).heuktoramManager?.allRows?.length));
+        const out = await page.evaluate(async () => {
+            const W = /** @type {any} */ (window);
+            const m = W.heuktoramManager;
+            const realSet = Storage.prototype.setItem;
+            const realUpd = W.AnalysisDB.updateKeys;
+            let lsFails = 2, idbFails = 1;
+            Storage.prototype.setItem = function (k, v) {
+                if (String(k).startsWith('soilTestResults_') && lsFails-- > 0) throw new Error('synthetic quota');
+                return realSet.call(this, k, v);
+            };
+            m.testResults.s_0_c0.pH = '6.0'; m.saveTestResults(); await m._pendingIdbSave;   // LS만 실패
+            W.AnalysisDB.updateKeys = (...a) => (idbFails-- > 0 ? Promise.reject(new Error('synthetic')) : realUpd(...a));
+            m.testResults.s_0_c0.pH = '7.0'; m.saveTestResults(); await m._pendingIdbSave;   // 둘 다 실패
+            Storage.prototype.setItem = realSet;
+            await m.loadData();
+            const shown = m.testResults.s_0_c0?.pH;
+            m.testResults.o_0_c0.ec = '0.3'; m.saveTestResults(); await m._pendingIdbSave;  // 다음 저장이 못 쓴 것을 다시 쓴다
+            await m.loadData();
+            return { shown, shownAfter: m.testResults.s_0_c0?.pH, idb: (await W.AnalysisDB.getMap('soil', m.selectedYear)).s_0_c0?.pH,
+                ls: JSON.parse(localStorage.getItem(`soilTestResults_${m.selectedYear}`) || '{}').s_0_c0?.pH };
+        });
+        expect(out).toEqual({ shown: '7.0', shownAfter: '7.0', idb: '7.0', ls: '7.0' });
+    });
+
+    test('결과를 읽지 못하면 확인창으로 알리고, 저장해도 지운 작물 결과가 새 작물에 붙지 않는다 (리뷰 MAJOR 3)', async ({ page }) => {
+        const dialogs = [];
+        await open(page, [rec('s', '7')], results('s'));
+        page.on('dialog', (d) => dialogs.push(d.message()));
+        await page.evaluate(async () => {
+            const W = /** @type {any} */ (window);
+            await W.AnalysisDB.init();
+            W.AnalysisDB.getMap = async () => { throw new Error('synthetic read failure'); };
+        });
+        await page.locator('.btn-add-crop-compact').first().click();
+        await page.waitForSelector('#cropAreaModal:not(.hidden)');
+        await page.locator('#cropAreaModal .btn-remove-row').nth(1).click();
+        await page.click('#addCropAreaBtn');
+        const last = page.locator('#cropAreaModal .crop-area-input-row').last();
+        await last.locator('.crop-search-input').fill('상추');
+        await last.locator('.area-input').fill('10');
+        await page.click('#confirmCropAreaBtn');
+        await save(page);
+        expect(dialogs.some((m) => m.includes('읽지 못했습니다')), JSON.stringify(dialogs)).toBe(true);
+        const ph = await heuktoramPH(page);
+        expect(ph, JSON.stringify(ph)).toEqual({ 고추: '1.1', 상추: '', 마늘: '3.3', 무: '4.4' });
+    });
+
+    test('결과 행 펼침이 흙토람 화면의 행 키와 같다 (빈 작물·문자열 하위 지번·필지 없음·다필지)', async ({ page }) => {
+        const shapes = [
+            rec('a', '1'),
+            rec('b', '2-1'),
+            Object.assign(rec('c', '3'), { parcels: [] }),
+            (() => { const r = /** @type {any} */ (rec('d', '4')); r.parcels[0].crops = []; r.parcels[0].subLots = ['내성리 100-5', { lotAddress: '내성리 100-6', crops: [] }]; return r; })(),
+            (() => { const r = rec('e', '5'); r.parcels.push({ ...r.parcels[0], id: 'z2', lotAddress: '내성리 300' }); return r; })(),
+        ];
+        await page.goto('/heuktoram/');
+        await page.evaluate(({ y, logs }) => { localStorage.clear(); localStorage.setItem(`soilSampleLogs_${y}`, JSON.stringify(logs)); }, { y: YEAR, logs: shapes });
+        await page.reload();
+        await page.waitForFunction(() => !!(/** @type {any} */ (window).heuktoramManager?.allRows?.length));
+        const { heuk, rekey } = await page.evaluate(() => {
+            const W = /** @type {any} */ (window);
+            const m = W.heuktoramManager;
+            return {
+                heuk: m.allRows.map((/** @type {any} */ r) => `${r.key}|${r.displayNumber}`),
+                rekey: m.sampleLogs.flatMap((/** @type {any} */ l) => W.SoilResultRekey.rowsOf(l)).map((/** @type {any} */ r) => `${r.key}|${r.display}`),
+            };
+        });
+        expect(rekey).toEqual(heuk);
+    });
+});

@@ -38,6 +38,8 @@ import './preview-table.js';
 // 흙토람은 localStorage를 **직접** 읽는 별도 페이지라, 토양 화면의 로드 마이그레이션이
 // 닿지 않는다. 여기서도 같은 이관을 적용해야 옛 꼬리표 배정이 반영된다.
 import '../soil/sublot-identity.js';
+// 결과 키 행 펼침 (SAMPL-1-202) — 토양 화면이 결과를 옮길 때 쓰는 규칙. e2e가 흙토람 행과 대조한다
+import '../soil/soil-result-rekey.js';
 import '../soil/sample-bundle.js';
 // 경지구분 폴백 단일 출처(window.ReceptionNumber.DEFAULT_LAND_CLASS) — heuktoram-script.js 전에 로드 (SAMPL-1-182)
 import '../soil/reception-number.js';

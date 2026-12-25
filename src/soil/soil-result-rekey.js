@@ -1,0 +1,429 @@
+// @ts-check
+/**
+ * 접수 수정 때 흙토람 검정결과를 작물·지번을 따라 옮긴다 (SAMPL-1-202).
+ *
+ * 결과 키는 행 자리(`${id}_${필지}_c${작물}`·`${id}_${필지}_s${하위}_c${작물}`·`${id}_0_0`)다.
+ * 키 형식은 그대로 두고(이미 저장된 결과와 다른 PC 호환), 수정 폼을 열 때 작물마다
+ * 원래 행 키를 달아 두었다가 저장 뒤 결과를 새 키로 옮긴다.
+ * ⚠️ 결과는 PC마다 로컬(IndexedDB + localStorage)에만 있다 — 다른 PC의 결과는 옮기지 못한다.
+ * ⚠️ 행 펼침은 흙토람 `_rowsForLog`와 같아야 한다. 바꾸면 양쪽을 함께 바꾼다(e2e가 대조한다).
+ *
+ * @global window.SoilResultRekey
+ */
+(function () {
+    'use strict';
+
+    const ROW_KEY = '_origRowKey';
+
+    /** @param {any} v */
+    function hasData(v) {
+        return !!v && typeof v === 'object'
+            && Object.values(v).some(x => x != null && String(x).trim() !== '');
+    }
+
+    /** @param {any} lot */
+    function lotAddressOf(lot) {
+        if (lot == null) return '';
+        return String((typeof lot === 'object' ? lot.lotAddress : lot) ?? '').trim();
+    }
+
+    /**
+     * 레코드 1건 → 흙토람 행들 (키·표시번호·작물·지번).
+     * 하위 지번은 주소와 같은 주소 안의 순번으로 가린다(옛 자료의 중복 주소 대비).
+     * @param {any} log
+     */
+    function rowsOf(log) {
+        /** @type {Array<any>} */
+        const rows = [];
+        if (!log) return rows;
+        const id = String(log.id);
+        const rn = String(log.receptionNumber || '');
+        if (!Array.isArray(log.parcels) || log.parcels.length === 0) {
+            rows.push({ key: `${id}_0_0`, log, logId: id, pi: 0, lot: 'p', crop: null, placeholder: true, display: rn });
+            return rows;
+        }
+        const hasSubLotNumber = /^.+-\d+$/.test(rn);
+        let n = 0;
+        log.parcels.forEach((/** @type {any} */ parcel, /** @type {number} */ pi) => {
+            const real = Array.isArray(parcel?.crops) && parcel.crops.length > 0;
+            const crops = real ? parcel.crops : [null];
+            crops.forEach((/** @type {any} */ crop, /** @type {number} */ ci) => {
+                rows.push({ key: `${id}_${pi}_c${ci}`, log, logId: id, pi, lot: 'p', crop, placeholder: !real,
+                    display: (hasSubLotNumber || n === 0) ? rn : `${rn}-${n}` });
+                n++;
+            });
+            /** @type {Map<string, number>} */
+            const seen = new Map();
+            (Array.isArray(parcel?.subLots) ? parcel.subLots : []).forEach((/** @type {any} */ sub, /** @type {number} */ si) => {
+                const addr = lotAddressOf(sub);
+                const occ = seen.get(addr) || 0;
+                seen.set(addr, occ + 1);
+                const subCrops = (sub && typeof sub === 'object' && Array.isArray(sub.crops) && sub.crops.length > 0) ? sub.crops : [null];
+                subCrops.forEach((/** @type {any} */ crop, /** @type {number} */ ci) => {
+                    rows.push({ key: `${id}_${pi}_s${si}_c${ci}`, log, logId: id, pi, lot: `s:${addr}#${occ}`, crop,
+                        placeholder: crop == null, display: `${rn}-${n}` });
+                    n++;
+                });
+            });
+        });
+        return rows;
+    }
+
+    /**
+     * 수정 폼의 필지에 원래 행 키를 단다 (제자리). 폼 필지의 crops·subLots는
+     * 저장 레코드의 parcels[pi]를 같은 순서로 복사한 것이어야 한다.
+     * crops가 비어 표시값으로 복원한 작물은 첫 작물만 빈 행(c0 또는 레코드 단위 0_0)을 잇는다.
+     * @param {any} formParcel @param {any} log @param {number} pi
+     */
+    function tagFormParcel(formParcel, log, pi) {
+        if (!formParcel || !log) return;
+        tagCrops(formParcel.crops, log, pi);
+        tagSubLots(formParcel.subLots, log, pi);
+    }
+
+    /** 하위 지번 작물에 레코드 log의 pi번 필지 행 키를 단다 @param {Array<any>} subLots @param {any} log @param {number} pi */
+    function tagSubLots(subLots, log, pi) {
+        if (!log || !log.parcels?.[pi]) return;
+        (Array.isArray(subLots) ? subLots : []).forEach((sub, si) => {
+            if (!sub || typeof sub !== 'object' || !Array.isArray(sub.crops)) return;
+            sub.crops.forEach((/** @type {any} */ c, /** @type {number} */ ci) => {
+                if (c && typeof c === 'object') c[ROW_KEY] = `${log.id}_${pi}_s${si}_c${ci}`;
+            });
+        });
+    }
+
+    /** 작물 목록에 레코드 log의 pi번 필지 행 키를 단다 @param {Array<any>} crops @param {any} log @param {number} pi */
+    function tagCrops(crops, log, pi) {
+        const parcel = log.parcels?.[pi];
+        const real = Array.isArray(parcel?.crops) && parcel.crops.length > 0;
+        (Array.isArray(crops) ? crops : []).forEach((c, ci) => {
+            if (!c || typeof c !== 'object') return;
+            if (real) c[ROW_KEY] = `${log.id}_${pi}_c${ci}`;
+            else if (ci === 0) c[ROW_KEY] = parcel ? `${log.id}_${pi}_c0` : `${log.id}_0_0`;
+        });
+    }
+
+    /** @param {any} c */
+    function stripCrop(c) {
+        if (!c || typeof c !== 'object' || !(ROW_KEY in c)) return c;
+        const { [ROW_KEY]: _omit, ...rest } = c;
+        return rest;
+    }
+
+    /**
+     * 저장 레코드에서 행 키 표시를 뺀 사본 (폼 상태 객체는 건드리지 않는다 — 취소 뒤 다시 저장해도 표시가 남아야 한다)
+     * @param {any} rec
+     */
+    function stripRowTags(rec) {
+        if (!rec || !Array.isArray(rec.parcels)) return rec;
+        return {
+            ...rec,
+            parcels: rec.parcels.map((/** @type {any} */ p) => p && typeof p === 'object' ? {
+                ...p,
+                crops: Array.isArray(p.crops) ? p.crops.map(stripCrop) : p.crops,
+                subLots: Array.isArray(p.subLots) ? p.subLots.map((/** @type {any} */ s) =>
+                    (s && typeof s === 'object' && Array.isArray(s.crops)) ? { ...s, crops: s.crops.map(stripCrop) } : s) : p.subLots
+            } : p)
+        };
+    }
+
+    /** a의 값이 있는 칸이 모두 b에 같은 값으로 있는가 @param {any} a @param {any} b */
+    function coveredBy(a, b) {
+        if (!b || typeof b !== 'object') return false;
+        return Object.entries(a).every(([k, v]) => v == null || String(v).trim() === '' || String(b[k] ?? '') === String(v));
+    }
+
+    /** @param {any} log */
+    const parcelCount = (log) => (Array.isArray(log?.parcels) ? log.parcels.length : 0);
+
+    /**
+     * 옛 레코드 → 새 레코드로 결과를 어떻게 옮길지 계산한다 (쓰지 않는다).
+     * - 표시가 달린 작물은 같은 지번(상위 지번끼리, 같은 하위 지번끼리)에 있을 때만 결과를 잇는다.
+     *   상위↔하위로 옮겨진 작물은 다른 지번의 시료라 잇지 않는다.
+     * - 작물이 없던 빈 행은 같은 레코드·같은 지번의 첫 행이 표시 없는 작물이면 그 행이 잇는다.
+     *   상위 지번의 빈 행은 필지가 하나인 레코드끼리만 — 다필지는 순번으로 어느 필지인지 알 수 없다(지우고 더하면 수가 같아진다).
+     * - 잇지 못한 옛 행, 이어받지 않은 새 행 자리는 모두 지운다 — 지운 작물의 결과(옛 잔재 포함)가
+     *   나중에 그 자리에 들어오는 작물에 붙지 않게. 값이 없는 키를 지우는 것은 해가 없다.
+     * - lost는 그렇게 지워지는 값 중 남는 행(같은 시료로 보는 행)에 같은 값이 없는 것이다.
+     * @param {Array<any>} oldLogs @param {Array<any>} newLogs @param {Record<string, any>|null} results null = 읽지 못함
+     * @param {{isSibling?: (a: any, b: any) => boolean}} [opts] 흙토람이 결과를 함께 쓰는 레코드인가
+     * @returns {{moves: Array<[string, string]>, remove: Array<string>, lost: Array<{key: string, display: string, crop: string}>, unknown: boolean, changed: boolean}}
+     */
+    function planRekey(oldLogs, newLogs, results, opts = {}) {
+        const unknown = results == null;
+        const res = results || {};
+        const isSibling = opts.isSibling || ((/** @type {any} */ a, /** @type {any} */ b) => String(a?.id) === String(b?.id));
+        const oldRows = (oldLogs || []).flatMap(rowsOf);
+        const newRows = (newLogs || []).flatMap(rowsOf);
+        const oldByKey = new Map(oldRows.map(r => [r.key, r]));
+        /** @type {Map<string, any>} dest → 옛 행 */
+        const moves = new Map();
+        const claimed = new Set();
+        for (const nr of newRows) {
+            const t = nr.crop && nr.crop[ROW_KEY];
+            const o = t != null ? oldByKey.get(String(t)) : undefined;
+            if (!o || claimed.has(o.key) || o.lot !== nr.lot) continue;
+            claimed.add(o.key);
+            moves.set(nr.key, o);
+        }
+        for (const o of oldRows) {
+            if (!o.placeholder || claimed.has(o.key)) continue;
+            const nr = newRows.find(r => r.logId === o.logId && r.lot === o.lot && r.key.endsWith('_c0')
+                && !moves.has(r.key) && !(r.crop && r.crop[ROW_KEY] != null)
+                && (o.lot !== 'p' || (parcelCount(r.log) === 1 && parcelCount(o.log) <= 1)));
+            if (!nr) continue;
+            claimed.add(o.key);
+            moves.set(nr.key, o);
+        }
+        const remove = new Set();
+        for (const o of oldRows) if (!moves.has(o.key)) remove.add(o.key);
+        for (const nr of newRows) if (!moves.has(nr.key)) remove.add(nr.key);
+        /** @type {Array<any>} */
+        const dropped = oldRows.filter(o => hasData(res[o.key]) && !claimed.has(o.key));
+        for (const nr of newRows) {
+            if (!moves.has(nr.key) && !oldByKey.has(nr.key) && hasData(res[nr.key])) dropped.push(nr);
+        }
+        // 흙토람은 같은 시료로 보는 행에 같은 결과를 복사한다 — 그런 행에 같은 값이 남으면 버려지는 것이 아니다
+        const kept = [...moves].map(([dest, o]) => ({ log: newRows.find(r => r.key === dest)?.log, v: res[o.key] }))
+            .filter(k => hasData(k.v));
+        const lost = dropped
+            .filter(r => !kept.some(k => isSibling(r.log, k.log) && coveredBy(res[r.key], k.v)))
+            .map(r => ({ key: r.key, display: r.display, crop: (r.crop && r.crop.name) || '' }));
+        const pairs = [...moves].filter(([d, o]) => d !== o.key).map(([d, o]) => /** @type {[string, string]} */ ([o.key, d]));
+        return { moves: pairs, remove: [...remove], lost, unknown, changed: pairs.length > 0 || remove.size > 0 };
+    }
+
+    /** 읽지 못한 결과가 있을 때 지워질 수 있는 옛 행 (확인창용) @param {Array<any>} oldLogs @param {ReturnType<typeof planRekey>} plan */
+    function unclaimedOldRows(oldLogs, plan) {
+        const dests = new Set(plan.moves.map(m => m[0]));
+        const removed = new Set(plan.remove);
+        return (oldLogs || []).flatMap(rowsOf).filter(r => removed.has(r.key) && !dests.has(r.key));
+    }
+
+    /**
+     * 계획을 결과 맵 하나에 적용한다 (제자리). 출발 값을 모두 먼저 읽고 쓴다 — c1→c0, c2→c1 같은 사슬 때문이다.
+     * values가 있으면 출발 값을 거기서 먼저 찾는다(두 저장소가 어긋났을 때 한쪽에만 있는 값).
+     * @param {Record<string, any>} map @param {{moves: Array<[string, string]>, remove: Array<string>}} plan
+     * @param {Map<string, any>} [values]
+     */
+    function applyToMap(map, plan, values) {
+        /** @type {Map<string, any>} */
+        const src = new Map();
+        for (const [s] of plan.moves) {
+            const v = values && values.has(s) ? values.get(s) : map[s];
+            if (v !== undefined) src.set(s, JSON.parse(JSON.stringify(v)));
+        }
+        for (const k of plan.remove) delete map[k];
+        for (const [s] of plan.moves) delete map[s];
+        for (const [s, d] of plan.moves) {
+            if (src.has(s)) map[d] = src.get(s);
+            else delete map[d];
+        }
+        return map;
+    }
+
+    /** 계획이 건드리는 키 전부 @param {{moves: Array<[string, string]>, remove: Array<string>}} plan */
+    function touchedKeys(plan) {
+        return [...new Set([...plan.remove, ...plan.moves.flat()])];
+    }
+
+    // ── 흙토람 저장 패치 (칸 단위) ─────────────────────────────────────
+    // 흙토람 창은 결과 사본을 들고 있다가 저장한다. 연도 전체나 행 객체 통째로 쓰면, 그 사이 다른 창이
+    // 옮긴 결과를 옛 값으로 되돌린다. 그래서 이 창이 실제로 바꾼 칸만 쓴다.
+
+    /** @param {any} a @param {any} b */
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+    /**
+     * 기준 사본 → 현재 사본의 칸 단위 변경. 값 undefined = 칸 지움, remove = 행 지움.
+     * prev는 바꾸기 전 값 — 못 쓴 변경을 나중에 다시 쓸 때 그 칸이 그대로인지 대조한다.
+     * @param {Record<string, any>|null} base @param {Record<string, any>} snap
+     * @returns {Map<string, {remove?: boolean, fields?: Record<string, any>, prev?: Record<string, any>}>}
+     */
+    function diffOps(base, snap) {
+        /** @type {Map<string, any>} */
+        const ops = new Map();
+        const b0 = base || {};
+        for (const k of new Set([...Object.keys(b0), ...Object.keys(snap || {})])) {
+            const b = b0[k], cur = snap[k];
+            if (cur === undefined) { if (b !== undefined) ops.set(k, { remove: true, prevRow: b }); continue; }
+            /** @type {Record<string, any>} */
+            const fields = {};
+            /** @type {Record<string, any>} */
+            const prev = {};
+            for (const f of new Set([...Object.keys(b || {}), ...Object.keys(cur || {})])) {
+                if (!same(b?.[f], cur?.[f])) { fields[f] = cur?.[f]; prev[f] = b?.[f]; }
+            }
+            if (Object.keys(fields).length > 0) ops.set(k, { fields, prev });
+        }
+        return ops;
+    }
+
+    /** a 뒤에 b를 한 것과 같은 변경 (prev는 먼저 것) @param {Map<string, any>} a @param {Map<string, any>} b */
+    function mergeOps(a, b) {
+        const out = new Map(a);
+        for (const [k, op] of b) {
+            const prev = out.get(k);
+            if (op.remove || !prev || prev.remove) out.set(k, op);
+            else out.set(k, { fields: { ...prev.fields, ...op.fields }, prev: { ...op.prev, ...prev.prev } });
+        }
+        return out;
+    }
+
+    /**
+     * 맵에 변경을 적용한다(제자리). 없는 행에 빈 값만 쓰는 변경은 행을 만들지 않는다.
+     * opts.cas면 칸이 바꾸기 전 값(prev)과 같을 때만 쓴다 — 그 사이 다른 창이 그 자리에 다른 작물의
+     * 결과를 옮겨 놓았으면 덮지 않고 opts.conflicts에 남긴다.
+     * @param {Record<string, any>} map @param {Map<string, any>} ops
+     * @param {{cas?: boolean, conflicts?: Array<string>}} [opts]
+     */
+    function applyOps(map, ops, opts = {}) {
+        for (const [k, op] of ops) {
+            if (op.remove) {
+                if (opts.cas && map[k] !== undefined && !same(map[k], op.prevRow)) { opts.conflicts?.push(k); continue; }
+                delete map[k];
+                continue;
+            }
+            const cur = { ...(map[k] || {}) };
+            let wrote = false;
+            for (const [f, v] of Object.entries(op.fields || {})) {
+                if (opts.cas && !same(map[k]?.[f], op.prev?.[f])) {
+                    if (!same(map[k]?.[f], v)) opts.conflicts?.push(`${k}.${f}`);
+                    continue;
+                }
+                if (v === undefined) delete cur[f];
+                else cur[f] = v;
+                wrote = true;
+            }
+            if (!wrote || (map[k] === undefined && !hasData(cur))) continue;
+            map[k] = cur;
+        }
+        return map;
+    }
+
+    const lsKey = (/** @type {string|number} */ year) => `soilTestResults_${year}`;
+
+    /** IndexedDB를 쓸 수 있으면 연다 (흙토람과 같은 저장소). 못 열면 localStorage만 쓴다 */
+    async function openDB() {
+        const DB = /** @type {any} */ (window).AnalysisDB;
+        if (!DB) return null;
+        if (!DB.isReady?.()) { try { await DB.init(); } catch { return null; } }
+        return DB.isReady?.() ? DB : null;
+    }
+
+    /** @param {string|number} year @returns {Record<string, any>|null} null = 없음, 읽기 실패는 throw */
+    function readLS(year) {
+        const raw = localStorage.getItem(lsKey(year));
+        return raw == null ? null : (JSON.parse(raw) || {});
+    }
+
+    /**
+     * 이 PC의 결과 (IndexedDB 값 우선, localStorage 백업과 합친다).
+     * 한쪽이라도 읽지 못하면 complete=false — 호출부가 지워질 결과를 모른 채 저장하지 않게 한다.
+     * @param {string|number} year
+     */
+    async function readResults(year) {
+        let complete = true;
+        /** @type {Record<string, any>} */
+        let ls = {};
+        try { ls = readLS(year) || {}; } catch { complete = false; }
+        /** @type {Record<string, any>} */
+        let idb = {};
+        try {
+            const DB = await openDB();
+            // 못 열면 흙토람도 localStorage를 읽는다 — 그때는 localStorage가 기준이다
+            if (DB) idb = (await DB.getMap('soil', year)) || {};
+        } catch { complete = false; }
+        return { map: { ...ls, ...idb }, complete };
+    }
+
+    const movesKey = (/** @type {string|number} */ year) => `soilResultMoves_${year}`;
+    const MOVE_LOG_LIMIT = 50;
+
+    /**
+     * 옮긴 기록을 남긴다 — 흙토람 창이 아직 쓰지 못한 자기 변경(옛 키)을 새 키로 옮길 때 읽는다.
+     * @param {{moves: Array<[string, string]>, remove: Array<string>}} plan @param {string|number} year
+     */
+    function recordMoves(plan, year) {
+        try {
+            const log = JSON.parse(localStorage.getItem(movesKey(year)) || '[]');
+            const list = Array.isArray(log) ? log : [];
+            const id = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
+            list.push({ id, moves: plan.moves, remove: plan.remove });
+            localStorage.setItem(movesKey(year), JSON.stringify(list.slice(-MOVE_LOG_LIMIT)));
+        } catch (e) {
+            (/** @type {any} */ (window).logger?.warn || console.warn)('[SoilResultRekey] 옮긴 기록 저장 실패:', e);
+        }
+    }
+
+    /** @param {string|number} year @returns {Array<{id: string, moves: Array<[string, string]>, remove: Array<string>}>} */
+    function readMoves(year) {
+        try {
+            const log = JSON.parse(localStorage.getItem(movesKey(year)) || '[]');
+            return Array.isArray(log) ? log : [];
+        } catch { return []; }
+    }
+
+    /**
+     * 옛 키의 패치를 옮긴 기록 한 건에 맞춰 새 키로 옮긴다. 지운 행·다른 값이 들어선 행의 패치는 버린다.
+     * @param {Map<string, any>} ops @param {{moves: Array<[string, string]>, remove: Array<string>}} entry
+     */
+    function remapOps(ops, entry) {
+        const dest = new Map((entry.moves || []).map(([s, d]) => [s, d]));
+        const taken = new Set((entry.moves || []).map(([, d]) => d));
+        const removed = new Set(entry.remove || []);
+        /** @type {Map<string, any>} */
+        let out = new Map();
+        for (const [k, op] of ops) {
+            if (dest.has(k)) out = mergeOps(out, new Map([[/** @type {string} */ (dest.get(k)), op]]));
+            else if (!removed.has(k) && !taken.has(k)) out = mergeOps(out, new Map([[k, op]]));
+        }
+        return out;
+    }
+
+    /**
+     * 계획을 IndexedDB(건드리는 키만, 한 트랜잭션) → localStorage 순으로 적용한다.
+     * 출발 값은 IndexedDB에 없으면 localStorage에서 찾는다(한쪽에만 남은 결과도 따라간다).
+     * localStorage는 쓰기 직전에 다시 읽는다 — 기다리는 동안 다른 창이 쓴 값을 옛 사본으로 지우지 않게.
+     * IndexedDB가 실패하면 localStorage도 쓰지 않는다 — 두 저장소가 옛 키 그대로 남아 결과가 사라지지 않는다.
+     * @param {{moves: Array<[string, string]>, remove: Array<string>}} plan @param {string|number} year
+     * @returns {Promise<{ok: boolean, error?: any}>}
+     */
+    async function applyPlan(plan, year) {
+        const keys = touchedKeys(plan);
+        if (keys.length === 0) return { ok: true };
+        /** @type {Map<string, any>} */
+        const values = new Map();
+        const fillFromLS = (/** @type {Record<string, any>|null} */ ls) => {
+            if (ls) for (const [s] of plan.moves) if (!values.has(s) && ls[s] !== undefined) values.set(s, ls[s]);
+        };
+        let DB = null;
+        try {
+            DB = await openDB();
+            if (DB) {
+                await DB.updateKeys('soil', year, keys, (/** @type {Record<string, any>} */ partial) => {
+                    for (const [s] of plan.moves) if (partial[s] !== undefined) values.set(s, partial[s]);
+                    try { fillFromLS(readLS(year)); } catch { /* 백업을 못 읽으면 IndexedDB 값만 */ }
+                    return applyToMap(partial, plan, values);
+                });
+            }
+        } catch (error) {
+            return { ok: false, error };
+        }
+        try {
+            const ls = readLS(year);
+            fillFromLS(ls);
+            if (ls != null) localStorage.setItem(lsKey(year), JSON.stringify(applyToMap(ls, plan, values)));
+        } catch (error) {
+            // IndexedDB에 썼으면 그쪽이 기준(흙토람이 먼저 읽는다)이고 백업만 어긋난다. 못 썼으면 실패다
+            if (!DB) return { ok: false, error };
+            (/** @type {any} */ (window).logger?.warn || console.warn)('[SoilResultRekey] localStorage 백업 갱신 실패:', error);
+        }
+        recordMoves(plan, year);
+        return { ok: true };
+    }
+
+    const api = { ROW_KEY, readResults, applyPlan, readMoves, remapOps, unclaimedOldRows, diffOps, mergeOps, applyOps, rowsOf, tagFormParcel, tagCrops, tagSubLots, stripRowTags, planRekey, applyToMap, touchedKeys, hasData };
+    if (typeof window !== 'undefined') /** @type {any} */ (window).SoilResultRekey = api;
+    if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})();

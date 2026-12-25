@@ -31,6 +31,7 @@ beforeAll(async () => {
     await import('../../src/soil/soil-log-record.js')
     await import('../../src/soil/sublot-identity.js')
     await import('../../src/soil/sample-bundle.js')
+    await import('../../src/soil/soil-result-rekey.js')
     window.BaseSampleManager.prototype.init = function () {
         managers[this.moduleKey] = this
         return new Promise(() => {})
