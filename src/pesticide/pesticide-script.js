@@ -2467,9 +2467,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
                         });
                     }
 
-                    if (this.editingId && memberIds.has(String(this.editingId))) {
-                        this.cancelEditMode();
-                    }
+                    this._cancelEditIfDeleted([...memberIds]);
                 }
             }
 
@@ -2699,9 +2697,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
                     this.selectAllCheckbox.indeterminate = false;
                 }
 
-                if (selectedIds.includes(this.editingId)) {
-                    this.cancelEditMode();
-                }
+                this._cancelEditIfDeleted(selectedIds);
 
                 this.showToast(`${selectedIds.length}건이 삭제되었습니다.`, 'success');
             });
@@ -2811,7 +2807,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
         SampleUtils.setupJSONLoadHandler({
             inputElement: loadJsonInput,
             getData: () => this.sampleLogs,
-            setData: (data) => { this.sampleLogs = data; },
+            setData: (data) => this.applyImportedLogs(data),
             saveData: () => this.saveLogs(),
             renderData: () => this.filterAndRenderLogs(),
             showToast: window.showToast,
@@ -2889,6 +2885,8 @@ class PesticideSampleManager extends window.BaseSampleManager {
         // -- 네비게이션 바 초기화/접수등록 버튼 --
         if (this.navResetBtn) {
             this.navResetBtn.addEventListener('click', () => {
+                // 수정 중이면 폼만 비우지 말고 수정 모드(editingId·「수정 완료」 버튼)까지 푼다
+                if (this.isEditing()) { this.cancelEditMode(); return; }
                 const receptionNumber = document.getElementById('receptionNumber')?.value;
                 const date = document.getElementById('date')?.value;
 

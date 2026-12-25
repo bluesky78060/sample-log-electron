@@ -1531,6 +1531,7 @@ class WaterSampleManager extends window.BaseSampleManager {
                     this.saveLogs();
                     this.filterAndRenderLogs();
                     if (selectAllCheckbox) selectAllCheckbox.checked = false;
+                    this._cancelEditIfDeleted(selectedIds);
 
                     if (window.firestoreDb?.isEnabled()) {
                         Promise.all(selectedIds.map(id =>
@@ -1726,7 +1727,7 @@ class WaterSampleManager extends window.BaseSampleManager {
         SampleUtils.setupJSONLoadHandler({
             inputElement: document.getElementById('loadJsonInput'),
             getData: () => this.sampleLogs,
-            setData: (data) => { this.sampleLogs = data; },
+            setData: (data) => this.applyImportedLogs(data),
             saveData: () => this.saveLogs(),
             renderData: () => this.filterAndRenderLogs(),
             showToast: (msg, type) => this.showToast(msg, type)

@@ -208,4 +208,19 @@ test.describe('토양 수정 중 어긋남 (SAMPL-1-205)', () => {
         const after = await stored(page)
         expect(after.find(x => x.groupId === 'gz')?.name).toBe('가져온이름')   // 가져온 기록이 폼 값으로 덮이지 않는다
     })
+
+    test('⑤ 「초기화」 뒤에는 수정 모드와 「수정 완료」 버튼이 남지 않는다', async ({ page }) => {
+        await seed(page, group('g1', 501, 2))
+        await openGroupEdit(page, 2)
+        await page.click('#navResetBtn')
+        await page.waitForTimeout(400)
+        const st = await page.evaluate(() => ({
+            editing: window.soilManager.isEditing(),
+            cls: /** @type {HTMLElement} */ (document.getElementById('navSubmitBtn')).className,
+            name: /** @type {HTMLInputElement} */ (document.getElementById('name')).value,
+        }))
+        expect(st.name).toBe('')
+        expect(st.editing).toBe(false)
+        expect(st.cls).not.toContain('btn-edit-mode')
+    })
 })

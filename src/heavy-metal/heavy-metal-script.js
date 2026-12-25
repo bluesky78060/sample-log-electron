@@ -1212,6 +1212,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
                     this.listViewStale = true;
                     this.saveLogs();
                     this.filterAndRenderLogs();
+                    this._cancelEditIfDeleted(selectedIds);
                     showToast(`${checked.length}건이 삭제되었습니다.`, 'success');
 
                     // Firebase에서도 삭제
@@ -1423,7 +1424,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
         SampleUtils.setupJSONLoadHandler({
             inputElement: document.getElementById('loadJsonInput'),
             getData: () => this.sampleLogs,
-            setData: (data) => { this.sampleLogs = data; },
+            setData: (data) => this.applyImportedLogs(data),
             saveData: () => this.saveLogs(),
             renderData: () => this.filterAndRenderLogs(),
             showToast: showToast

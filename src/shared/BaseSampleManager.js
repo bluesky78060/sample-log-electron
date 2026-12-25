@@ -331,6 +331,7 @@ class BaseSampleManager {
         // 로컬 삭제 먼저 (UI 블로킹 방지)
         this.sampleLogs = this.sampleLogs.filter(l => String(l.id) !== String(id));
         await this.saveLogs();
+        this._cancelEditIfDeleted([id]);
         this.filterAndRenderLogs();
         this.showToast('삭제되었습니다.', 'success');
 
@@ -1093,6 +1094,41 @@ class BaseSampleManager {
                 });
             }
         }
+    }
+
+    /** 지운 레코드가 고치던 레코드(그룹 수정이면 그 구성원)면 수정을 취소한다 — 남기면 저장할 때 되살아난다 */
+    _cancelEditIfDeleted(ids) {
+        const gone = new Set(ids.map(String));
+        if (gone.has(String(this.editingId)) || (this.editingGroupIds || []).some(id => gone.has(String(id)))) {
+            this.cancelEditMode();
+        }
+    }
+
+    /**
+     * 가져온 대장이 고치던 기록을 바꿀 수 있는가. 대체 가져오기는 객체가 전부 새것이라 항상 그렇다.
+     * 병합은 기존 객체를 그대로 두고 새 ID 만 앞에 붙이므로, 고치던 기록이 그 객체 그대로이고
+     * 새로 붙은 기록이 같은 groupId 도 같은 id(String 비교)도 아니면 폼을 둔다 — 그룹 저장은 같은 groupId 를 전부 갈아 끼워서
+     * 같은 그룹으로 붙은 새 기록은 삼켜진다.
+     */
+    importTouchesEdit(data) {
+        const editIds = new Set([this.editingId, ...(this.editingGroupIds || [])].filter(Boolean).map(String));
+        const current = new Set(this.sampleLogs);
+        const edited = this.sampleLogs.filter(l => editIds.has(String(l.id)));
+        if (edited.length === 0) return true;
+        if (!edited.every(l => data.includes(l))) return true;
+        const groupIds = new Set(edited.map(l => l.groupId).filter(Boolean));
+        // 새로 붙은 기록이 같은 그룹이거나, 저장이 String 비교로 찾는 id 와 겹치면(병합은 id 를 엄격 비교해 1 과 "1" 이 둘 다 남는다)
+        return data.some(l => !current.has(l)
+            && (editIds.has(String(l.id)) || (l.groupId && groupIds.has(l.groupId))));
+    }
+
+    /** JSON 가져오기의 setData — 고치던 기록이 바뀔 수 있으면 수정을 취소하고 알린다 */
+    applyImportedLogs(data) {
+        if (this.isEditing() && this.importTouchesEdit(data)) {
+            this.cancelEditMode();
+            this.showToast('가져오기로 고치던 기록이 바뀌어 수정을 취소했습니다.', 'info');
+        }
+        this.sampleLogs = data;
     }
 
     /**
