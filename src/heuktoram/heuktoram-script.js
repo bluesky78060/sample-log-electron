@@ -253,6 +253,9 @@ class HeuktoramManager {
             getSiblingRows: (row) => this.siblingRowsOf(row),
             bundleOf: (row) => window.SampleBundle.bundleIdOf(row?.log),
             saveTestResults: () => this.saveTestResults(),
+            // 다른 창 변경으로 다시 읽었거나 다시 읽기 전이면 미리보기의 행 키를 믿을 수 없다 (SAMPL-1-202)
+            dataVersion: () => this._dataVersion || 0,
+            isBusy: () => this.blockedByPendingReload(),
             rerender: () => {
                 this.render();
                 this.validateAllRanges();
@@ -349,9 +352,10 @@ class HeuktoramManager {
         // 다른 창(토양 접수 수정)이 접수나 결과 자리를 바꾸면 다시 읽는다 (SAMPL-1-202).
         // 옛 사본을 들고 있다가 다음 입력에서 연도 전체를 다시 쓰면 옮겨 둔 결과를 옛 자리로 되돌린다.
         window.addEventListener('storage', (e) => {
-            if (e.key !== `soilTestResults_${this.selectedYear}` && e.key !== `soilSampleLogs_${this.selectedYear}`) return;
-            clearTimeout(this._externalReloadTimer);
-            this._externalReloadTimer = setTimeout(() => this.reloadFromOtherWindow(), 100);
+            // 옮긴 기록도 본다 — 결과가 IndexedDB에만 있으면 결과 쪽 이벤트 없이 기록만 늦게 온다
+            const y = this.selectedYear;
+            if (![`soilTestResults_${y}`, `soilSampleLogs_${y}`, `soilResultMoves_${y}`].includes(e.key)) return;
+            this.scheduleExternalReload(100);
         });
 
         // 전체 선택 체크박스
@@ -372,6 +376,7 @@ class HeuktoramManager {
         this.bulkTestDateInput?.addEventListener('change', () => {
             const testDate = this.bulkTestDateInput.value;
             if (!testDate) return;
+            if (this.blockedByPendingReload()) { this.bulkTestDateInput.value = ''; return; }
             for (const row of this.flatRows) this.setResultWithSiblings(row, 'testDate', testDate);
             this.saveTestResults();
             this.render();
@@ -380,6 +385,7 @@ class HeuktoramManager {
 
         // 검정일 일괄 삭제
         document.getElementById('clearTestDateBtn')?.addEventListener('click', () => {
+            if (this.blockedByPendingReload()) return;
             if (!confirm('모든 행의 검정일을 삭제하시겠습니까?')) return;
             for (const row of this.flatRows) this.setResultWithSiblings(row, 'testDate', '');
             if (this.bulkTestDateInput) this.bulkTestDateInput.value = '';
@@ -420,6 +426,9 @@ class HeuktoramManager {
     async loadData() {
         // 토양 접수 데이터 로드
         this.sampleLogs = this.loadSampleLogs();
+        this._dataVersion = (this._dataVersion || 0) + 1;   // 가져오기 미리보기가 옛 행으로 계산됐는지 (setupResultImporter)
+        // 이 레코드와 함께 읽은 옮긴 기록 — 칸마다 「그렸을 때」 기준으로 남긴다 (restoreEditingCell)
+        this._loadedMoveIds = new Set(window.SoilResultRekey.readMoves(this.selectedYear).map(e => e.id));
 
         // 검정 결과 로드 (IDB 우선, 실패 시 localStorage 폴백)
         this.testResults = await this.loadTestResults();
@@ -466,12 +475,69 @@ class HeuktoramManager {
 
     /** 보던 접수만 다시 보여 준다 — 토양 목록에서 골라 연 화면이 전체로 바뀌지 않게 */
     async reloadFromOtherWindow() {
-        const all = this.allRows || [];
-        if (all.length > 0 && this.flatRows.length < all.length) {
-            this.preSelectedLogIds = new Set(this.flatRows.map(r => r.log.id));
+        this._reloadScheduled = false;
+        // 입력 중이거나 붙잡아 둔 칸의 작물이 바뀌었는데 옮긴 기록이 아직 안 왔으면(접수를 먼저 쓰고 결과를 옮긴다) 조금 기다린다
+        const editing = [...(this._heldEdits || [])];
+        const focused = this.captureEditingCell();
+        if (focused) editing.push(focused);
+        if (editing.length > 0 && (this._reloadDefers || 0) < 20) {
+            const logs = this.loadSampleLogs();
+            const moves = window.SoilResultRekey.readMoves(this.selectedYear);
+            if (editing.some(ed => this.traceEdit(ed, moves, logs) === undefined)) {
+                this._reloadDefers = (this._reloadDefers || 0) + 1;
+                this.scheduleExternalReload(150);
+                return;
+            }
         }
-        await this.loadData();
-        this.render();
+        this._reloadDefers = 0;
+        try {
+            const all = this.allRows || [];
+            if (all.length > 0 && this.flatRows.length < all.length) {
+                this.preSelectedLogIds = new Set(this.flatRows.map(r => r.log.id));
+            }
+            await this.loadData();
+            this.render();
+            const held = this._heldEdits || [];
+            this._heldEdits = [];
+            const moves = window.SoilResultRekey.readMoves(this.selectedYear);
+            for (const ed of held) {
+                if (ed.text.trim() === ed.orig.trim()) continue;
+                const t = this.traceEdit(ed, moves, this.sampleLogs);
+                if (!t) { this.toastDroppedEdit(ed); continue; }
+                const i = this.flatRows.findIndex(r => r.key === t.key);
+                const td = i >= 0 ? this.tableBody?.querySelector(`td[data-row="${i}"][data-field="${ed.field}"]`) : null;
+                if (td) td.textContent = ed.text.trim();
+                this.handleCellEdit(t.key, ed.field, ed.text.trim());
+            }
+        } finally {
+            this._reloadPending = this._reloadScheduled;   // 다시 읽기가 실패해도 붙잡기·막기를 풀어 둔다
+        }
+    }
+
+    /** 다른 창의 변경을 다시 읽기 전에는 여러 칸을 한꺼번에 쓰지 않는다 — 들고 있는 키가 이미 다른 작물 자리일 수 있다 */
+    blockedByPendingReload() {
+        if (!this._reloadPending) return false;
+        window.showToast?.('다른 창에서 접수가 바뀌어 다시 읽는 중입니다. 잠시 뒤 다시 해 주세요.', 'warning');
+        return true;
+    }
+
+    /** 다른 창의 변경을 다시 읽기로 한다. 다시 읽기 전까지 칸을 떠나도 바로 저장하지 않는다 (blur 참조) */
+    scheduleExternalReload(ms) {
+        clearTimeout(this._externalReloadTimer);
+        this._reloadPending = true;
+        this._reloadScheduled = true;
+        this._externalReloadTimer = setTimeout(() => this.reloadFromOtherWindow(), ms);
+    }
+
+    /** @returns {{key: string, logId: string}|null|undefined} SoilResultRekey.traceKey 참조 */
+    traceEdit(ed, moves, logs) {
+        if (ed.year !== this.selectedYear) return null;
+        return window.SoilResultRekey.traceKey({ key: ed.key, logId: ed.logId, fp: ed.fp, seen: ed.seen }, moves, logs);
+    }
+
+    toastDroppedEdit(ed) {
+        const label = this.fieldRanges?.[ed.field]?.label || ed.field;
+        window.showToast?.(`⚠️ 입력 중이던 ${ed.display} ${ed.cropName} ${label} 값 「${ed.text.trim()}」은 다른 창에서 그 행이 지워지거나 바뀌어 반영하지 않았습니다. 확인 후 다시 입력하세요.`, 'warning', 8000);
     }
 
     loadSampleLogs() {
@@ -716,11 +782,14 @@ class HeuktoramManager {
 
     render() {
         if (!this.tableBody) return;
+        const editing = this.captureEditingCell();
+        this._fpCache = null;
 
         if (this.flatRows.length === 0) {
-            this.tableBody.innerHTML = '';
+            this.replaceRows(() => { this.tableBody.innerHTML = ''; });
             if (this.emptyState) this.emptyState.style.display = 'flex';
             if (this.recordCount) this.recordCount.textContent = '0건';
+            if (editing) this.restoreEditingCell(editing);
             return;
         }
 
@@ -735,11 +804,81 @@ class HeuktoramManager {
             fragment.appendChild(tr);
         }
 
-        this.tableBody.innerHTML = '';
-        this.tableBody.appendChild(fragment);
+        this.replaceRows(() => {
+            this.tableBody.innerHTML = '';
+            this.tableBody.appendChild(fragment);
+        });
+        if (editing) this.restoreEditingCell(editing);
 
         // 기존 검정결과 범위 검증
         this.validateAllRanges();
+    }
+
+    /**
+     * 행을 갈아 끼운다. 입력 중인 칸을 떼어 내면 blur가 나는데, 그 칸이 들고 있던 키는 다른 창이
+     * 결과를 옮긴 뒤라면 다른 작물의 자리일 수 있다 — 그때 저장하면 남의 결과를 덮는다(SAMPL-1-202 실측).
+     * 그래서 이 동안의 blur는 저장하지 않고, 입력은 restoreEditingCell이 새 칸으로 옮긴다.
+     */
+    replaceRows(fn) {
+        this._replacingRows = true;
+        try { fn(); } finally { this._replacingRows = false; }
+    }
+
+    /** 레코드 모양(SoilResultRekey.fingerprint)을 렌더 한 번 동안 레코드마다 한 번만 센다 */
+    logFingerprint(log) {
+        if (!this._fpCache) this._fpCache = new Map();
+        if (!this._fpCache.has(log)) this._fpCache.set(log, window.SoilResultRekey.fingerprint(log));
+        return this._fpCache.get(log);
+    }
+
+    /** 커서가 있는 결과 칸과 그 안의 글자·커서 위치 (아직 저장 전일 수 있다) */
+    captureEditingCell() {
+        const td = document.activeElement;
+        const meta = td && this.tableBody?.contains(td) ? td._editMeta : null;
+        if (!meta) return null;
+        let caret = null;
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount > 0 && td.contains(sel.anchorNode)) {
+            const r = sel.getRangeAt(0);
+            const pre = document.createRange();
+            pre.selectNodeContents(td);
+            pre.setEnd(r.startContainer, r.startOffset);
+            const start = pre.toString().length;
+            caret = { start, end: start + r.toString().length };
+        }
+        return { ...meta, text: td.textContent, caret };
+    }
+
+    /**
+     * 다시 그린 표에서 같은 작물의 칸을 찾아 입력 중이던 글자와 커서를 되돌린다.
+     * 어느 작물인지는 옮긴 기록으로만 확정한다(traceKey). 확정하지 못하면 글자를 다른 행에 붙이지 않고 알린다.
+     */
+    restoreEditingCell(ed) {
+        const t = this.traceEdit(ed, window.SoilResultRekey.readMoves(this.selectedYear), this.sampleLogs);
+        const i = t ? this.flatRows.findIndex(r => r.key === t.key) : -1;
+        const td = i >= 0 ? this.tableBody.querySelector(`td[data-row="${i}"][data-field="${ed.field}"]`) : null;
+        const dirty = ed.text.trim() !== ed.orig.trim();
+        if (!td) {
+            if (dirty) this.toastDroppedEdit(ed);
+            return;
+        }
+        if (dirty) td.textContent = ed.text;
+        td.focus();
+        td._editMeta.orig = ed.orig;   // 아직 저장하지 않은 입력 — 기준은 처음 칸에 들어왔을 때 값
+        const sel = window.getSelection();
+        if (!sel) return;
+        const range = document.createRange();
+        const node = td.firstChild;
+        if (node && node.nodeType === Node.TEXT_NODE && ed.caret) {
+            const len = node.textContent.length;
+            range.setStart(node, Math.min(ed.caret.start, len));
+            range.setEnd(node, Math.min(ed.caret.end, len));
+        } else {
+            range.selectNodeContents(td);
+            range.collapse(false);
+        }
+        sel.removeAllRanges();
+        sel.addRange(range);
     }
 
     createTableRow(row, rowIdx) {
@@ -852,15 +991,26 @@ class HeuktoramManager {
             td.setAttribute('data-field', field);
             td.contentEditable = true;
             td.textContent = result[field] || '';
+            td._editMeta = { key: row.key, field, year: this.selectedYear, logId: row.log?.id, fp: this.logFingerprint(row.log),
+                seen: this._loadedMoveIds || new Set(), orig: td.textContent, display: row.displayNumber || '', cropName: row.crop?.name || '' };
 
             // 포커스 이벤트
             td.addEventListener('focus', () => {
                 this.focusedCell = { rowIdx, colIdx: ci };
                 td.classList.add('focused');
+                td._editMeta.orig = td.textContent;   // 다시 그려도 입력이 있었는지 가리는 기준 (restoreEditingCell)
             });
             td.addEventListener('blur', () => {
                 td.classList.remove('focused');
                 this.focusedCell = null;  // M-3: 포커스 해제 시 초기화
+                if (this._replacingRows) return;  // 다시 그리느라 떼어 낸 칸 — replaceRows 참조
+                if (this._reloadPending) {
+                    // 다른 창의 변경을 아직 다시 읽지 않았다 — 이 칸의 키가 이미 다른 작물 자리일 수 있다.
+                    // 다시 읽은 뒤 옮긴 기록으로 자리를 찾아 쓴다 (reloadFromOtherWindow)
+                    if (!this._heldEdits) this._heldEdits = [];
+                    this._heldEdits.push({ ...td._editMeta, text: td.textContent, caret: null });
+                    return;
+                }
                 this.handleCellEdit(row.key, field, td.textContent.trim());
             });
 
@@ -1170,6 +1320,7 @@ class HeuktoramManager {
         if (!activeEl || !activeEl.classList.contains('editable-cell')) return;
 
         event.preventDefault();
+        if (this.blockedByPendingReload()) return;
 
         const clipData = event.clipboardData || window.clipboardData;
         const text = clipData.getData('text/plain');
@@ -1277,6 +1428,7 @@ class HeuktoramManager {
     }
 
     applyBulkValues() {
+        if (this.blockedByPendingReload()) return;
         if (this.selectedKeys.size === 0) {
             if (window.showToast) window.showToast('선택된 항목이 없습니다.', 'warning');
             return;

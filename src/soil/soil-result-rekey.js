@@ -133,13 +133,20 @@
         return Object.entries(a).every(([k, v]) => v == null || String(v).trim() === '' || String(b[k] ?? '') === String(v));
     }
 
+    /** 레코드의 결과 행 모양 — 행 키와 작물(이름·면적·단위). 옮긴 기록의 앞뒤 확인에 쓴다 @param {any} log */
+    function fingerprint(log) {
+        return rowsOf(log).map(r => `${r.key}|${r.crop?.name ?? ''}|${r.crop?.area ?? ''}|${r.crop?.unit ?? ''}`).join('\n');
+    }
+    /** @param {string} fp @param {string} key */
+    const fingerprintHasKey = (fp, key) => fp.split('\n').some(l => l.split('|')[0] === key);
+
     /** @param {any} log */
     const parcelCount = (log) => (Array.isArray(log?.parcels) ? log.parcels.length : 0);
 
     /**
      * 옛 레코드 → 새 레코드로 결과를 어떻게 옮길지 계산한다 (쓰지 않는다).
-     * - 표시가 달린 작물은 같은 지번(상위 지번끼리, 같은 하위 지번끼리)에 있을 때만 결과를 잇는다.
-     *   상위↔하위로 옮겨진 작물은 다른 지번의 시료라 잇지 않는다.
+     * - 표시가 달린 작물은 어디로 옮겨졌든(하위 지번을 지워 상위로 돌아온 작물 포함) 결과를 잇는다 —
+     *   작물이 남으면 결과도 따라간다. 같은 표시가 두 행 이상에 있으면 어느 쪽인지 모르므로 잇지 않는다.
      * - 작물이 없던 빈 행은 같은 레코드·같은 지번의 첫 행이 표시 없는 작물이면 그 행이 잇는다.
      *   상위 지번의 빈 행은 필지가 하나인 레코드끼리만 — 다필지는 순번으로 어느 필지인지 알 수 없다(지우고 더하면 수가 같아진다).
      * - 잇지 못한 옛 행, 이어받지 않은 새 행 자리는 모두 지운다 — 지운 작물의 결과(옛 잔재 포함)가
@@ -147,7 +154,7 @@
      * - lost는 그렇게 지워지는 값 중 남는 행(같은 시료로 보는 행)에 같은 값이 없는 것이다.
      * @param {Array<any>} oldLogs @param {Array<any>} newLogs @param {Record<string, any>|null} results null = 읽지 못함
      * @param {{isSibling?: (a: any, b: any) => boolean}} [opts] 흙토람이 결과를 함께 쓰는 레코드인가
-     * @returns {{moves: Array<[string, string]>, remove: Array<string>, lost: Array<{key: string, display: string, crop: string}>, unknown: boolean, changed: boolean}}
+     * @returns {{moves: Array<[string, string]>, remove: Array<string>, lost: Array<{key: string, display: string, crop: string}>, unknown: boolean, changed: boolean, before: Record<string, string>, after: Record<string, string>, reshaped: boolean}}
      */
     function planRekey(oldLogs, newLogs, results, opts = {}) {
         const unknown = results == null;
@@ -159,10 +166,16 @@
         /** @type {Map<string, any>} dest → 옛 행 */
         const moves = new Map();
         const claimed = new Set();
+        /** @type {Map<string, number>} */
+        const tagCount = new Map();
         for (const nr of newRows) {
             const t = nr.crop && nr.crop[ROW_KEY];
-            const o = t != null ? oldByKey.get(String(t)) : undefined;
-            if (!o || claimed.has(o.key) || o.lot !== nr.lot) continue;
+            if (t != null) tagCount.set(String(t), (tagCount.get(String(t)) || 0) + 1);
+        }
+        for (const nr of newRows) {
+            const t = nr.crop && nr.crop[ROW_KEY];
+            const o = t != null && tagCount.get(String(t)) === 1 ? oldByKey.get(String(t)) : undefined;
+            if (!o) continue;
             claimed.add(o.key);
             moves.set(nr.key, o);
         }
@@ -190,7 +203,11 @@
             .filter(r => !kept.some(k => isSibling(r.log, k.log) && coveredBy(res[r.key], k.v)))
             .map(r => ({ key: r.key, display: r.display, crop: (r.crop && r.crop.name) || '' }));
         const pairs = [...moves].filter(([d, o]) => d !== o.key).map(([d, o]) => /** @type {[string, string]} */ ([o.key, d]));
-        return { moves: pairs, remove: [...remove], lost, unknown, changed: pairs.length > 0 || remove.size > 0 };
+        /** @param {Array<any>} logs */
+        const shapes = (logs) => Object.fromEntries((logs || []).map(l => [String(l?.id), fingerprint(l)]));
+        const before = shapes(oldLogs), after = shapes(newLogs);
+        const reshaped = JSON.stringify(Object.entries(before).sort()) !== JSON.stringify(Object.entries(after).sort());
+        return { moves: pairs, remove: [...remove], lost, unknown, changed: pairs.length > 0 || remove.size > 0, before, after, reshaped };
     }
 
     /** 읽지 못한 결과가 있을 때 지워질 수 있는 옛 행 (확인창용) @param {Array<any>} oldLogs @param {ReturnType<typeof planRekey>} plan */
@@ -342,26 +359,68 @@
 
     /**
      * 옮긴 기록을 남긴다 — 흙토람 창이 아직 쓰지 못한 자기 변경(옛 키)을 새 키로 옮길 때 읽는다.
-     * @param {{moves: Array<[string, string]>, remove: Array<string>}} plan @param {string|number} year
+     * before·after는 레코드별 행 모양이다 — 입력 중인 칸이 어느 작물인지 끊김 없이 따라갔는지 확인한다(traceKey).
+     * @param {{moves: Array<[string, string]>, remove: Array<string>, before?: Record<string, string>, after?: Record<string, string>}} plan @param {string|number} year
      */
     function recordMoves(plan, year) {
         try {
             const log = JSON.parse(localStorage.getItem(movesKey(year)) || '[]');
             const list = Array.isArray(log) ? log : [];
             const id = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
-            list.push({ id, moves: plan.moves, remove: plan.remove });
+            list.push({ id, moves: plan.moves, remove: plan.remove, before: plan.before, after: plan.after });
             localStorage.setItem(movesKey(year), JSON.stringify(list.slice(-MOVE_LOG_LIMIT)));
         } catch (e) {
             (/** @type {any} */ (window).logger?.warn || console.warn)('[SoilResultRekey] 옮긴 기록 저장 실패:', e);
         }
     }
 
-    /** @param {string|number} year @returns {Array<{id: string, moves: Array<[string, string]>, remove: Array<string>}>} */
+    /** @param {string|number} year @returns {Array<{id: string, moves: Array<[string, string]>, remove: Array<string>, before?: Record<string, string>, after?: Record<string, string>}>} */
     function readMoves(year) {
         try {
             const log = JSON.parse(localStorage.getItem(movesKey(year)) || '[]');
             return Array.isArray(log) ? log : [];
         } catch { return []; }
+    }
+
+    /**
+     * 옛 키 하나가 옮긴 기록 한 건 뒤에 가리키는 키. 지운 행·다른 값이 들어선 행이면 null.
+     * @param {string} key @param {{moves: Array<[string, string]>, remove: Array<string>}} entry @returns {string|null}
+     */
+    function remapKey(key, entry) {
+        const hit = (entry.moves || []).find(([s]) => s === key);
+        if (hit) return hit[1];
+        if ((entry.remove || []).includes(key) || (entry.moves || []).some(([, d]) => d === key)) return null;
+        return key;
+    }
+
+    /**
+     * 화면에 그렸을 때의 행(key·레코드·그 레코드 모양 fp)이 지금 어느 행인지 옮긴 기록으로 따라간다.
+     * 그 레코드를 건드린 기록이 그렸을 때 모양에서 지금 모양까지 끊김 없이 이어질 때만 확정한다 —
+     * 모양·키가 같아 보여도 기록 없이 바뀌었으면(기록 저장 실패) 다른 작물일 수 있다.
+     * @param {{key: string, logId: any, fp: string, seen: Set<string>}} from
+     * @param {Array<any>} entries readMoves 결과 @param {Array<any>} logs 지금 레코드
+     * @returns {{key: string, logId: string}|null|undefined} null = 지워졌거나 확정 불가, undefined = 아직 기록이 오지 않은 변경
+     */
+    function traceKey(from, entries, logs) {
+        /** @type {string|null} */
+        let key = from.key;
+        let logId = String(from.logId);
+        let fp = from.fp;
+        for (const e of entries || []) {
+            if (from.seen.has(e.id) || !e.before || !Object.prototype.hasOwnProperty.call(e.before, logId)) continue;
+            if (e.before[logId] !== fp) return null;
+            key = remapKey(/** @type {string} */ (key), e);
+            if (key == null) return null;
+            const k = key;
+            const owner = Object.keys(e.after || {}).find(id => fingerprintHasKey(e.after[id], k));
+            if (!owner) return null;
+            logId = owner;
+            fp = e.after[owner];
+        }
+        const log = (logs || []).find(l => String(l?.id) === logId);
+        if (!log) return null;
+        if (fingerprint(log) !== fp) return undefined;
+        return { key: /** @type {string} */ (key), logId };
     }
 
     /**
@@ -391,7 +450,10 @@
      */
     async function applyPlan(plan, year) {
         const keys = touchedKeys(plan);
-        if (keys.length === 0) return { ok: true };
+        if (keys.length === 0) {
+            if (/** @type {any} */ (plan).reshaped) recordMoves(plan, year);   // 결과는 그대로여도 행 모양이 바뀐 기록 (traceKey)
+            return { ok: true };
+        }
         /** @type {Map<string, any>} */
         const values = new Map();
         const fillFromLS = (/** @type {Record<string, any>|null} */ ls) => {
@@ -423,7 +485,7 @@
         return { ok: true };
     }
 
-    const api = { ROW_KEY, readResults, applyPlan, readMoves, remapOps, unclaimedOldRows, diffOps, mergeOps, applyOps, rowsOf, tagFormParcel, tagCrops, tagSubLots, stripRowTags, planRekey, applyToMap, touchedKeys, hasData };
+    const api = { ROW_KEY, readResults, applyPlan, readMoves, remapKey, traceKey, fingerprint, remapOps, unclaimedOldRows, diffOps, mergeOps, applyOps, rowsOf, tagFormParcel, tagCrops, tagSubLots, stripRowTags, planRekey, applyToMap, touchedKeys, hasData };
     if (typeof window !== 'undefined') /** @type {any} */ (window).SoilResultRekey = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect, beforeAll, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
@@ -287,6 +287,33 @@ describe('흙토람 결과 엑셀 가져오기 — 묶음 충돌', () => {
     it('🚨 음성: groupId만 같은 레코드끼리 값이 달라도 충돌이 아니다', () => {
         const p = preview([rec('a', '5'), rec('b', '6')], [['5', '6.2'], ['6', '5.8']])
         expect(p.matched.every((/** @type {any} */ x) => x.willApply)).toBe(true)
+    })
+    it('미리보기 뒤 다른 창 변경으로 다시 읽었거나 다시 읽기 직전이면 저장하지 않는다 (SAMPL-1-202)', () => {
+        const m = Object.create(Manager.prototype)
+        Object.assign(m, { selectedYear: '2027', testResults: {}, selectedKeys: new Set(), preSelectedLogIds: null, sampleLogs: [rec('a', '5')] })
+        m.resultFields = ['pH']
+        m.fieldRanges = {}
+        m.buildFlatRows()
+        m.saveTestResults = vi.fn()
+        m.render = () => {}
+        m.validateAllRanges = () => {}
+        const Real = W.HeuktoramResultImporter
+        W.HeuktoramResultImporter = class extends Real { init() {} close() {} }
+        try { m.setupResultImporter() } finally { W.HeuktoramResultImporter = Real }
+        const imp = m.resultImporter
+        imp._parseInput = () => ({ rows: [['5', '6.2']], headers: [], maxCol: 2 })
+        imp._renderPreview = () => {}
+        imp._state.matchKeyCol = 0
+        imp._state.fieldMapping = { pH: 1 }
+        imp._recomputePreview()
+        m._reloadPending = true                       // 다시 읽기 직전
+        imp._commit()
+        expect(m.saveTestResults).not.toHaveBeenCalled()
+        m._reloadPending = false
+        m._dataVersion = (m._dataVersion || 0) + 1     // 미리보기 뒤에 다시 읽음
+        imp._commit()
+        expect(m.saveTestResults).not.toHaveBeenCalled()
+        expect(Object.keys(m.testResults)).toEqual([])
     })
     it('묶인 다른 번호에 이미 다른 값이 있으면 기존값 충돌로 잡힌다(빈칸만 채우기에서 덮지 않게)', () => {
         const logs = bundled()

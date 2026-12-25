@@ -133,6 +133,8 @@
          * @param {(row:Object) => string} [cfg.bundleOf]       - 행의 묶음 id, 아니면 ''
          * @param {() => void} cfg.saveTestResults
          * @param {() => void} [cfg.rerender]                - 저장 후 화면 재렌더 콜백
+         * @param {() => number} [cfg.dataVersion]          - 행을 다시 읽을 때마다 바뀜 — 미리보기가 옛 행으로 계산됐으면 저장하지 않는다
+         * @param {() => boolean} [cfg.isBusy]              - 다시 읽기 직전이라 지금은 저장하지 않음 (스스로 알린다)
          */
         constructor(cfg) {
             this.cfg = cfg;
@@ -769,6 +771,7 @@
         // 매칭 + 미리보기 계산
         // ============================================================
         _recomputePreview() {
+            this._state.previewVersion = this.cfg.dataVersion?.();
             const { rows } = this._parseInput();
             const fields = Object.keys(this._state.fieldMapping);
             if (rows.length === 0 || this._state.matchKeyCol < 0 || fields.length === 0) {
@@ -1103,6 +1106,13 @@
         _commit() {
             const p = this._state.preview;
             if (!p) return;
+            if (this.cfg.isBusy?.()) return;
+            if (this.cfg.dataVersion && this.cfg.dataVersion() !== this._state.previewVersion) {
+                this._recomputePreview();
+                this._renderPreview();
+                window.showToast?.('다른 창에서 접수가 바뀌어 미리보기를 다시 계산했습니다. 확인 후 다시 저장하세요.', 'warning');
+                return;
+            }
             const apply = this.cfg.applyResult;
             const sync = this.cfg.syncToSiblings;
             const save = this.cfg.saveTestResults;

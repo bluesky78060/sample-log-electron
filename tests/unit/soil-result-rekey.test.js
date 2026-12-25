@@ -43,13 +43,25 @@ describe('planRekey', () => {
         const newL = log('s', { crops: [crop('b', 's_0_c1'), crop('c', 's_0_c2')], subLots: [] })
         expect(RK.applyToMap({ ...r3 }, RK.planRekey([oldL], [newL], r3))).toEqual({ s_0_c0: { pH: '2' }, s_0_c1: { pH: '3' } })
     })
-    it('상위 지번 작물이 하위 지번으로 옮겨지면 결과를 잇지 않는다 (다른 지번의 시료)', () => {
+    it('지번이 바뀌어도(상위→하위, 지운 하위 지번→상위) 작물이 남으면 결과가 따라간다', () => {
         const oldL = log('s', { crops: [crop('고추'), crop('배추')], subLots: [{ lotAddress: 'A', crops: [] }] })
         const newL = log('s', { crops: [crop('고추', 's_0_c0')], subLots: [{ lotAddress: 'A', crops: [crop('배추', 's_0_c1')] }] })
         const p = RK.planRekey([oldL], [newL], res)
-        expect(p.moves).toEqual([])
-        expect(p.lost.map((/** @type {any} */ l) => l.key)).toEqual(['s_0_c1'])
-        expect(RK.applyToMap({ ...res }, p)).toEqual({ s_0_c0: { pH: '1.1' } })
+        expect(p.lost).toEqual([])
+        expect(RK.applyToMap({ ...res }, p)).toEqual({ s_0_c0: { pH: '1.1' }, s_0_s0_c0: { pH: '2.2' } })
+        const r = { s_0_c0: { pH: '1' }, s_0_s0_c0: { pH: '3' }, s_0_s0_c1: { pH: '4' } }
+        const oldS = log('s', { crops: [crop('고추')], subLots: [{ lotAddress: 'A', crops: [crop('마늘'), crop('무')] }] })
+        const newS = log('s', { crops: [crop('고추', 's_0_c0'), crop('마늘', 's_0_s0_c0'), crop('무', 's_0_s0_c1')], subLots: [] })
+        const q = RK.planRekey([oldS], [newS], r)
+        expect(q.lost).toEqual([])
+        expect(RK.applyToMap({ ...r }, q)).toEqual({ s_0_c0: { pH: '1' }, s_0_c1: { pH: '3' }, s_0_c2: { pH: '4' } })
+    })
+    it('같은 표시가 두 작물에 있으면 어느 쪽인지 모르므로 잇지 않고 잃는 결과로 알린다', () => {
+        const oldL = log('s', { crops: [crop('고추'), crop('배추')], subLots: [] })
+        const newL = log('s', { crops: [crop('배추', 's_0_c1'), crop('배추', 's_0_c1')], subLots: [] })
+        const p = RK.planRekey([oldL], [newL], res)
+        expect(p.lost.map((/** @type {any} */ l) => l.key).sort()).toEqual(['s_0_c0', 's_0_c1'])
+        expect(RK.applyToMap({ ...res }, p)).toEqual({})
     })
     it('하위 지번 순서가 바뀌어도 주소로 같은 지번을 찾는다', () => {
         const r = { s_0_s0_c0: { pH: '3' }, s_0_s1_c0: { pH: '4' } }
@@ -98,7 +110,7 @@ describe('planRekey', () => {
         const r = { s_0_s0_c0: { pH: '6.0' }, o_0_c0: { pH: '6.0' } }
         const oldS = log('s', { crops: [crop('고추')], subLots: [{ lotAddress: 'A', crops: [crop('마늘')] }] }, '7')
         const oldO = log('o', { crops: [crop('상추')], subLots: [] }, '8')
-        const newS = log('s', { crops: [crop('고추', 's_0_c0'), crop('마늘', 's_0_s0_c0')], subLots: [] }, '7')
+        const newS = log('s', { crops: [crop('고추', 's_0_c0')], subLots: [] }, '7')  // 마늘을 지웠다
         const newO = log('o', { crops: [crop('상추', 'o_0_c0')], subLots: [] }, '8')
         const p = RK.planRekey([oldS, oldO], [newS, newO], r)
         expect(p.lost.map((/** @type {any} */ l) => l.key)).toEqual(['s_0_s0_c0'])
@@ -221,5 +233,49 @@ describe('applyOps cas — 못 쓴 변경을 다시 쓸 때 (4라운드 MAJOR 1�
         const a = RK.diffOps({ c1: { pH: '2.2' } }, { c1: { pH: '5' } })
         const b = RK.diffOps({ c1: { pH: '5' } }, { c1: { pH: '7.0' } })
         expect(RK.applyOps({ c1: { pH: '2.2' } }, RK.mergeOps(a, b), { cas: true })).toEqual({ c1: { pH: '7.0' } })
+    })
+})
+
+describe('remapKey — 입력 중인 칸의 키를 옮긴 기록 한 건에 맞춘다', () => {
+    const entry = { moves: /** @type {Array<[string, string]>} */ ([['c1', 'c0'], ['c2', 'c1']]), remove: ['x'] }
+    it('옮겨진 키는 새 자리, 사슬도 출발 기준', () => {
+        expect(RK.remapKey('c1', entry)).toBe('c0')
+        expect(RK.remapKey('c2', entry)).toBe('c1')
+    })
+    it('지운 키·다른 값이 들어선 키는 null, 기록에 없는 키는 그대로', () => {
+        expect(RK.remapKey('x', entry)).toBeNull()
+        expect(RK.remapKey('c0', entry)).toBeNull()
+        expect(RK.remapKey('z', entry)).toBe('z')
+    })
+})
+
+describe('traceKey — 입력 중인 칸이 어느 행이 됐는지 옮긴 기록으로만 확정한다', () => {
+    const oldL = log('s', { crops: [crop('고추'), crop('배추')], subLots: [] })
+    const newL = log('s', { crops: [crop('배추', 's_0_c1')], subLots: [] })
+    /** @type {any} */ let entry
+    beforeAll(() => {
+        const plan = RK.planRekey([oldL], [newL], {})
+        entry = { id: 'e1', moves: plan.moves, remove: plan.remove, before: plan.before, after: plan.after }
+    })
+    const from = (/** @type {string} */ key) => ({ key, logId: 's', fp: RK.fingerprint(oldL), seen: new Set() })
+    it('기록이 그린 모양에서 지금 모양까지 이어지면 새 키', () => {
+        expect(RK.traceKey(from('s_0_c1'), [entry], [newL])).toEqual({ key: 's_0_c0', logId: 's' })
+        expect(RK.traceKey(from('s_0_c0'), [entry], [newL])).toBeNull()
+    })
+    it('바뀌었는데 기록이 없으면 undefined(기다림), 다른 레코드의 기록은 증거가 아니다', () => {
+        expect(RK.traceKey(from('s_0_c1'), [], [newL])).toBeUndefined()
+        const other = { id: 'e2', moves: [], remove: [], before: { o: 'x' }, after: { o: 'x' } }
+        expect(RK.traceKey(from('s_0_c0'), [other], [newL])).toBeUndefined()
+    })
+    it('바뀌지 않았으면 기록 없이 같은 키, 이미 본 기록은 건너뛴다', () => {
+        expect(RK.traceKey(from('s_0_c0'), [], [oldL])).toEqual({ key: 's_0_c0', logId: 's' })
+        expect(RK.traceKey({ ...from('s_0_c1'), seen: new Set(['e1']) }, [entry], [newL])).toBeUndefined()
+    })
+    it('면적만 바뀌어도 모양이 바뀐 것으로 본다 (reshaped)', () => {
+        const a = log('s', { crops: [crop('고추')], subLots: [] })
+        const b = log('s', { crops: [{ ...crop('고추', 's_0_c0'), area: '999' }], subLots: [] })
+        const p = RK.planRekey([a], [b], {})
+        expect(p.changed).toBe(false)
+        expect(p.reshaped).toBe(true)
     })
 })

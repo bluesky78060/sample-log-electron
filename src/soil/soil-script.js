@@ -2929,13 +2929,13 @@ class SoilSampleManager extends window.BaseSampleManager {
         if (rekey.lost.length === 0) return true;
         return confirm(
             `흙토람 검정결과가 입력된 ${rekey.lost.length}개 행(${label(rekey.lost)})의 결과가 저장하면 지워집니다. ` +
-            '작물·하위 지번을 지웠거나 다른 지번으로 옮겨 결과를 이어 붙일 자리가 없습니다. ' +
+            '작물을 지웠거나 어느 작물인지 확인할 수 없어 결과를 이어 붙일 자리가 없습니다. ' +
             '(이 컴퓨터에 입력된 결과만 확인합니다.) 계속하시겠습니까?');
     }
 
     /** 접수 저장이 끝난 뒤 결과를 새 자리로 옮긴다. 실패하면 결과는 예전 자리에 남고 알린다 */
     async applyResultRekey(rekey) {
-        if (!rekey || !rekey.changed) return;
+        if (!rekey || (!rekey.changed && !rekey.reshaped)) return;
         const r = await window.SoilResultRekey.applyPlan(rekey, this.selectedYear);
         if (r.ok) return;
         (window.logger?.error || console.error)('[soil] 검정결과 자리 옮기기 실패:', r.error);

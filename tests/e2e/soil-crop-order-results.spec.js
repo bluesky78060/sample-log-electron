@@ -118,11 +118,11 @@ test.describe('작물 순서가 바뀌어도 검정결과가 작물을 따라간
         const r = rec('s', '7');
         r.parcels[0].subLots.push({ lotAddress: '내성리 100-2', crops: [{ name: '상추', area: '10', unit: 'm2' }] });
         await open(page, [r], { ...results('s'), s_0_s1_c0: { pH: '6.6' } });
-        // 지운 하위 지번의 마늘·무는 상위 지번 작물로 되돌아온다(그 둘의 결과는 지번이 바뀌어 비는 것이 맞다)
+        // 지운 하위 지번의 마늘·무는 상위 지번 작물로 되돌아오고, 결과도 따라간다
         await page.locator('.remove-sub-lot').first().click();
         await save(page);
         const ph = await heuktoramPH(page);
-        expect(ph['상추'], JSON.stringify(ph)).toBe('6.6');
+        expect(ph, JSON.stringify(ph)).toEqual({ ...BEFORE, 상추: '6.6' });
     });
 
     test('그룹 수정 — 하위 지번을 지워 분할로 바뀌어도 배추는 자기 결과를 지킨다', async ({ page }) => {
@@ -135,9 +135,8 @@ test.describe('작물 순서가 바뀌어도 검정결과가 작물을 따라간
         await page.locator('.remove-sub-lot').first().click();
         await save(page);
         const ph = await heuktoramPH(page);
-        // 하위 지번을 지웠으니 마늘·무는 상위 지번 작물로 돌아오고, 그 결과는 지번이 바뀌어 비는 것이 맞다
-        expect(ph['고추'], JSON.stringify(ph)).toBe('1.1');
-        expect(ph['배추'], JSON.stringify(ph)).toBe('2.2');
+        // 하위 지번을 지웠으니 마늘·무는 상위 지번 작물로 돌아와 분할되고, 결과도 따라간다
+        expect(ph, JSON.stringify(ph)).toEqual({ ...BEFORE, 상추: '5.5' });
     });
 });
 
@@ -491,5 +490,274 @@ test.describe('결과를 옮길 수 없을 때 · 저장 실패 · 다른 창 (S
             };
         });
         expect(rekey).toEqual(heuk);
+    });
+});
+
+test.describe('테스트 봇 지적 (PR #66 7bc5e4b)', () => {
+    test('하위 지번을 지워 상위 필지로 돌아온 작물은 결과도 따라가고, 지워진다는 확인창이 뜨지 않는다', async ({ page }) => {
+        const dialogs = [];
+        page.on('dialog', (d) => { dialogs.push(d.message()); });
+        await open(page, [rec('s', '7')], results('s'));
+        await page.locator('.remove-sub-lot').first().click();
+        await save(page);
+        expect(dialogs.filter((m) => m.includes('지워집니다') || m.includes('읽지 못했습니다')), JSON.stringify(dialogs)).toEqual([]);
+        expect(await heuktoramPH(page)).toEqual(BEFORE);
+        const st = await stores(page);
+        expect(st.idb, JSON.stringify(st.idb)).toEqual(st.ls);
+        expect(Object.values(st.ls).map((v) => v.pH).sort()).toEqual(['1.1', '2.2', '3.3', '4.4']);
+    });
+
+    test('흙토람에서 입력 중인 값은 이름·면적이 같은 작물이 둘이어도 옮긴 기록대로 그 작물 행에 남는다', async ({ page, context }) => {
+        const r = rec('s', '7');
+        r.parcels[0].crops = [{ name: '고추', area: '100', unit: 'm2' }, { name: '배추', area: '50', unit: 'm2' }, { name: '배추', area: '50', unit: 'm2' }];
+        await open(page, [r], { ...results('s'), s_0_c2: { pH: '2.5' } });
+        const h = await context.newPage();
+        await h.goto('/heuktoram/');
+        await h.waitForFunction(() => !!(/** @type {any} */ (window).heuktoramManager?.allRows?.length));
+        await h.locator('#tableBody tr').nth(2).locator('[data-field="pH"]').click();   // 두 번째 배추
+        await h.keyboard.press('ControlOrMeta+a');
+        await h.keyboard.type('9.9');
+        await removeCrop(page, 0);
+        await save(page);
+        await h.waitForFunction(() => /** @type {any} */ (window).heuktoramManager.allRows.length === 4, null, { timeout: 10000 });
+        await h.waitForTimeout(300);
+        const cells = await h.evaluate(() => [...document.querySelectorAll('#tableBody tr')].map((tr) => tr.querySelector('[data-field="pH"]')?.textContent));
+        expect(cells).toEqual(['2.2', '9.9', '3.3', '4.4']);
+        expect(await h.evaluate(() => [...document.querySelectorAll('#tableBody tr')].indexOf(/** @type {any} */ (document.activeElement?.closest('tr'))))).toBe(1);
+    });
+
+    for (const { edit, deleted } of [
+        { edit: 1, deleted: false },   // 배추 칸을 입력하는 중 고추가 지워짐 → 배추가 한 칸 올라와도 입력이 배추에 남는다
+        { edit: 0, deleted: true },    // 입력하던 고추가 지워짐 → 다른 작물(배추) 행에 붙지 않는다
+    ]) {
+        // 이동 기록을 못 남기면 어느 작물인지 확정할 수 없다 — 붙이지 않고 알린다
+        for (const noMoveLog of [false, true]) test(`흙토람에서 입력 중(커서를 떼기 전)인 값은 다른 창 저장으로 다시 읽어도 ${deleted || noMoveLog ? '다른 작물 행에 붙지 않는다' : '그 작물 행에 남는다'}${deleted ? ' (입력하던 작물이 지워짐)' : ''}${noMoveLog ? ' (이동 기록 저장 실패)' : ''}`, async ({ page, context }) => {
+            await open(page, [rec('s', '7')], results('s'));
+            if (noMoveLog) {
+                await page.evaluate(() => {
+                    const real = Storage.prototype.setItem;
+                    Storage.prototype.setItem = function (k, v) {
+                        if (String(k).startsWith('soilResultMoves_')) throw new Error('synthetic quota');
+                        return real.call(this, k, v);
+                    };
+                });
+            }
+            const h = await context.newPage();
+            await h.goto('/heuktoram/');
+            await h.waitForFunction(() => !!(/** @type {any} */ (window).heuktoramManager?.allRows?.length));
+            const cell = h.locator(`#tableBody tr`).nth(edit).locator('[data-field="pH"]');
+            await cell.click();
+            await h.keyboard.press('ControlOrMeta+a');
+            await h.keyboard.type('9.9');
+            await removeCrop(page, 0);
+            await save(page);
+            await h.waitForFunction(() => /** @type {any} */ (window).heuktoramManager.allRows.length === 3, null, { timeout: 10000 });
+            await h.waitForTimeout(noMoveLog ? 3500 : 300);   // 기록을 기다리다 포기하는 시간 (150ms × 20)
+            const view = await h.evaluate(() => {
+                const m = /** @type {any} */ (window).heuktoramManager;
+                const rows = [...document.querySelectorAll('#tableBody tr')];
+                return {
+                    cells: Object.fromEntries(m.flatRows.map((/** @type {any} */ r, /** @type {number} */ i) =>
+                        [r.crop?.name, rows[i]?.querySelector('[data-field="pH"]')?.textContent || ''])),
+                    focusedCrop: (() => {
+                        const a = document.activeElement;
+                        const i = a && a.closest('tr') ? rows.indexOf(/** @type {any} */ (a.closest('tr'))) : -1;
+                        return i >= 0 && a?.getAttribute('data-field') === 'pH' ? m.flatRows[i]?.crop?.name : null;
+                    })(),
+                };
+            });
+            const mid = await stores(h);
+            if (deleted || noMoveLog) {
+                expect(view.cells, JSON.stringify(view)).toEqual({ 배추: '2.2', 마늘: '3.3', 무: '4.4' });
+                await expect(h.getByText(/입력 중이던 .*「9\.9」/)).toBeVisible();   // 버린 입력은 알린다
+                // 지워진 칸의 입력이 다른 작물 자리(옛 키)에 저장되지도 않는다
+                expect(JSON.stringify(mid.ls).includes('9.9') || JSON.stringify(mid.idb).includes('9.9'), JSON.stringify(mid)).toBe(false);
+                await h.locator('body').click({ position: { x: 1, y: 1 } });
+                await h.waitForTimeout(300);
+                const end = await stores(h);
+                expect(JSON.stringify(end).includes('9.9'), JSON.stringify(end)).toBe(false);
+                expect(Object.values(end.ls).map((v) => v.pH).sort()).toEqual(['2.2', '3.3', '4.4']);
+            } else {
+                expect(JSON.stringify(mid).includes('9.9'), '커서를 떼기 전에는 저장하지 않는다 ' + JSON.stringify(mid)).toBe(false);
+                expect(view.cells, JSON.stringify(view)).toEqual({ 배추: '9.9', 마늘: '3.3', 무: '4.4' });
+                expect(view.focusedCrop).toBe('배추');
+                await h.keyboard.press('Enter');   // 커서를 떼면 그 작물 자리에 저장된다
+                await h.waitForTimeout(500);
+                const st = await stores(h);
+                // 같은 접수의 다른 행에 같은 값을 복사하는 것은 흙토람의 원래 동작이다 — 배추 자리에 들어갔는지만 본다
+                const key = await h.evaluate(() => /** @type {any} */ (window).heuktoramManager.flatRows.find((/** @type {any} */ r) => r.crop?.name === '배추').key);
+                expect(st.ls[key]?.pH, JSON.stringify(st.ls)).toBe('9.9');
+                expect(st.idb[key]?.pH).toBe('9.9');
+            }
+        });
+    }
+    /** 흙토람 창을 열고 i번째 행 pH 칸에 글자를 친다 (커서는 칸에 둔 채) */
+    async function typeInHeuktoram(context, row, text) {
+        const h = await context.newPage();
+        await h.goto('/heuktoram/');
+        await h.waitForFunction(() => !!(/** @type {any} */ (window).heuktoramManager?.allRows?.length));
+        await h.locator('#tableBody tr').nth(row).locator('[data-field="pH"]').click();
+        await h.keyboard.press('ControlOrMeta+a');
+        await h.keyboard.type(text);
+        return h;
+    }
+    /** @param {import('@playwright/test').Page} h */
+    const pHcells = (h) => h.evaluate(() => [...document.querySelectorAll('#tableBody tr')].map((tr) => tr.querySelector('[data-field="pH"]')?.textContent));
+
+    test('이 접수의 이동 기록을 못 남긴 뒤 다른 접수의 기록이 와도 입력을 다른 작물에 붙이지 않는다 (6라운드 MAJOR 2)', async ({ page, context }) => {
+        const other = rec('o', '8');
+        await open(page, [rec('s', '7'), other], { ...results('s'), o_0_c0: { pH: '7.7' } });
+        await page.evaluate(() => {
+            const real = Storage.prototype.setItem;
+            /** @type {any} */ (window).__realSet = real;
+            Storage.prototype.setItem = function (k, v) {
+                if (String(k).startsWith('soilResultMoves_')) throw new Error('synthetic quota');
+                return real.call(this, k, v);
+            };
+        });
+        const h = await typeInHeuktoram(context, 0, '9.9');   // 고추
+        await removeCrop(page, 0);                             // 고추를 지움 — 이 기록은 못 남긴다
+        await save(page);
+        await page.evaluate(({ y }) => {                       // 곧이어 다른 접수(o)의 기록이 남는다
+            const W = /** @type {any} */ (window);
+            Storage.prototype.setItem = W.__realSet;
+            const fp = W.SoilResultRekey.fingerprint(JSON.parse(localStorage.getItem(`soilSampleLogs_${y}`) || '[]').find((/** @type {any} */ l) => l.id === 'o'));
+            localStorage.setItem(`soilResultMoves_${y}`, JSON.stringify([{ id: 'other', moves: [], remove: [], before: { o: fp }, after: { o: fp } }]));
+            localStorage.setItem(`soilTestResults_${y}`, localStorage.getItem(`soilTestResults_${y}`) || '{}');
+        }, { y: YEAR });
+        await h.waitForFunction(() => /** @type {any} */ (window).heuktoramManager.allRows.length === 7, null, { timeout: 10000 });
+        await h.waitForTimeout(3500);
+        expect((await pHcells(h)).slice(0, 3)).toEqual(['2.2', '3.3', '4.4']);
+        await expect(h.getByText(/입력 중이던 .*「9\.9」/)).toBeVisible();
+        await h.locator('body').click({ position: { x: 1, y: 1 } });
+        await h.waitForTimeout(300);
+        expect(JSON.stringify(await stores(h)).includes('9.9')).toBe(false);
+    });
+
+    test('이름·면적이 같은 작물 중 입력하던 쪽이 지워지고 기록을 못 남기면 남은 쪽에 붙이지 않는다 (6라운드 MAJOR 1)', async ({ page, context }) => {
+        const r = rec('s', '7');
+        r.parcels[0].crops = [{ name: '배추', area: '50', unit: 'm2' }, { name: '배추', area: '50', unit: 'm2' }];
+        await open(page, [r], results('s'));
+        await page.evaluate(() => {
+            const real = Storage.prototype.setItem;
+            Storage.prototype.setItem = function (k, v) {
+                if (String(k).startsWith('soilResultMoves_')) throw new Error('synthetic quota');
+                return real.call(this, k, v);
+            };
+        });
+        const h = await typeInHeuktoram(context, 0, '9.9');   // 첫 배추
+        await removeCrop(page, 0);
+        await save(page);
+        await h.waitForFunction(() => /** @type {any} */ (window).heuktoramManager.allRows.length === 3, null, { timeout: 10000 });
+        await h.waitForTimeout(3500);
+        expect(await pHcells(h)).toEqual(['2.2', '3.3', '4.4']);
+        await h.locator('body').click({ position: { x: 1, y: 1 } });
+        await h.waitForTimeout(300);
+        expect(JSON.stringify(await stores(h)).includes('9.9')).toBe(false);
+    });
+
+    test('저장했던 칸을 다시 고쳐 처음 값으로 되돌리는 중이어도 입력을 지킨다 (6라운드 MAJOR 3)', async ({ page, context }) => {
+        await open(page, [rec('s', '7')], { ...results('s'), s_0_c0: { pH: '6.1' } });
+        const h = await typeInHeuktoram(context, 0, '5.5');   // 고추 6.1 → 5.5 저장
+        await h.keyboard.press('Enter');
+        await h.waitForTimeout(300);
+        await h.locator('#tableBody tr').nth(0).locator('[data-field="pH"]').click();
+        await h.keyboard.press('ControlOrMeta+a');
+        await h.keyboard.type('6.1');                         // 처음 값으로 되돌리는 중
+        await removeCrop(page, 1);                             // 다른 창이 배추를 지움 — 고추 자리는 그대로
+        await save(page);
+        await h.waitForFunction(() => /** @type {any} */ (window).heuktoramManager.allRows.length === 3, null, { timeout: 10000 });
+        await h.waitForTimeout(300);
+        expect((await pHcells(h))[0]).toBe('6.1');
+        await h.keyboard.press('Enter');
+        await h.waitForTimeout(500);
+        expect((await stores(h)).ls.s_0_c0?.pH).toBe('6.1');
+    });
+
+    test('다시 그려도 커서 위치가 그대로라 이어 친 글자가 제자리에 들어간다 (6라운드 MINOR)', async ({ page, context }) => {
+        await open(page, [rec('s', '7')], results('s'));
+        const h = await typeInHeuktoram(context, 1, '12');    // 배추
+        await h.evaluate(() => {   // 커서를 1과 2 사이에 (이 화면의 ←는 옆 칸으로 옮긴다)
+            const td = /** @type {any} */ (document.activeElement);
+            const r = document.createRange();
+            r.setStart(td.firstChild, 1); r.collapse(true);
+            getSelection()?.removeAllRanges(); getSelection()?.addRange(r);
+        });
+        await removeCrop(page, 0);
+        await save(page);
+        await h.waitForFunction(() => /** @type {any} */ (window).heuktoramManager.allRows.length === 3, null, { timeout: 10000 });
+        await h.waitForTimeout(300);
+        await h.keyboard.type('3');
+        expect((await pHcells(h))[0]).toBe('132');
+    });
+
+    for (const deleted of [false, true]) test(`다시 읽기 전에 칸을 떠난 입력은 다시 읽은 뒤 ${deleted ? '지워진 작물이면 어디에도 쓰지 않는다' : '그 작물 자리에 쓴다'}`, async ({ page, context }) => {
+        await open(page, [rec('s', '7')], results('s'));
+        const h = await typeInHeuktoram(context, deleted ? 0 : 1, '9.9');
+        await h.evaluate(() => {   // 다시 읽기를 늦춰 그 사이에 칸을 떠나게 한다
+            const m = /** @type {any} */ (window).heuktoramManager;
+            const orig = m.scheduleExternalReload.bind(m);
+            m.scheduleExternalReload = () => orig(1500);
+        });
+        await removeCrop(page, 0);
+        await save(page);
+        await h.waitForFunction(() => /** @type {any} */ (window).heuktoramManager._reloadPending === true, null, { timeout: 10000 });
+        await h.keyboard.press('Tab');                         // 다시 읽기 전에 칸을 떠난다
+        await h.waitForFunction(() => /** @type {any} */ (window).heuktoramManager.allRows.length === 3, null, { timeout: 10000 });
+        await h.waitForTimeout(500);
+        const st = await stores(h);
+        if (deleted) {
+            expect(JSON.stringify(st).includes('9.9'), JSON.stringify(st)).toBe(false);
+            expect(st.ls.s_0_c0?.pH).toBe('2.2');
+            await expect(h.getByText(/입력 중이던 .*「9\.9」/)).toBeVisible();
+        } else {
+            expect(st.ls.s_0_c0?.pH, JSON.stringify(st)).toBe('9.9');
+            expect(st.idb.s_0_c0?.pH).toBe('9.9');
+            expect((await pHcells(h))[0]).toBe('9.9');
+        }
+    });
+    test('다른 창이 면적만 고쳐(결과 자리는 그대로) 저장해도 입력 중인 값은 그 작물 행에 남는다', async ({ page, context }) => {
+        const dialogs = [];
+        page.on('dialog', (d) => { dialogs.push(d.message()); });
+        await open(page, [rec('s', '7')], results('s'));
+        const h = await typeInHeuktoram(context, 1, '9.9');   // 배추
+        await page.locator('.btn-add-crop-compact').first().click();
+        await page.waitForSelector('#cropAreaModal:not(.hidden)');
+        await page.fill('#area-input-0', '120');               // 고추 면적만
+        await page.click('#confirmCropAreaBtn');
+        await page.waitForSelector('#cropAreaModal.hidden', { state: 'attached' });
+        await save(page);
+        expect(dialogs.filter((m) => m.includes('지워집니다')), JSON.stringify(dialogs)).toEqual([]);
+        await h.waitForFunction(() => /** @type {any} */ (window).heuktoramManager.allRows[0]?.crop?.area === '120', null, { timeout: 10000 });
+        await h.waitForTimeout(300);
+        expect(await pHcells(h)).toEqual(['1.1', '9.9', '3.3', '4.4']);
+        expect(await h.evaluate(() => [...document.querySelectorAll('#tableBody tr')].indexOf(/** @type {any} */ (document.activeElement?.closest('tr'))))).toBe(1);
+    });
+    test('다시 읽기 전에는 붙여넣기·검정일 일괄 입력을 받지 않는다 — 옛 키로 쓰지 않는다 (7라운드 MAJOR)', async ({ page, context }) => {
+        await open(page, [rec('s', '7')], results('s'));
+        const h = await context.newPage();
+        await h.goto('/heuktoram/');
+        await h.waitForFunction(() => !!(/** @type {any} */ (window).heuktoramManager?.allRows?.length));
+        await h.evaluate(() => {
+            const m = /** @type {any} */ (window).heuktoramManager;
+            const orig = m.scheduleExternalReload.bind(m);
+            m.scheduleExternalReload = () => orig(1500);
+        });
+        await h.locator('#tableBody tr').nth(0).locator('[data-field="pH"]').click();   // 고추 — 곧 지워진다
+        await removeCrop(page, 0);
+        await save(page);
+        await h.waitForFunction(() => /** @type {any} */ (window).heuktoramManager._reloadPending === true, null, { timeout: 10000 });
+        await h.evaluate(() => {
+            const dt = new DataTransfer();
+            dt.setData('text/plain', '9.9');
+            document.activeElement?.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+            const d = /** @type {HTMLInputElement|null} */ (document.getElementById('bulkTestDate'));
+            if (d) { d.value = '2026-01-02'; d.dispatchEvent(new Event('change', { bubbles: true })); }
+        });
+        await expect(h.getByText('다시 읽는 중입니다').first()).toBeVisible();
+        await h.waitForFunction(() => /** @type {any} */ (window).heuktoramManager.allRows.length === 3, null, { timeout: 10000 });
+        await h.waitForTimeout(500);
+        const st = JSON.stringify(await stores(h));
+        expect(st.includes('9.9') || st.includes('2026-01-02'), st).toBe(false);
     });
 });
