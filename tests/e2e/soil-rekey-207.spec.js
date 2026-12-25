@@ -225,3 +225,36 @@ test.describe('PR #66 재리뷰 MAJOR (SAMPL-1-207)', () => {
         expect(await storedCrops(page)).toEqual(['고추', '배추']);
     });
 });
+
+test.describe('옛 하위필지 배정 이관과 결과 (SAMPL-1-207 B)', () => {
+    /** 고추는 꼬리표로만 하위 지번 내성리 100-1 에 배정됐다 — 이관하면 상위 c0 자리는 마늘이 된다 */
+    const legacy = () => {
+        const r = /** @type {any} */ (rec('s', '7', ['고추', '마늘']));
+        r.parcels[0].crops[0].subLotTarget = '내성리 100-1';
+        r.parcels[0].crops[1].subLotTarget = 'all';
+        r.parcels[0].subLots = [{ lotAddress: '내성리 100-1', crops: [] }];
+        return r;
+    };
+    for (const withResult of [true, false]) test(`이관으로 자리가 바뀐 행에 결과가 ${withResult ? '있으면 옮기지 않고 경고한다 — 저장은 막지 않는다' : '없으면 경고하지 않는다'}`, async ({ page, context }) => {
+        const res = withResult ? { s_0_c0: { pH: '1.1' } } : {};
+        await seed(page, [legacy()], res);
+        await openEdit(page);
+        const toast = page.locator('#toastContainer');
+        if (withResult) {
+            await expect(toast).toContainText('옛 하위필지 배정', { timeout: 5000 });
+            await expect(toast).toContainText('7 마늘');
+        } else {
+            await page.waitForTimeout(1000);
+            expect(await page.locator('#toastContainer', { hasText: '옛 하위필지 배정' }).count()).toBe(0);
+        }
+        const h = await openHeuktoram(context);   // 토양에서 저장하기 전(저장본이 아직 옛 꼬리표일 때)
+        if (withResult) await expect(h.locator('#toastContainer')).toContainText('옛 하위필지 배정', { timeout: 5000 });
+        else expect(await h.locator('#toastContainer', { hasText: '옛 하위필지 배정' }).count()).toBe(0);
+        expect(await h.evaluate(() => /** @type {any} */ (window).heuktoramManager.testResults.s_0_c0?.pH)).toBe(withResult ? '1.1' : undefined);
+        await save(page);   // 경고가 있어도 저장한다
+        const st = await stores(page);
+        expect(st.ls).toEqual(res);   // 결과는 옮기지 않는다
+        expect(await storedCrops(page)).toEqual(['마늘']);
+    });
+});
+

@@ -323,13 +323,16 @@ class SoilSampleManager extends window.BaseSampleManager {
             (logs) => {
                 if (!Array.isArray(logs)) return logs;
                 let moved = 0;
+                const shifted = [];
                 logs.forEach(log => {
                     if (!log || !Array.isArray(log.parcels)) return;
+                    const before = window.SoilResultRekey?.hasLegacyTargets(log) ? JSON.parse(JSON.stringify(log)) : null;
                     // 옵셔널 체이닝: 여기서 던지면 `loadData`의 try에 잡혀
                     // "데이터 로드 실패" 토스트만 뜨고 **목록이 통째로 안 그려진다**.
                     const n = window.SubLotIdentity?.migrateParcels?.(log.parcels) ?? 0;
                     if (n === 0) return;
                     moved += n;
+                    if (before) shifted.push({ before, after: log });
                     // 🚨 최상위 요약도 함께 갱신해야 한다.
                     //    `flattenLogsForTable`·`populateFormForEdit`는 `parcel.crops`가 비면
                     //    **단일 필지에 한해** `cropsFromDisplay(log)`로 폴백한다. 이관으로
@@ -342,6 +345,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                     log.area = window.SoilLogRecord.totalAreaM2(own).toString();
                 });
                 if (moved > 0) this.log(`하위필지 배정 이관: 작물 ${moved}건`);
+                if (shifted.length > 0) this.warnLegacyShift(shifted);
                 return logs;
             }
         ];
@@ -4613,6 +4617,19 @@ class SoilSampleManager extends window.BaseSampleManager {
             webFileHandle: this.autoSaveFileHandle,
             log: (...args) => this.log(...args)
         });
+    }
+
+    /** 옛 꼬리표를 이관한 레코드에 결과가 있으면 다른 작물 행에 보일 수 있다고 알린다 — 결과는 옮기지 않는다 (SAMPL-1-207 B) */
+    async warnLegacyShift(pairs) {
+        const year = this.selectedYear;
+        try {
+            const { maps } = await window.SoilResultRekey.readResults(year);
+            if (!this._legacyWarned) this._legacyWarned = new Set();
+            const msg = window.SoilResultRekey.legacyShiftMessage(pairs, maps, this._legacyWarned, year);
+            if (msg) window.showToast?.(msg, 'warning', 12000);
+        } catch (e) {
+            (window.logger?.warn || console.warn)('[soil] 옛 배정 이관 결과 확인 실패:', e);
+        }
     }
 
     /** 저장소·파일에서 복원한 기록에 로드 때와 같은 이관(옛 subLotTarget 등)을 건다. 배열을 제자리에서 고친다 */

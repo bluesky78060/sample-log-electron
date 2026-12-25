@@ -587,7 +587,53 @@
         try { localStorage.removeItem(lsKey(year)); return true; } catch { return false; }
     }
 
-    const api = { ROW_KEY, readResults, applyPlan, withResultsLock, markMoving, movingPending, readMoves, remapKey, traceKey, fingerprint, remapOps, unclaimedOldRows, diffOps, mergeOps, applyOps, rowsOf, tagFormParcel, tagCrops, tagSubLots, stripRowTags, planRekey, applyToMap, touchedKeys, hasData };
+    // ── 옛 꼬리표 이관과 결과 (SAMPL-1-207 B) ──────────────────────────
+    // 흙토람은 v1.17.10(SAMPL-1-161)부터 읽을 때마다 이관한 배치로 행 키를 만든다. 그래서 그 뒤 입력한 결과는 이관 뒤
+    // 배치의 키에, 그 전 입력은 이관 전 배치의 키에 있다. 키만으로는 시기를 가릴 수 없어 결과는 옮기지 않고 확인을 권한다.
+
+    /** 레코드에 옛 꼬리표(하위 지번을 가리키는 subLotTarget)가 있는가 @param {any} log */
+    function hasLegacyTargets(log) {
+        const all = /** @type {any} */ (window).SubLotIdentity?.ALL ?? 'all';
+        return Array.isArray(log?.parcels) && log.parcels.some((/** @type {any} */ p) => Array.isArray(p?.crops)
+            && p.crops.some((/** @type {any} */ c) => c && c.subLotTarget != null && String(c.subLotTarget) !== all));
+    }
+
+    /**
+     * 이관으로 같은 키의 작물이 바뀐 화면 행(이관 뒤) 중 결과가 있는 것
+     * @param {any} before @param {any} after @param {Array<Record<string, any>>} maps
+     */
+    function shiftedRows(before, after, maps) {
+        /** @param {any} r */
+        const ident = (r) => (r ? (r.crop ? `${r.crop.name ?? ''}|${r.crop.area ?? ''}|${r.crop.unit ?? ''}` : '-') : '');
+        const old = new Map(rowsOf(before).map(r => [r.key, r]));
+        return rowsOf(after).filter(r => ident(r) !== ident(old.get(r.key)) && (maps || []).some(m => hasData(m?.[r.key])));
+    }
+
+    /**
+     * 이관한 레코드 중 결과가 다른 작물 행에 보일 수 있는 것의 경고 문구. 이미 알린 레코드(warned)는 빼고, 알린 것을 warned에 더한다.
+     * @param {Array<{before: any, after: any}>} pairs @param {Array<Record<string, any>>} maps
+     * @param {Set<string>} warned @param {string|number} year @returns {string|null}
+     */
+    function legacyShiftMessage(pairs, maps, warned, year) {
+        /** @type {Array<string>} */
+        const rows = [];
+        /** @type {Array<string>} */
+        const numbers = [];
+        for (const { before, after } of pairs || []) {
+            const id = `${year}:${after?.id}`;
+            if (warned.has(id)) continue;
+            const hit = shiftedRows(before, after, maps);
+            if (hit.length === 0) continue;
+            warned.add(id);
+            numbers.push(String(after.receptionNumber || after.id));
+            rows.push(...hit.map(r => `${r.display}${r.crop?.name ? ` ${r.crop.name}` : ''}`));
+        }
+        if (numbers.length === 0) return null;
+        const list = (/** @type {Array<string>} */ a) => (a.length > 3 ? `${a.slice(0, 3).join(', ')} 외 ${a.length - 3}건` : a.join(', '));
+        return `⚠️ 접수 ${list(numbers)}은(는) 옛 하위필지 배정을 옮긴 기록이라, 이 컴퓨터에서 v1.17.10 전에 입력한 검정결과가 다른 작물 행에 보일 수 있습니다. 흙토람에서 ${list(rows)} 행의 결과를 확인하세요.`;
+    }
+
+    const api = { hasLegacyTargets, shiftedRows, legacyShiftMessage, ROW_KEY, readResults, applyPlan, withResultsLock, markMoving, movingPending, readMoves, remapKey, traceKey, fingerprint, remapOps, unclaimedOldRows, diffOps, mergeOps, applyOps, rowsOf, tagFormParcel, tagCrops, tagSubLots, stripRowTags, planRekey, applyToMap, touchedKeys, hasData };
     if (typeof window !== 'undefined') /** @type {any} */ (window).SoilResultRekey = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

@@ -428,13 +428,19 @@ class HeuktoramManager {
 
     async loadData() {
         // 토양 접수 데이터 로드
-        this.sampleLogs = this.loadSampleLogs();
+        const shifted = [];
+        this.sampleLogs = this.loadSampleLogs(this.selectedYear, shifted);
         this._dataVersion = (this._dataVersion || 0) + 1;   // 가져오기 미리보기가 옛 행으로 계산됐는지 (setupResultImporter)
         // 이 레코드와 함께 읽은 옮긴 기록 — 칸마다 「그렸을 때」 기준으로 남긴다 (restoreEditingCell)
         this._loadedMoveIds = new Set(window.SoilResultRekey.readMoves(this.selectedYear).map(e => e.id));
 
         // 검정 결과 로드 (IDB 우선, 실패 시 localStorage 폴백)
         this.testResults = await this.loadTestResults();
+        if (shifted.length > 0) {   // 옛 꼬리표 이관으로 다른 작물 행에 보일 수 있는 결과 (SAMPL-1-207 B)
+            if (!this._legacyWarned) this._legacyWarned = new Set();
+            const msg = window.SoilResultRekey.legacyShiftMessage(shifted, [this.testResults], this._legacyWarned, this.selectedYear);
+            if (msg) window.showToast?.(msg, 'warning', 12000);
+        }
         // 저장 때 이 창이 바꾼 칸만 가려 쓰는 기준 (saveTestResults)
         try { this._savedResults = JSON.parse(JSON.stringify(this.testResults)); } catch { this._savedResults = null; }
         // 아직 쓰지 못한 이 창의 변경은 다른 창이 옮긴 자리로 따라 옮긴 뒤, 다시 읽은 값 위에 얹어 보여 준다
@@ -618,7 +624,8 @@ class HeuktoramManager {
         window.showToast?.(`⚠️ 저장하지 못했던 결과 ${n}칸은 다른 창(토양 접수 수정)에서 그 행의 작물이 바뀌어 반영하지 않았습니다. 값을 확인하고 다시 입력하세요.`, 'warning', 8000);
     }
 
-    loadSampleLogs(year = this.selectedYear) {
+    /** @param {string} [year] @param {Array<{before: any, after: any}>} [shiftedOut] 옛 꼬리표를 이관한 레코드(이관 전 사본과 함께) */
+    loadSampleLogs(year = this.selectedYear, shiftedOut = null) {
         const key = `soilSampleLogs_${year}`;
         try {
             const data = localStorage.getItem(key);
@@ -640,7 +647,8 @@ class HeuktoramManager {
             } else {
                 parsed.forEach(log => {
                     if (log && Array.isArray(log.parcels)) {
-                        window.SubLotIdentity.migrateParcels(log.parcels);
+                        const before = shiftedOut && window.SoilResultRekey.hasLegacyTargets(log) ? JSON.parse(JSON.stringify(log)) : null;
+                        if (window.SubLotIdentity.migrateParcels(log.parcels) > 0 && before) shiftedOut.push({ before, after: log });
                     }
                 });
             }
