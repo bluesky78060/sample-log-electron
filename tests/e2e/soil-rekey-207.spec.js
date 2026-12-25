@@ -328,4 +328,33 @@ test.describe('실패한 저장과 결과 이동 (SAMPL-1-207 리뷰 MAJOR)', ()
         expect(st.idb.s_0_c1?.ec, JSON.stringify(st.idb)).toBe('0.5');
     });
 
+    test('이관 완료 표시를 쓰지 못한 PC 에서도 창을 열 때 백업이 IndexedDB 의 결과를 덮지 않는다', async ({ page, context }) => {
+        // 고추를 지운 뒤: IndexedDB 는 배추를 c0 에 옮겼고, 백업은 고치지 못해(용량 부족) 옛 자리 그대로다
+        await seed(page, [rec('s', '7', ['배추', '무'])], { s_0_c0: { pH: '5.0' }, s_0_c1: { pH: '6.0' }, s_0_c2: { pH: '7.0' } });
+        await page.evaluate(async (y) => {
+            const W = /** @type {any} */ (window);
+            await W.AnalysisDB.init();
+            await W.AnalysisDB.updateKeys('soil', String(y), ['s_0_c0', 's_0_c1', 's_0_c2'],
+                () => ({ s_0_c0: { pH: '6.0' }, s_0_c1: { pH: '7.0' } }));
+            localStorage.removeItem('analysis_db_migrated_v1');
+        }, YEAR);
+        const h = await context.newPage();
+        await h.addInitScript(() => {
+            const real = Storage.prototype.setItem;
+            Storage.prototype.setItem = function (k, v) {
+                if (k === 'analysis_db_migrated_v1') throw new Error('synthetic quota');
+                return real.call(this, k, v);
+            };
+        });
+        await h.goto('/heuktoram/');
+        await h.waitForFunction(() => !!(/** @type {any} */ (window).heuktoramManager?.allRows?.length), null, { timeout: 15000 });
+        const view = await h.evaluate(() => {
+            const m = /** @type {any} */ (window).heuktoramManager;
+            return { 배추: m.testResults.s_0_c0?.pH, 무: m.testResults.s_0_c1?.pH };
+        });
+        expect(view, '🚨 백업의 옛 자리 값이 IndexedDB 를 덮었다').toEqual({ 배추: '6.0', 무: '7.0' });
+        const st = await stores(h);
+        expect(st.idb.s_0_c0?.pH, JSON.stringify(st.idb)).toBe('6.0');
+        expect(st.idb.s_0_c1?.pH, JSON.stringify(st.idb)).toBe('7.0');
+    });
 });

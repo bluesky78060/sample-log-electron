@@ -178,12 +178,21 @@ async function migrateFromLocalStorage() {
             (window.logger?.warn || console.warn)(`[AnalysisDB] ${key} 파싱 실패:`, e);
         }
     }
-    // 2단계: 트랜잭션으로 일괄 삽입(중간 실패 시 일부만 들어가는 부분 상태 방지)
+    // 2단계: 트랜잭션으로 일괄 삽입(중간 실패 시 일부만 들어가는 부분 상태 방지).
+    // IDB에 이미 결과가 있는 연도는 건너뛴다 — 이관 표시를 쓰지 못한 PC(용량 부족)는 창을 열 때마다 여기 오는데,
+    // 그때 백업은 IDB보다 옛것일 수 있어(결과 이동 뒤 백업만 못 고친 경우) 덮으면 다른 작물 행에 옛 값이 들어간다
     if (rowsToInsert.length > 0) {
         await db.transaction('rw', db.table(TABLE), async () => {
-            await db.table(TABLE).bulkPut(rowsToInsert);
+            const groups = [...new Set(rowsToInsert.map(r => `${r.type}\u0000${r.year}`))];
+            const filled = new Set();
+            for (const g of groups) {
+                const [type, year] = g.split('\u0000');
+                if (await db.table(TABLE).where('[type+year]').equals([type, year]).count() > 0) filled.add(g);
+            }
+            const rows = rowsToInsert.filter(r => !filled.has(`${r.type}\u0000${r.year}`));
+            if (rows.length > 0) await db.table(TABLE).bulkPut(rows);
+            migrated = rows.length;
         });
-        migrated = rowsToInsert.length;
     }
     return { migrated, scanned };
 }
