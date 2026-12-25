@@ -110,4 +110,43 @@ test.describe('PR #66 재리뷰 MAJOR (SAMPL-1-207)', () => {
         expect(st.ls.s_0_c0?.pH, JSON.stringify(st.ls)).toBe('2.2');
         expect(await storedCrops(page)).toEqual(['배추']);
     });
+
+    for (const noMoveLog of [false, true]) test(`3) 흙토람이 못 쓴 변경은 값이 같은 다른 작물이 그 자리로 옮겨 와도 거기에 쓰지 않는다${noMoveLog ? ' (이동 기록 저장 실패)' : ''}`, async ({ page, context }) => {
+        await seed(page, [rec('s', '7', ['고추', '배추', '무'])], { s_0_c0: { pH: '1.1' }, s_0_c1: { pH: '2.2' }, s_0_c2: { pH: '2.2' } });
+        await openEdit(page);
+        const h = await openHeuktoram(context);
+        await h.evaluate(async () => {
+            const W = /** @type {any} */ (window);
+            const m = W.heuktoramManager;
+            const real = W.AnalysisDB.updateKeys;
+            W.AnalysisDB.updateKeys = () => Promise.reject(new Error('synthetic IDB failure'));
+            m.testResults.s_0_c1 = { ...m.testResults.s_0_c1, pH: '7.0' };   // 배추만 (형제 복사 없이)
+            m.saveTestResults();
+            await m._pendingIdbSave;
+            W.AnalysisDB.updateKeys = real;
+        });
+        if (noMoveLog) await page.evaluate(() => {
+            const real = Storage.prototype.setItem;
+            Storage.prototype.setItem = function (k, v) {
+                if (String(k).startsWith('soilResultMoves_')) throw new Error('synthetic quota');
+                return real.call(this, k, v);
+            };
+        });
+        await removeCrop(page, 0);                  // 고추 삭제 → 배추 c1→c0, 무 c2→c1
+        await save(page);
+        await h.waitForFunction(() => /** @type {any} */ (window).heuktoramManager.allRows.length === 2, null, { timeout: 10000 });
+        await h.waitForTimeout(500);
+        const view = await h.evaluate(async () => {
+            const m = /** @type {any} */ (window).heuktoramManager;
+            const v = { 배추: m.testResults.s_0_c0?.pH, 무: m.testResults.s_0_c1?.pH };
+            m.handleCellEdit('s_0_c0', 'ec', '0.4');   // 다음 저장이 못 쓴 변경을 다시 쓴다
+            await m._pendingIdbSave;
+            return v;
+        });
+        expect(view.무).toBe('2.2');
+        if (!noMoveLog) expect(view.배추).toBe('7.0');
+        const st = await stores(h);
+        expect(st.idb.s_0_c1?.pH, JSON.stringify(st.idb)).toBe('2.2');
+        if (!noMoveLog) expect(st.idb.s_0_c0?.pH, JSON.stringify(st.idb)).toBe('7.0');
+    });
 });

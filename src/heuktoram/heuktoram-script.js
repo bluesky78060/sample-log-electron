@@ -443,12 +443,21 @@ class HeuktoramManager {
         const seen = this._seenMoves[this.selectedYear];
         const failed = this._failedOps?.[this.selectedYear];
         const moveLog = RP.readMoves(this.selectedYear);
-        if (seen && failed) {
-            for (const entry of moveLog) {
-                if (seen.has(entry.id)) continue;
-                failed.ls = RP.remapOps(failed.ls, entry);
-                failed.idb = RP.remapOps(failed.idb, entry);
+        if (failed) {
+            // 행 신원(meta)이 있는 변경은 그 작물을 따라간다 — 키만 옮기면 기록이 없을 때 그 자리에 옮겨 온 다른 작물에 쓴다
+            const metaIn = failed.meta || new Map();
+            const metaOut = new Map();
+            const dropped = new Set();
+            for (const side of ['ls', 'idb']) {
+                let rest = new Map([...failed[side]].filter(([k]) => !metaIn.has(k)));
+                if (seen) for (const entry of moveLog) if (!seen.has(entry.id)) rest = RP.remapOps(rest, entry);
+                const t = this.traceOps(new Map([...failed[side]].filter(([k]) => metaIn.has(k))), metaIn, this.selectedYear, { logs: this.sampleLogs });
+                failed[side] = RP.mergeOps(rest, t.ops);
+                for (const [k, m] of t.meta) metaOut.set(k, m);
+                t.dropped.forEach(k => dropped.add(k));
             }
+            failed.meta = metaOut;
+            this.toastDroppedOps(dropped.size);
         }
         this._seenMoves[this.selectedYear] = new Set(moveLog.map(e => e.id));
         // 읽어 온 저장소의 실패분만, 바꾸기 전 값이 그대로인 칸에만 얹는다. 기준 사본도 같이 맞춰
@@ -548,8 +557,58 @@ class HeuktoramManager {
         window.showToast?.(`⚠️ 입력 중이던 ${ed.display} ${ed.cropName} ${label} 값 「${ed.text.trim()}」은 다른 창에서 그 행이 지워지거나 바뀌어 반영하지 않았습니다. 확인 후 다시 입력하세요.`, 'warning', 8000);
     }
 
-    loadSampleLogs() {
-        const key = `soilSampleLogs_${this.selectedYear}`;
+    /**
+     * 칸 변경마다 그 행이 어느 레코드의 어떤 모양이었는지 (traceOps 가 쓰기 전에 따라간다)
+     * @param {Map<string, any>} ops
+     */
+    opMeta(ops) {
+        const byKey = new Map((this.allRows || []).map(r => [r.key, r]));
+        const meta = new Map();
+        for (const k of ops.keys()) {
+            const row = byKey.get(k);
+            if (row?.log) meta.set(k, { logId: String(row.log.id), fp: this.logFingerprint(row.log), seen: this._loadedMoveIds || new Set() });
+        }
+        return meta;
+    }
+
+    /**
+     * 칸 변경을 지금 그 작물의 행 키로 옮긴다. 키와 바꾸기 전 값만으로는 그 자리에 값이 같은 다른 작물이 옮겨 왔는지 모른다.
+     * 옮긴 기록 없이 행 모양이 바뀌었으면 어느 작물인지 확정할 수 없어 버린다(dropped).
+     * keepPending 이면 아직 기록이 오지 않은 변경은 옛 키에 둔다 — 결과를 옮기는 중이면 뒤따르는 이동이 함께 옮긴다.
+     * @param {Map<string, any>} ops @param {Map<string, any>} meta @param {string} year
+     * @param {{keepPending?: boolean, logs?: Array<any>}} [opts]
+     */
+    traceOps(ops, meta, year, opts = {}) {
+        const RP = window.SoilResultRekey;
+        const moves = RP.readMoves(year);
+        const logs = opts.logs || this.loadSampleLogs(year);
+        const ids = new Set(moves.map(e => e.id));
+        let out = new Map();
+        const outMeta = new Map();
+        const dropped = [];
+        for (const [k, op] of ops) {
+            const m = meta?.get(k);
+            const t = m ? RP.traceKey({ key: k, logId: m.logId, fp: m.fp, seen: m.seen }, moves, logs) : { key: k };
+            if (t === undefined && opts.keepPending) {
+                out = RP.mergeOps(out, new Map([[k, op]]));
+                outMeta.set(k, m);
+                continue;
+            }
+            if (!t) { dropped.push(k); continue; }
+            out = RP.mergeOps(out, new Map([[t.key, op]]));
+            if (m) outMeta.set(t.key, { logId: t.logId, fp: RP.fingerprint(logs.find(l => String(l.id) === t.logId)), seen: ids });
+        }
+        return { ops: out, meta: outMeta, dropped };
+    }
+
+    toastDroppedOps(n) {
+        if (!n) return;
+        (window.logger?.warn || console.warn)(`[heuktoram] 저장하지 못한 변경 ${n}칸은 그 행이 다른 창에서 바뀌어 버렸습니다`);
+        window.showToast?.(`⚠️ 저장하지 못했던 결과 ${n}칸은 다른 창(토양 접수 수정)에서 그 행의 작물이 바뀌어 반영하지 않았습니다. 값을 확인하고 다시 입력하세요.`, 'warning', 8000);
+    }
+
+    loadSampleLogs(year = this.selectedYear) {
+        const key = `soilSampleLogs_${year}`;
         try {
             const data = localStorage.getItem(key);
             if (!data) return [];
@@ -636,9 +695,19 @@ class HeuktoramManager {
         // 옮겨 둔 결과를 이 창의 옛 사본으로 되돌린다. 쓰지 못한 변경은 남겨 다음 저장 때 다시 쓰되,
         // 그 칸이 아직 바꾸기 전 값일 때만 쓴다(그 사이 다른 작물의 결과가 옮겨 왔으면 덮지 않는다).
         const ops = RP.diffOps(this._savedResults, snapshot);
+        const opsMeta = this.opMeta(ops);
         this._savedResults = snapshot;
         if (!this._failedOps) this._failedOps = {};
-        const failed = this._failedOps[year] || (this._failedOps[year] = { ls: new Map(), idb: new Map() });
+        const failed = this._failedOps[year] || (this._failedOps[year] = { ls: new Map(), idb: new Map(), meta: new Map() });
+        if (!failed.meta) failed.meta = new Map();
+        /** 못 쓴 변경의 행 신원을 남긴다 — 다시 읽을 때 그 작물을 따라간다 (loadData) */
+        const keepMeta = (keys, retryMeta) => {
+            for (const k of keys) {
+                const m = opsMeta.get(k) || retryMeta.get(k);
+                if (m) failed.meta.set(k, m);
+            }
+        };
+        const metaOf = (retry) => new Map([...retry.keys()].filter(k => failed.meta.has(k)).map(k => [k, failed.meta.get(k)]));
         const write = (map, retry, conflicts) => {
             RP.applyOps(map, retry, { cas: true, conflicts });
             return RP.applyOps(map, ops);
@@ -652,6 +721,7 @@ class HeuktoramManager {
         // 다른 창과 겹쳐 쓰지 않게 락 안에서 쓴다(withResultsLock). 락을 기다리는 동안 창이 닫히면 flushLsJobs가 바로 쓴다
         (this._lsJobs || (this._lsJobs = [])).push(() => {
             const lsRetry = failed.ls;
+            const lsRetryMeta = metaOf(lsRetry);
             failed.ls = new Map();
             if (lsRetry.size === 0 && ops.size === 0) return;
             const conflicts = [];
@@ -662,6 +732,7 @@ class HeuktoramManager {
                 localStorage.setItem(lsKey, JSON.stringify(write(map, lsRetry, conflicts)));
             } catch (e) {
                 failed.ls = RP.mergeOps(RP.mergeOps(lsRetry, ops), failed.ls);
+                keepMeta([...lsRetry.keys(), ...ops.keys()], lsRetryMeta);
                 (window.logger?.warn || console.warn)('LS 백업 실패(다음 저장 때 다시):', e);
             }
             if (!window.AnalysisDB?.isReady?.()) reportConflicts(conflicts); // IDB가 없으면 LS가 기준이다
@@ -674,6 +745,7 @@ class HeuktoramManager {
             const DB = window.AnalysisDB;
             this._pendingIdbSave = (this._pendingIdbSave || Promise.resolve()).then(() => {
                 const retry = failed.idb;
+                const retryMeta = metaOf(retry);
                 failed.idb = new Map();
                 if (retry.size === 0 && ops.size === 0) return;
                 const conflicts = [];
@@ -682,6 +754,7 @@ class HeuktoramManager {
                     .then(() => reportConflicts(conflicts))
                     .catch(e => {
                         failed.idb = RP.mergeOps(RP.mergeOps(retry, ops), failed.idb);
+                        keepMeta([...retry.keys(), ...ops.keys()], retryMeta);
                         (window.logger?.error || console.error)('IDB 검정 결과 저장 실패(다음 저장 때 다시):', e);
                     });
             });
