@@ -457,3 +457,19 @@ describe('markMoving / movingPending — 결과를 옮기는 중 표시', () => 
         done()
     })
 })
+
+describe('legacyShiftMessage — 경고가 가리키는 행 (SAMPL-1-207 B)', () => {
+    const lot = { lotAddress: '내성리 100-1', crops: [crop('고추')] }
+    it('작물이 있는 행은 「접수번호 작물」로 적는다', () => {
+        const before = log('s', { crops: [crop('고추'), crop('마늘')], subLots: [lot] })
+        const after = log('s', { crops: [crop('마늘')], subLots: [lot] })
+        const msg = RK.legacyShiftMessage([{ before, after }], [{ s_0_c0: { pH: '1.1' } }], new Set(), 2026)
+        expect(msg).toContain('흙토람에서 7 마늘 행의 결과를 확인하세요')
+    })
+    it('작물이 없는 상위 행은 작물이 없다고 적는다 — 「7 행」처럼 번호만 쓰지 않는다', () => {
+        const before = log('s', { crops: [crop('고추')], subLots: [lot] })
+        const after = log('s', { crops: [], subLots: [lot] })
+        const msg = RK.legacyShiftMessage([{ before, after }], [{ s_0_c0: { pH: '1.1' } }], new Set(), 2026)
+        expect(msg).toContain('흙토람에서 7(작물 없음) 행의 결과를 확인하세요')
+    })
+})

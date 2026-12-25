@@ -644,7 +644,7 @@
             if (hit.length === 0) continue;
             warned.add(id);
             numbers.push(String(after.receptionNumber || after.id));
-            rows.push(...hit.map(r => `${r.display}${r.crop?.name ? ` ${r.crop.name}` : ''}`));
+            rows.push(...hit.map(r => `${r.display}${r.crop?.name ? ` ${r.crop.name}` : '(작물 없음)'}`));
         }
         if (numbers.length === 0) return null;
         const list = (/** @type {Array<string>} */ a) => (a.length > 3 ? `${a.slice(0, 3).join(', ')} 외 ${a.length - 3}건` : a.join(', '));
