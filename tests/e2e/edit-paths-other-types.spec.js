@@ -77,7 +77,7 @@ async function seedAndEdit(page, t, { copies = 1, group = false } = {}) {
     // 접수번호가 가장 작은 행(편집 대상)을 연다
     await page.locator('#logTableBody tr', { hasText: '합성농가' }).first().locator('.btn-edit').click()
     await page.waitForTimeout(400)
-    expect(await page.evaluate((m) => window[m].isEditing(), t.mgr)).toBe(true)
+    expect(await page.evaluate((m) => /** @type {any} */ (window)[m].isEditing(), t.mgr)).toBe(true)
 }
 
 const stored = (page, t, y = YEAR) => page.evaluate(({ k }) => JSON.parse(localStorage.getItem(k) || '[]'), { k: t.storage(y) })
@@ -86,12 +86,12 @@ for (const t of TYPES) {
     test.describe(`${t.key} 수정 중 어긋남 (SAMPL-1-206)`, () => {
         test('삭제한 편집 대상은 저장 때 되살아나지 않는다 (단건·그룹 구성원)', async ({ page }) => {
             await seedAndEdit(page, t, { copies: 3, group: t.key === 'water' || t.key === 'pesticide' })
-            const ids = await page.evaluate((m) => ({ id: window[m].editingId, g: window[m].editingGroupIds }), t.mgr)
+            const ids = await page.evaluate((m) => ({ id: /** @type {any} */ (window)[m].editingId, g: /** @type {any} */ (window)[m].editingGroupIds }), t.mgr)
             const victim = ids.g && ids.g.length ? ids.g[ids.g.length - 1] : String(ids.id)
-            await page.evaluate(([m, id]) => window[m].deleteSample(id), [t.mgr, victim])
+            await page.evaluate(([m, id]) => /** @type {any} */ (window)[m].deleteSample(id), [t.mgr, victim])
             await page.waitForTimeout(400)
-            const editing = await page.evaluate((m) => window[m].isEditing(), t.mgr)
-            await page.evaluate((m) => window[m].form.requestSubmit(), t.mgr)
+            const editing = await page.evaluate((m) => /** @type {any} */ (window)[m].isEditing(), t.mgr)
+            await page.evaluate((m) => /** @type {any} */ (window)[m].form.requestSubmit(), t.mgr)
             await page.waitForTimeout(900)
             const after = await stored(page, t)
             const resurrected = after.some(r => String(r.id) === String(victim)) ||
@@ -104,10 +104,10 @@ for (const t of TYPES) {
         test('수정 중 무관한 삭제는 접수번호 입력란을 덮지 않는다', async ({ page }) => {
             await seedAndEdit(page, t, { copies: 1 })
             const before = await page.inputValue('#receptionNumber')
-            await page.evaluate((m) => window[m].deleteSample('other-1'), t.mgr)
+            await page.evaluate((m) => /** @type {any} */ (window)[m].deleteSample('other-1'), t.mgr)
             await page.waitForTimeout(400)
             expect(await page.inputValue('#receptionNumber')).toBe(before)
-            expect(await page.evaluate((m) => window[m].isEditing(), t.mgr)).toBe(true)
+            expect(await page.evaluate((m) => /** @type {any} */ (window)[m].isEditing(), t.mgr)).toBe(true)
         })
 
         test('수정 중 JSON 대체 가져오기는 옛 폼 값으로 덮어쓰지 않는다', async ({ page }) => {
@@ -118,8 +118,8 @@ for (const t of TYPES) {
             const imported = (await stored(page, t)).filter(r => r.id === 'x-1').map(r => ({ ...r, name: '가져온이름' }))
             await page.setInputFiles('#loadJsonInput', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(imported)) })
             await page.waitForTimeout(700)
-            const editing = await page.evaluate((m) => window[m].isEditing(), t.mgr)
-            await page.evaluate((m) => window[m].form.requestSubmit(), t.mgr)
+            const editing = await page.evaluate((m) => /** @type {any} */ (window)[m].isEditing(), t.mgr)
+            await page.evaluate((m) => /** @type {any} */ (window)[m].form.requestSubmit(), t.mgr)
             await page.waitForTimeout(900)
             const rec = (await stored(page, t)).find(r => r.id === 'x-1')
             console.log(`[${t.key}] 가져오기 뒤 수정모드=${editing}, 저장 뒤 이름=${rec && rec.name}`)
@@ -136,8 +136,8 @@ for (const t of TYPES) {
             const imported = [{ ...other, id: 'new-9', receptionNumber: '900', name: '가져온농가' }]
             await page.setInputFiles('#loadJsonInput', { name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(imported)) })
             await page.waitForTimeout(700)
-            expect(await page.evaluate((m) => window[m].isEditing(), t.mgr)).toBe(true)
-            await page.evaluate((m) => window[m].form.requestSubmit(), t.mgr)
+            expect(await page.evaluate((m) => /** @type {any} */ (window)[m].isEditing(), t.mgr)).toBe(true)
+            await page.evaluate((m) => /** @type {any} */ (window)[m].form.requestSubmit(), t.mgr)
             await page.waitForTimeout(900)
             const after = await stored(page, t)
             expect(after.find(r => r.id === 'x-1')?.name).toBe('폼에서고친이름')
@@ -148,8 +148,8 @@ for (const t of TYPES) {
             await seedAndEdit(page, t, { copies: 1 })
             await page.selectOption('#yearSelect', String(YEAR - 1))
             await page.waitForTimeout(700)
-            expect(await page.evaluate((m) => window[m].isEditing(), t.mgr)).toBe(false)
-            expect(await page.evaluate((m) => window[m].selectedYear, t.mgr)).toBe(String(YEAR - 1))
+            expect(await page.evaluate((m) => /** @type {any} */ (window)[m].isEditing(), t.mgr)).toBe(false)
+            expect(await page.evaluate((m) => /** @type {any} */ (window)[m].selectedYear, t.mgr)).toBe(String(YEAR - 1))
         })
 
         test('「초기화」 뒤에는 수정 모드와 「수정 완료」 버튼이 남지 않는다', async ({ page }) => {
@@ -157,9 +157,9 @@ for (const t of TYPES) {
             await page.click('#navResetBtn')
             await page.waitForTimeout(500)
             const st = await page.evaluate((m) => ({
-                editing: window[m].isEditing(),
-                cls: document.getElementById('navSubmitBtn').className,
-                title: document.getElementById('navSubmitBtn').title,
+                editing: /** @type {any} */ (window)[m].isEditing(),
+                cls: /** @type {HTMLElement} */ (document.getElementById('navSubmitBtn')).className,
+                title: /** @type {HTMLElement} */ (document.getElementById('navSubmitBtn')).title,
                 name: /** @type {HTMLInputElement} */ (document.getElementById('name')).value,
             }), t.mgr)
             console.log(`[${t.key}] 초기화 뒤`, JSON.stringify(st))

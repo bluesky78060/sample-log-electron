@@ -53,6 +53,7 @@ describe('흙토람 대표 필지 행 (빈 parcel.crops)', () => {
 })
 
 describe('옛 parcel.crops[].subLotTarget 이관', () => {
+    /** @returns {any[]} */
     const legacy = () => [{
         lotAddress: '내성리 1',
         crops: [{ name: '고추', area: '10', subLotTarget: '내성리 1-1' }, { name: '마늘', area: '5', subLotTarget: 'all' }],
@@ -67,13 +68,15 @@ describe('옛 parcel.crops[].subLotTarget 이관', () => {
     })
 
     it('⚠️ 이관하면 흙토람 결과 행 키(자리 순서)가 밀린다 — 이관 전 키로 저장된 결과가 다른 작물에 붙는다', () => {
+        /** @type {Array<[string, string|undefined]>} */
         const before = heuk._rowsForLog(log({ ...legacy()[0] })).map(r => [r.key, r.crop?.name])
         const parcels = legacy()
         S.migrateParcels(parcels)
+        /** @type {Array<[string, string|undefined]>} */
         const after = heuk._rowsForLog(log(parcels[0])).map(r => [r.key, r.crop?.name])
         console.log('이관 전', JSON.stringify(before), '이관 후', JSON.stringify(after))
         // 고추의 결과는 이관 전 `L1_0_c0` 에 저장됐다 — 이관 뒤 그 키는 마늘이다
-        const keyOfPepperBefore = before.find(([, n]) => n === '고추')[0]
+        const keyOfPepperBefore = /** @type {[string, string|undefined]} */ (before.find(([, n]) => n === '고추'))[0]
         const nameAtThatKeyAfter = after.find(([k]) => k === keyOfPepperBefore)?.[1]
         expect(nameAtThatKeyAfter).toBe('마늘')
     })
