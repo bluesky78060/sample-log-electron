@@ -689,6 +689,14 @@ class SoilSampleManager extends window.BaseSampleManager {
     // Override: deleteSample (soil-specific: inline Firebase delete)
     // ========================================
 
+    /** 지운 레코드가 고치던 레코드(그룹 수정이면 그 구성원)면 수정을 취소한다 — 남기면 저장할 때 되살아난다 */
+    _cancelEditIfDeleted(ids) {
+        const gone = new Set(ids.map(String));
+        if (gone.has(String(this.editingId)) || (this.editingGroupIds || []).some(id => gone.has(String(id)))) {
+            this.cancelEditMode();
+        }
+    }
+
     async deleteSample(id, receptionNumber = null) {
         const beforeCount = this.sampleLogs.length;
         const removed = this.sampleLogs.find(log => String(log.id) === String(id));
@@ -705,10 +713,8 @@ class SoilSampleManager extends window.BaseSampleManager {
         // Firebase에서도 삭제
         this.firebaseDeleteRecords(id);
 
-        // 삭제한 항목이 수정 중이던 항목이면 수정 모드 취소
-        if (String(this.editingId) === String(id)) {
-            this.cancelEditMode();
-        }
+        // 삭제한 항목이 수정 중이던 항목(그룹 수정이면 그 구성원)이면 수정 모드 취소
+        this._cancelEditIfDeleted([id]);
 
         // 삭제된 접수번호의 기본번호를 입력란에 세팅 (재입력 편의)
         if (receptionNumber && this.receptionNumberInput) {
@@ -742,9 +748,7 @@ class SoilSampleManager extends window.BaseSampleManager {
         this.firebaseDeleteRecords(deleteIds);
 
         // 수정 중이던 항목이 삭제 그룹에 포함되면 수정 모드 취소
-        if (deleteIds.map(String).includes(String(this.editingId))) {
-            this.cancelEditMode();
-        }
+        this._cancelEditIfDeleted(deleteIds);
 
         // 삭제된 접수번호를 입력란에 세팅하여 재입력 편의 제공
         if (baseReceptionNumber && this.receptionNumberInput) {
@@ -800,9 +804,7 @@ class SoilSampleManager extends window.BaseSampleManager {
         await this.saveLogs();
         this.filterAndRenderLogs();
         this.firebaseDeleteRecords(deleteIds);
-        if (idSet.has(String(this.editingId)) || (this.editingGroupIds || []).some(id => idSet.has(String(id)))) {
-            this.cancelEditMode();
-        }
+        this._cancelEditIfDeleted(deleteIds);
         this.showToast(`묶음 ${members.length}건이 삭제되었습니다.`, 'success');
     }
 
@@ -5243,7 +5245,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                 this.filterAndRenderLogs();
                 if (this.selectAllCheckbox) { this.selectAllCheckbox.checked = false; this.selectAllCheckbox.indeterminate = false; }
                 this.updateSelectedCount();
-                if (selectedIds.map(String).includes(String(this.editingId))) this.cancelEditMode();
+                this._cancelEditIfDeleted(selectedIds);
                 this.showToast(`${selectedIds.length}건이 삭제되었습니다.`, 'success');
             });
         }
@@ -5347,7 +5349,14 @@ class SoilSampleManager extends window.BaseSampleManager {
         SampleUtils.setupJSONLoadHandler({
             inputElement: loadJsonInput,
             getData: () => this.sampleLogs,
-            setData: (data) => { this.sampleLogs = data; },
+            setData: (data) => {
+                // 같은 ID 로 들어와도 고치던 폼은 옛 기록 기준이다 — 남기면 저장할 때 가져온 기록을 덮는다
+                if (this.isEditing()) {
+                    this.cancelEditMode();
+                    this.showToast('가져오기로 대장이 바뀌어 고치던 수정을 취소했습니다.', 'info');
+                }
+                this.sampleLogs = data;
+            },
             saveData: () => { this.saveLogs(); this.firebaseBatchSync(); },
             renderData: () => this.filterAndRenderLogs(),
             showToast: (msg, type) => this.showToast(msg, type),
