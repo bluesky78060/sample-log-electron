@@ -100,9 +100,7 @@
             note: parcel.note || ''
         }];
         rec.lotAddress = parcel.lotAddress;
-        rec.area = isSplit
-            ? (parseFloat(crop.area) || 0).toString()
-            : parcel.crops.reduce((sum, c) => sum + (parseFloat(c.area) || 0), 0).toString();
+        rec.area = (isSplit ? cropAreaM2(crop) : totalAreaM2(parcel.crops)).toString();
         rec.cropsDisplay = isSplit
             ? (crop.name || '-')
             : (parcel.crops.map(c => c.name).join(', ') || '-');
@@ -135,6 +133,61 @@
         if (!disp || disp === '-') return [];
         const names = disp.split(',').map(s => s.trim()).filter(Boolean);
         return names.map((name, i) => ({ name, area: i === 0 ? ((log && log.area) || '') : '' }));
+    }
+
+    // ── 면적·가져오기·등록결과 (SAMPL-1-203) ────────────────────────────
+
+    /** 흙토람과 같은 환산값 (heuktoram-script.js PYEONG_TO_SQM) */
+    const PYEONG_TO_SQM = 3.3058;
+
+    /** 작물 면적의 ㎡ 값. 평은 흙토람처럼 작물마다 환산 후 반올림한다 — 환산 없이 더하면 100㎡ + 50평이 150이 됐다 */
+    function cropAreaM2(crop) {
+        const a = parseFloat(crop && crop.area) || 0;
+        return (crop && crop.unit === 'pyeong') ? Math.round(a * PYEONG_TO_SQM) : a;
+    }
+
+    /** 작물 목록의 ㎡ 합 (레코드 `area`, 대장 엑셀 「면적(m²)」) */
+    function totalAreaM2(crops) {
+        return (Array.isArray(crops) ? crops : []).reduce((sum, c) => sum + cropAreaM2(c), 0);
+    }
+
+    const MOUNTAIN_SUFFIX = /\s*\(산\)\s*$/;
+
+    /** 대장 엑셀이 붙인 ` (산)`을 떼어 `isMountain`으로 되돌린다 — 안 떼면 주소에 남고 산 표시는 꺼진다 */
+    function splitMountainSuffix(address) {
+        const s = String(address || '');
+        return MOUNTAIN_SUFFIX.test(s)
+            ? { lotAddress: s.replace(MOUNTAIN_SUFFIX, ''), isMountain: true }
+            : { lotAddress: s, isMountain: false };
+    }
+
+    /**
+     * 대장 엑셀의 작물 칸(`고추, 배추`) + 면적 칸 → crops 배열.
+     * 대장은 면적을 ㎡ 합 하나로만 내므로 작물별 면적은 되살릴 수 없다. 합은 첫 작물에 둔다(`cropsFromDisplay`와 같은 규칙).
+     */
+    function cropsFromImport(cropsDisplay, area) {
+        return cropsFromDisplay({ cropsDisplay, area: (parseFloat(area) || 0).toString() });
+    }
+
+    /**
+     * 등록결과(모달·엑셀)에 실을 필지 내용. 하위필지도 번호·지번·작물·면적을 싣는다 — 전에는 주소만 이어 붙였다.
+     * @param {Object} parcel
+     * @param {string} receptionNumber 이 필지 레코드의 접수번호
+     * @returns {{crops: Array<{name: string, area: string, unit: string}>, subLots: Array<{number: string, lotAddress: string, crops: Array<{name: string, area: string, unit: string}>}>}}
+     */
+    function registrationParcelView(parcel, receptionNumber) {
+        const cropsOf = (list) => (Array.isArray(list) ? list : [])
+            .filter(c => c && String(c.name || '').trim())
+            .map(c => ({ name: c.name, area: c.area || '', unit: c.unit === 'pyeong' ? 'pyeong' : 'm2' }));
+        const subLots = (parcel && Array.isArray(parcel.subLots) ? parcel.subLots : []).map((lot, si) => {
+            const obj = (lot && typeof lot === 'object') ? lot : { lotAddress: lot, crops: [] };
+            return {
+                number: window.SubLotIdentity.subLotNumber(receptionNumber, si),
+                lotAddress: obj.lotAddress || '',
+                crops: cropsOf(obj.crops)
+            };
+        });
+        return { crops: cropsOf(parcel && parcel.crops), subLots };
     }
 
     /** 그룹 수정 폼에서 작물 항목이 들고 다니는 원래 레코드 id (SAMPL-1-201). 저장 레코드에는 남기지 않는다 */
@@ -179,7 +232,10 @@
         return out;
     }
 
-    const api = { buildSoilLogRecord, resolveParcelCategory, resolveParcelPurpose, cropsFromDisplay, matchCardRecords, ORIG_LOG_KEY };
+    const api = {
+        buildSoilLogRecord, resolveParcelCategory, resolveParcelPurpose, cropsFromDisplay, matchCardRecords, ORIG_LOG_KEY,
+        PYEONG_TO_SQM, cropAreaM2, totalAreaM2, splitMountainSuffix, cropsFromImport, registrationParcelView
+    };
     if (typeof window !== 'undefined') window.SoilLogRecord = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

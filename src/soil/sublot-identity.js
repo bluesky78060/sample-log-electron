@@ -489,6 +489,18 @@
         });
     }
 
+    /**
+     * 하위필지의 화면 번호 `{접수번호}-{하위필지 순번}` (SAMPL-1-203).
+     * 목록·대장 엑셀·등록결과·흙토람이 모두 이것을 쓴다 — 흙토람만 작물마다 세어 번호가 어긋났다.
+     * 표시 전용이다. 흙토람 결과 키와 시료번호(본번)는 이 값을 쓰지 않는다.
+     * @param {string|number} receptionNumber
+     * @param {number} subLotIdx 0부터
+     * @returns {string}
+     */
+    function subLotNumber(receptionNumber, subLotIdx) {
+        return `${receptionNumber}-${subLotIdx + 1}`;
+    }
+
     // window 전역 노출 (이 저장소의 공통 패턴)
-    window.SubLotIdentity = { keyOf, buildOptions, canAdd, resolveTarget, resolveForEdit, canJudge, labelOf, normalizeParcels, migrateParcels, hasUsableSubLots, indexSubLots, collectCrops, distributeCrops, cloneSubLots, ALL };
+    window.SubLotIdentity = { keyOf, buildOptions, canAdd, resolveTarget, resolveForEdit, canJudge, labelOf, normalizeParcels, migrateParcels, hasUsableSubLots, indexSubLots, collectCrops, distributeCrops, cloneSubLots, subLotNumber, ALL };
 })();

@@ -14,6 +14,7 @@ beforeAll(async () => {
     await import('../../src/soil/sample-bundle.js')
     await import('../../src/soil/reception-group.js')
     await import('../../src/soil/soil-log-record.js')
+    await import('../../src/soil/sublot-identity.js')   // 흙토람 하위필지 행 번호 (SAMPL-1-203)
     await import('../../src/soil/soil-result-importer.js')
     await import('../../src/heuktoram/preview-table.js')
     await import('../../src/heuktoram/heuktoram-result-importer.js')

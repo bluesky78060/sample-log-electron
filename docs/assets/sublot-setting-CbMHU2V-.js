@@ -1,0 +1,1 @@
+(function(){const n="app_soil_sublots";function o(t){try{return!!t&&t.getItem(n)==="on"}catch{return!1}}function s(t,e){e?t.setItem(n,"on"):t.removeItem(n)}function u(t,e){return e||!!t&&Array.isArray(t.subLots)&&t.subLots.length>0}window.SubLotSetting={KEY:n,isEnabled:o,setEnabled:s,showInputFor:u}})();
