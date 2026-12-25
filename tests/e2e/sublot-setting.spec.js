@@ -191,3 +191,96 @@ test.describe('목록 하위 행 (SAMPL-1-203)', () => {
         expect(byNo['5-2']['면적(m²)']).toBe(Math.round(10 * 3.3058));
     });
 });
+
+test.describe('여러 필지 삭제 경로의 하위필지 안내 (SAMPL-1-203 후속)', () => {
+    /** 확인창 문구를 모두 모으고 매번 [취소]를 누른다 */
+    function collectDialogs(page) {
+        const messages = /** @type {string[]} */ ([]);
+        page.on('dialog', (d) => { messages.push(d.message()); d.dismiss().catch(() => {}); });
+        return messages;
+    }
+
+    /** 필지 2개를 같은 등록(그룹)으로, 첫 필지에 하위필지 2개 */
+    function pairRecs(over = {}) {
+        const a = sublotRec();
+        Object.assign(a, { id: 'GA', receptionNumber: '1', groupId: 'G-pair', parcelIndex: 1, totalParcels: 2 }, over);
+        a.parcels[0].isMountain = false;
+        const b = sublotRec();
+        Object.assign(b, { id: 'GB', receptionNumber: '2', groupId: 'G-pair', parcelIndex: 2, totalParcels: 2, lotAddress: '내성리 200' }, over);
+        b.parcels[0] = { ...b.parcels[0], id: 'z-b', lotAddress: '내성리 200', subLots: [] };
+        return [a, b];
+    }
+
+    test('화면에서 등록한 그룹: 1번 행 삭제 확인창이 1-1·1-2가 함께 지워진다고 적는다', async ({ page }) => {
+        await openSoil(page, { sublots: true });
+        await page.evaluate(() => {
+            const set = (id, v) => {
+                const el = /** @type {any} */ (document.getElementById(id));
+                if (el) { el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); }
+            };
+            set('receptionMethod', '방문'); set('name', '그룹삭제'); set('phoneNumber', '010-1234-5678');
+            const purpose = /** @type {any} */ (document.getElementById('purpose'));
+            if (purpose && purpose.options.length > 1) { purpose.selectedIndex = 1; purpose.dispatchEvent(new Event('change', { bubbles: true })); }
+        });
+        for (let i = 0; i < 2; i++) {
+            if (i > 0) await page.click('#addParcelBtn');
+            await page.locator('.lot-address-input').nth(i).fill(`내성리 ${30 + i}`);
+            await page.locator('.crop-direct-input').nth(i).fill('고추');
+            await page.locator('.area-direct-input').nth(i).fill('100');
+        }
+        const pid = await page.evaluate(() => /** @type {any} */ (window).soilManager.parcels[0].id);
+        for (const lot of ['내성리 30-1', '내성리 30-2']) {
+            await page.locator(`.sub-lot-input[data-id="${pid}"]`).fill(lot);
+            await page.locator(`.btn-add-sub-lot-icon[data-id="${pid}"]`).click();
+        }
+        await page.click('#navSubmitBtn');
+        await expect.poll(() => page.evaluate(() => /** @type {any} */ (window).soilManager.sampleLogs.length), { timeout: 15000 }).toBe(2);
+        const rn = await page.evaluate(() => /** @type {any} */ (window).soilManager.sampleLogs
+            .find((l) => l.parcels[0].subLots.length === 2).receptionNumber);
+        await page.evaluate(() => /** @type {any} */ (window).soilManager.closeRegistrationResultModal());
+        await page.click('.nav-btn[data-view="list"]');
+
+        const messages = collectDialogs(page);
+        await page.locator(`#logTableBody tr:not(.attached-row) .btn-delete`).first().click();
+        await expect.poll(() => messages.length).toBeGreaterThan(0);
+        expect(messages[0], messages[0]).toContain('같은 접수 그룹');
+        // [확인] 그룹 전체와 [취소] 이 항목만 — 둘 다 1-1·1-2를 지운다
+        expect(messages[0].split('[확인]')[1].split('[취소]')[0]).toContain(`하위필지 2개(${rn}-1, ${rn}-2)`);
+        expect(messages[0].split('[취소]')[1]).toContain(`하위필지 2개(${rn}-1, ${rn}-2)`);
+    });
+
+    test('그룹의 하위필지 없는 행을 지울 때는 [취소] 줄에 하위필지를 적지 않는다', async ({ page }) => {
+        await openSoil(page, { logs: pairRecs() });
+        await page.click('.nav-btn[data-view="list"]');
+        const messages = collectDialogs(page);
+        await page.locator('#logTableBody .btn-delete[data-id="GB"]').click();
+        await expect.poll(() => messages.length).toBeGreaterThan(0);
+        expect(messages[0].split('[확인]')[1].split('[취소]')[0]).toContain('하위필지 2개(1-1, 1-2)');
+        expect(messages[0].split('[취소]')[1]).not.toContain('하위필지');
+    });
+
+    test('한 시료 묶음: 두 확인창이 각각 지워질 하위필지를 적는다', async ({ page }) => {
+        await openSoil(page, { logs: pairRecs({ sampleBundleId: 'B-pair' }) });
+        await page.click('.nav-btn[data-view="list"]');
+        const messages = collectDialogs(page);
+        await page.locator('#logTableBody .btn-delete[data-id="GA"]').click();
+        await expect.poll(() => messages.length).toBe(2);
+        expect(messages[0]).toContain('묶음');
+        expect(messages[0]).toContain('하위필지 2개(1-1, 1-2)');
+        expect(messages[1]).toContain('1번만 삭제');
+        expect(messages[1]).toContain('하위필지 2개(1-1, 1-2)');
+        expect(await page.evaluate(() => /** @type {any} */ (window).soilManager.sampleLogs.length), '두 번 취소하면 남는다').toBe(2);
+    });
+
+    test('선택 삭제 확인창이 선택한 접수의 하위필지를 적는다', async ({ page }) => {
+        await openSoil(page, { logs: pairRecs() });
+        await page.click('.nav-btn[data-view="list"]');
+        await page.locator('#logTableBody .row-checkbox[data-id="GA"]').check();
+        const messages = collectDialogs(page);
+        await page.click('#btnBulkDelete');
+        await expect.poll(() => messages.length).toBeGreaterThan(0);
+        expect(messages[0]).toContain('선택한 1건');
+        expect(messages[0]).toContain('하위필지 2개(1-1, 1-2)도 함께 삭제');
+        expect(await page.evaluate(() => /** @type {any} */ (window).soilManager.sampleLogs.length)).toBe(2);
+    });
+});

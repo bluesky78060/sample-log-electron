@@ -764,9 +764,10 @@ class SoilSampleManager extends window.BaseSampleManager {
         const label = SB.labelOf(members);
         const numbers = [...members].sort((a, b) => SB.compareReceptionNumbers(a.receptionNumber, b.receptionNumber))
             .map(l => l.receptionNumber).join(', ');
+        const allSubs = this.subLotsGoingWith(members);
         if (confirm(
             `한 시료로 묶인 번호(${numbers})가 ${members.length}건 있습니다.\n` +
-            `[확인] 묶음 ${label} 전체 삭제\n` +
+            `[확인] 묶음 ${label} 전체 삭제${allSubs ? ` — ${allSubs} 포함` : ''}\n` +
             '[취소] 다음 화면에서 이 번호만 삭제할지 고릅니다'
         )) {
             this.deleteBundle(SB.bundleIdOf(targetLog));
@@ -781,7 +782,9 @@ class SoilSampleManager extends window.BaseSampleManager {
         const dissolveNote = SB.isTrivial(rest)
             ? '\n남는 번호가 하나뿐이라 묶음이 풀립니다.'
             : '';
-        if (confirm(`${targetLog.receptionNumber}번만 삭제하시겠습니까?${repNote}${dissolveNote}`)) {
+        const ownSubs = this.subLotsGoingWith([targetLog]);
+        const subNote = ownSubs ? `\n${ownSubs}도 함께 삭제됩니다.` : '';
+        if (confirm(`${targetLog.receptionNumber}번만 삭제하시겠습니까?${subNote}${repNote}${dissolveNote}`)) {
             this.deleteSample(targetLog.id, targetLog.receptionNumber);
         }
     }
@@ -4365,14 +4368,24 @@ class SoilSampleManager extends window.BaseSampleManager {
         this.updatePaginationUI();
     }
 
-    /** 삭제 확인 문구 — 하위필지가 함께 지워진다는 것을 적는다 (SAMPL-1-203) */
+    /**
+     * 지워질 접수들에 딸린 하위필지 — `하위필지 2개(5-1, 5-2)`, 없으면 '' (SAMPL-1-203).
+     * 하위필지는 접수 레코드 안에 있어 접수를 지우면 말없이 함께 사라진다. 모든 삭제 확인창이 이것을 적는다.
+     * 번호는 목록과 같이 필지마다 1부터 센다(flattenLogsForTable).
+     */
+    subLotsGoingWith(logs) {
+        const numbers = (logs || []).filter(Boolean).flatMap(log => (log.parcels || [])
+            .flatMap(p => (Array.isArray(p?.subLots) ? p.subLots : [])
+                .map((_, si) => window.SubLotIdentity.subLotNumber(log.receptionNumber, si))));
+        return numbers.length ? `하위필지 ${numbers.length}개(${numbers.join(', ')})` : '';
+    }
+
+    /** 단건 삭제 확인 문구 */
     deleteConfirmText(log) {
-        // 번호는 목록과 같이 필지마다 1부터 센다(flattenLogsForTable)
-        const numbers = (log?.parcels || []).flatMap(p => (Array.isArray(p?.subLots) ? p.subLots : [])
-            .map((_, si) => window.SubLotIdentity.subLotNumber(log.receptionNumber, si)));
-        if (numbers.length === 0) return '정말 삭제하시겠습니까?';
+        const subs = this.subLotsGoingWith([log]);
+        if (!subs) return '정말 삭제하시겠습니까?';
         return `접수 ${log.receptionNumber}을(를) 삭제합니다.\n` +
-            `하위필지 ${numbers.length}개(${numbers.join(', ')})도 함께 삭제됩니다.\n` +
+            `${subs}도 함께 삭제됩니다.\n` +
             '하위필지 하나만 빼려면 [취소] 후 「수정」에서 그 하위필지를 지우세요.';
     }
 
@@ -4800,10 +4813,12 @@ class SoilSampleManager extends window.BaseSampleManager {
                         if (groupLogs.length > 1) {
                             const baseNumber = (targetLog.receptionNumber || '').split('-')[0];
                             const numbers = groupLogs.map(l => l.receptionNumber).join(', ');
+                            // 두 갈래 모두 지운다 — 갈래마다 함께 지워질 하위필지를 적는다
+                            const withSubs = (logs) => { const t = this.subLotsGoingWith(logs); return t ? ` — ${t} 포함` : ''; };
                             const choice = confirm(
                                 `같은 접수 그룹(${numbers})이 ${groupLogs.length}건 있습니다.\n` +
-                                `[확인] 그룹 전체 삭제 (삭제 후 ${baseNumber}번으로 재입력 가능)\n` +
-                                `[취소] 이 항목만 삭제`
+                                `[확인] 그룹 전체 삭제 (삭제 후 ${baseNumber}번으로 재입력 가능)${withSubs(groupLogs)}\n` +
+                                `[취소] 이 항목만 삭제${withSubs([targetLog])}`
                             );
 
                             if (choice) {
@@ -5096,7 +5111,10 @@ class SoilSampleManager extends window.BaseSampleManager {
             btnBulkDelete.addEventListener('click', () => {
                 const selectedIds = this.getSelectedIds();
                 if (selectedIds.length === 0) { alert('삭제할 항목을 선택해주세요.'); return; }
-                if (!confirm(`선택한 ${selectedIds.length}건을 삭제하시겠습니까?\n삭제 후 복구할 수 없습니다.`)) return;
+                const bulkSubs = this.subLotsGoingWith(this.sampleLogs.filter(log => selectedIds.includes(String(log.id))));
+                if (!confirm(`선택한 ${selectedIds.length}건을 삭제하시겠습니까?\n` +
+                    (bulkSubs ? `${bulkSubs}도 함께 삭제됩니다.\n` : '') +
+                    '삭제 후 복구할 수 없습니다.')) return;
                 const removedBundles = this.sampleLogs
                     .filter(log => selectedIds.includes(String(log.id)))
                     .map(log => window.SampleBundle.bundleIdOf(log));
