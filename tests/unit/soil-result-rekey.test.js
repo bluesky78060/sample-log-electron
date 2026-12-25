@@ -14,10 +14,11 @@ const log = (id, parcel, rn = '7') => ({ id, receptionNumber: rn, parcels: [parc
 const crop = (/** @type {string} */ name, /** @type {string|undefined} */ tag = undefined) => (tag ? { name, [T]: tag } : { name })
 
 describe('rowsOf — 흙토람 행 키', () => {
-    it('상위 작물 → 하위 지번 작물 순, 표시번호는 -1, -2', () => {
-        const rows = RK.rowsOf(log('s', { crops: [crop('고추'), crop('배추')], subLots: [{ lotAddress: 'A', crops: [crop('마늘')] }] }))
+    it('상위 작물 → 하위 지번 작물 순, 표시번호는 흙토람·목록과 같이 하위 지번 순번 (SAMPL-1-203)', () => {
+        const rows = RK.rowsOf(log('s', { crops: [crop('고추'), crop('배추')], subLots: [
+            { lotAddress: 'A', crops: [crop('마늘'), crop('무')] }, { lotAddress: 'B', crops: [crop('파')] }] }))
         expect(rows.map((/** @type {any} */ r) => `${r.key}|${r.display}|${r.lot}`)).toEqual([
-            's_0_c0|7|p', 's_0_c1|7-1|p', 's_0_s0_c0|7-2|s:A#0',
+            's_0_c0|7|p', 's_0_c1|7|p', 's_0_s0_c0|7-1|s:A#0', 's_0_s0_c1|7-1|s:A#0', 's_0_s1_c0|7-2|s:B#0',
         ])
     })
     it('필지가 없으면 레코드 단위 0_0, 작물이 없으면 빈 행 c0', () => {

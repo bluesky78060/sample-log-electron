@@ -957,3 +957,51 @@ test.describe('테스트 봇 지적 (PR #66 7bc5e4b)', () => {
         expect(ls.t_0_c0?.pH, JSON.stringify(ls)).toBe('6.1');
     });
 });
+
+test.describe('설정 「하위필지 접수」 와 결과 이동 (SAMPL-1-203 병합)', () => {
+    /** 하위 지번이 없는 작물 둘 */
+    const flat = () => rec('s', '7', { parcels: [{ ...rec('s', '7').parcels[0], subLots: [] }] });
+
+    test('켠 PC 에서 새 하위 지번을 만들고 작물을 옮기면 결과도 그 작물을 따라간다', async ({ page }) => {
+        const dialogs = [];
+        await page.addInitScript(() => localStorage.setItem('app_soil_sublots', 'on'));
+        await open(page, [flat()], { s_0_c0: { pH: '1.1' }, s_0_c1: { pH: '2.2' } });
+        page.removeAllListeners('dialog');
+        page.on('dialog', (d) => { dialogs.push(d.message()); d.accept(); });
+        const pid = await page.evaluate(() => /** @type {any} */ (window).soilManager.parcels[0].id);
+        await page.locator(`.sub-lot-input[data-id="${pid}"]`).fill('내성리 100-1');
+        await page.locator(`.btn-add-sub-lot-icon[data-id="${pid}"]`).click();
+        await page.locator('.btn-add-crop-compact').first().click();
+        await page.waitForSelector('#cropAreaModal:not(.hidden)');
+        const sel = page.locator('#sublot-select-1');
+        const target = await sel.locator('option').evaluateAll((os) => os.map((o) => /** @type {any} */ (o).value).find((v) => v && v !== 'all' && v !== 'parent'));
+        await sel.selectOption(String(target));
+        await page.click('#confirmCropAreaBtn');
+        await page.waitForSelector('#cropAreaModal.hidden', { state: 'attached' });
+        await save(page);
+        const logs = await page.evaluate((y) => JSON.parse(localStorage.getItem(`soilSampleLogs_${y}`) || '[]'), YEAR);
+        const p0 = logs[0].parcels[0];
+        expect({ top: p0.crops.map((/** @type {any} */ c) => c.name), sub: p0.subLots.map((/** @type {any} */ l) => l.crops.map((/** @type {any} */ c) => c.name)) })
+            .toEqual({ top: ['고추'], sub: [['배추']] });
+        const st = await stores(page);
+        expect(st.ls, JSON.stringify(st)).toEqual({ s_0_c0: { pH: '1.1' }, s_0_s0_c0: { pH: '2.2' } });
+        expect(st.idb).toEqual({ s_0_c0: { pH: '1.1' }, s_0_s0_c0: { pH: '2.2' } });
+        expect(dialogs.filter((m) => m.includes('지워집니다')), JSON.stringify(dialogs)).toEqual([]);
+    });
+
+    test('지워질 결과 확인창의 번호는 목록·흙토람과 같은 하위 지번 번호다', async ({ page }) => {
+        const dialogs = [];
+        await open(page, [rec('s', '7')], results('s'));
+        page.removeAllListeners('dialog');
+        page.on('dialog', (d) => { dialogs.push(d.message()); d.dismiss(); });
+        await page.evaluate(() => {   // 하위 지번 1의 무(4.4)를 지운다 — 하위 지번 작물 창 대신 폼 상태를 직접 고친다
+            const m = /** @type {any} */ (window).soilManager;
+            m.parcels[0].subLots[0].crops = m.parcels[0].subLots[0].crops.slice(0, 1);
+        });
+        await page.click('#navSubmitBtn');
+        await expect.poll(() => dialogs.length).toBeGreaterThan(0);
+        const msg = dialogs.find((m) => m.includes('지워집니다')) || '';
+        expect(msg, JSON.stringify(dialogs)).toContain('7-1 무');
+        expect(msg).not.toContain('7-3');
+    });
+});

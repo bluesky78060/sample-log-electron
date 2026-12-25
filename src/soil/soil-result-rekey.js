@@ -42,15 +42,12 @@
             rows.push({ key: `${id}_0_0`, log, logId: id, pi: 0, lot: 'p', crop: null, placeholder: true, display: rn });
             return rows;
         }
-        const hasSubLotNumber = /^.+-\d+$/.test(rn);
-        let n = 0;
+        // 표시번호는 흙토람 _rowsForLog·목록과 같다: 상위 작물은 접수번호, 하위 지번은 `{접수번호}-{하위 지번 순번}` (SAMPL-1-203)
         log.parcels.forEach((/** @type {any} */ parcel, /** @type {number} */ pi) => {
             const real = Array.isArray(parcel?.crops) && parcel.crops.length > 0;
             const crops = real ? parcel.crops : [null];
             crops.forEach((/** @type {any} */ crop, /** @type {number} */ ci) => {
-                rows.push({ key: `${id}_${pi}_c${ci}`, log, logId: id, pi, lot: 'p', crop, placeholder: !real,
-                    display: (hasSubLotNumber || n === 0) ? rn : `${rn}-${n}` });
-                n++;
+                rows.push({ key: `${id}_${pi}_c${ci}`, log, logId: id, pi, lot: 'p', crop, placeholder: !real, display: rn });
             });
             /** @type {Map<string, number>} */
             const seen = new Map();
@@ -61,8 +58,7 @@
                 const subCrops = (sub && typeof sub === 'object' && Array.isArray(sub.crops) && sub.crops.length > 0) ? sub.crops : [null];
                 subCrops.forEach((/** @type {any} */ crop, /** @type {number} */ ci) => {
                     rows.push({ key: `${id}_${pi}_s${si}_c${ci}`, log, logId: id, pi, lot: `s:${addr}#${occ}`, crop,
-                        placeholder: crop == null, display: `${rn}-${n}` });
-                    n++;
+                        placeholder: crop == null, display: `${rn}-${si + 1}` });
                 });
             });
         });
