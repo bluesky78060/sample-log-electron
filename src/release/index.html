@@ -598,9 +598,37 @@
         <!-- 타임라인 -->
         <div class="timeline">
 
-            <!-- v1.19.1 -->
+            <!-- v1.20.0 -->
             <div class="version-entry">
                 <div class="version-dot latest"></div>
+                <div class="version-card">
+                    <div class="version-card-header">
+                        <div>
+                            <div class="version-meta">
+                                <span class="version-number">v1.20.0</span>
+                                <span class="version-date">2026-12-25</span>
+                            </div>
+                            <div class="version-title">설정에서 하위필지 접수를 켜고 끌 수 있고, 하위필지·작물 순서 변경에서 결과가 어긋나던 문제를 고쳤습니다</div>
+                        </div>
+                        <div class="badge-row">
+                            <span class="badge badge-latest">★ 최신</span>
+                            <span class="badge badge-feature">기능 추가</span>
+                            <span class="badge badge-fix">버그 수정</span>
+                        </div>
+                    </div>
+                    <ul class="change-list">
+                        <li><strong>설정에 「하위필지 접수」가 생겼습니다</strong> — 켠 PC에서만 접수 화면의 필지 카드에 하위필지 입력칸이 나옵니다. 기본은 꺼짐이고 PC마다 따로 저장됩니다(다른 PC와 동기화되지 않습니다). 끄면 입력칸만 숨고, 이미 등록한 하위필지는 목록·엑셀·흙토람에 그대로 나옵니다.</li>
+                        <li><strong>하위필지 관련 결함을 고쳤습니다</strong> — ① 흙토람의 -1, -2 번호가 목록과 다르던 것을 목록과 같게 맞췄습니다. ② 하위필지 행의 삭제·완료·선택이 접수 전체에 적용되던 문제를 고쳤습니다. 이제 하위필지 행에는 해당 버튼이 없고(「수정」만 있음), 첫 행에서 하면 딸린 하위필지도 함께 처리됩니다. 삭제 확인창에는 함께 지워질 하위필지가 적힙니다. ③ 등록결과 화면과 엑셀에서 하위필지의 번호·지번·작물·면적이 빠지던 것을 채웠고, 면적 단위도 실제 단위(㎡/평)로 표시합니다. ④ 접수대장을 다시 가져올 때 「고추, 배추」가 작물 하나로 뭉치고 (산) 표시가 사라지던 것을 고쳤습니다. 면적은 작물별로 나눌 수 없어 합계가 첫 작물에 들어갑니다. ⑤ 평으로 입력한 면적을 ㎡에 그냥 더하던 것을 평×3.3058 환산 합으로 고쳤습니다(접수대장 「면적(m²)」 열 포함).</li>
+                        <li><strong>접수를 수정해 작물·필지·하위 지번을 지우거나 순서를 바꿔도 검정결과가 제 작물을 따라갑니다</strong> — 전에는 첫 작물을 지우면 뒤 작물이 앞 작물의 결과를 이어받았습니다. 이제 흙토람에 입력한 결과가 작물을 따라 옮겨지고, 지운 작물의 결과가 새로 넣은 작물에 되살아나지 않습니다.</li>
+                        <li><strong>저장하면 지워지는 결과가 있으면 저장 전에 묻습니다</strong> — 입력된 결과가 버려지거나 읽을 수 없을 때 확인창이 뜨고, 취소하면 접수와 결과 모두 그대로입니다. 흙토람에서 입력하는 도중 다른 창에서 접수를 저장해도 입력이 엉뚱한 작물에 들어가지 않게 했습니다.</li>
+                        <li><strong>⚠️ 남는 한계 — 확인이 필요합니다</strong> — 이미 밀려 버린 옛 결과는 자동으로 돌아오지 않습니다. 이전 버전에서 작물이나 하위 지번을 지운 접수가 있다면 그 접수의 검정결과가 맞는지 확인해 주세요. 수정 전에 내보낸 접수대장 엑셀이나 자동저장 파일과 비교하면 바로잡을 수 있습니다. 또 검정결과는 PC마다 따로 저장되므로, 결과를 다른 PC에 입력했다면 그 PC의 결과는 옮겨지지 않고 옛 위치에 남습니다. 그 PC에서 같은 접수를 수정했을 때의 동작은 확인하지 않았으니 그쪽 결과는 직접 확인해 주세요.</li>
+                    </ul>
+                </div>
+            </div>
+
+            <!-- v1.19.1 -->
+            <div class="version-entry">
+                <div class="version-dot"></div>
                 <div class="version-card">
                     <div class="version-card-header">
                         <div>
@@ -611,7 +639,6 @@
                             <div class="version-title">그룹 수정·접수대장 가져오기·흙토람 검정일에서 결과가 엉뚱한 곳에 남던 문제를 고쳤습니다</div>
                         </div>
                         <div class="badge-row">
-                            <span class="badge badge-latest">★ 최신</span>
                             <span class="badge badge-fix">버그 수정</span>
                         </div>
                     </div>
