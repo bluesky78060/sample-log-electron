@@ -94,6 +94,18 @@
             color: #94a3b8;
         }
 
+        /* 체크박스·라디오는 입력칸 규칙(width:100%·패딩·테두리)에서 뺀다 (SAMPL-1-209).
+           다크 테마 규칙보다 명시도가 높아야 해서 속성 선택자를 겹쳤다. */
+        .form-group input[type="checkbox"],
+        .form-group input[type="radio"] {
+            width: auto;
+            padding: 0;
+            border: revert;
+            border-radius: revert;
+            background: revert;
+            flex: none;
+        }
+
         .btn {
             padding: 0.75rem 1.5rem;
             border-radius: 8px;
