@@ -689,6 +689,22 @@ class SoilSampleManager extends window.BaseSampleManager {
     // Override: deleteSample (soil-specific: inline Firebase delete)
     // ========================================
 
+    /**
+     * 가져온 대장이 고치던 기록을 바꿀 수 있는가. 대체 가져오기는 객체가 전부 새것이라 항상 그렇다.
+     * 병합은 기존 객체를 그대로 두고 새 ID 만 앞에 붙이므로, 고치던 기록이 그 객체 그대로이고
+     * 새로 붙은 기록이 같은 groupId 가 아니면 폼을 둔다 — 그룹 저장은 같은 groupId 를 전부 갈아 끼워서
+     * 같은 그룹으로 붙은 새 기록은 삼켜진다.
+     */
+    importTouchesEdit(data) {
+        const editIds = new Set([this.editingId, ...(this.editingGroupIds || [])].filter(Boolean).map(String));
+        const current = new Set(this.sampleLogs);
+        const edited = this.sampleLogs.filter(l => editIds.has(String(l.id)));
+        if (edited.length === 0) return true;
+        if (!edited.every(l => data.includes(l))) return true;
+        const groupIds = new Set(edited.map(l => l.groupId).filter(Boolean));
+        return data.some(l => !current.has(l) && l.groupId && groupIds.has(l.groupId));
+    }
+
     /** 지운 레코드가 고치던 레코드(그룹 수정이면 그 구성원)면 수정을 취소한다 — 남기면 저장할 때 되살아난다 */
     _cancelEditIfDeleted(ids) {
         const gone = new Set(ids.map(String));
@@ -716,8 +732,8 @@ class SoilSampleManager extends window.BaseSampleManager {
         // 삭제한 항목이 수정 중이던 항목(그룹 수정이면 그 구성원)이면 수정 모드 취소
         this._cancelEditIfDeleted([id]);
 
-        // 삭제된 접수번호의 기본번호를 입력란에 세팅 (재입력 편의)
-        if (receptionNumber && this.receptionNumberInput) {
+        // 삭제된 접수번호의 기본번호를 입력란에 세팅 (재입력 편의) — 수정 중이면 그 입력란은 수정 중인 접수의 번호다
+        if (receptionNumber && this.receptionNumberInput && !this.isEditing()) {
             const baseNumber = receptionNumber.split('-')[0];
             // 해당 기본번호가 더 이상 존재하지 않으면 입력란에 세팅
             const stillExists = this.sampleLogs.some(log =>
@@ -751,7 +767,7 @@ class SoilSampleManager extends window.BaseSampleManager {
         this._cancelEditIfDeleted(deleteIds);
 
         // 삭제된 접수번호를 입력란에 세팅하여 재입력 편의 제공
-        if (baseReceptionNumber && this.receptionNumberInput) {
+        if (baseReceptionNumber && this.receptionNumberInput && !this.isEditing()) {
             this.receptionNumberInput.value = baseReceptionNumber;
         }
 
@@ -5350,10 +5366,9 @@ class SoilSampleManager extends window.BaseSampleManager {
             inputElement: loadJsonInput,
             getData: () => this.sampleLogs,
             setData: (data) => {
-                // 같은 ID 로 들어와도 고치던 폼은 옛 기록 기준이다 — 남기면 저장할 때 가져온 기록을 덮는다
-                if (this.isEditing()) {
+                if (this.isEditing() && this.importTouchesEdit(data)) {
                     this.cancelEditMode();
-                    this.showToast('가져오기로 대장이 바뀌어 고치던 수정을 취소했습니다.', 'info');
+                    this.showToast('가져오기로 고치던 기록이 바뀌어 수정을 취소했습니다.', 'info');
                 }
                 this.sampleLogs = data;
             },

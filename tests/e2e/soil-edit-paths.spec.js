@@ -87,11 +87,11 @@ test.describe('토양 수정 중 어긋남 (SAMPL-1-205)', () => {
         })
     }
 
-    for (const mode of ['replace', 'merge']) {
+    for (const mode of ['replace']) {
         test(`③ 수정 중 JSON 가져오기(${mode}) — 가져온 기록이 옛 폼에 덮어써지지 않는다`, async ({ page }) => {
             await seed(page, group('g1', 501, 1).concat(group('g2', 601, 1)))
             page.removeAllListeners('dialog')
-            page.on('dialog', d => (mode === 'merge' ? d.accept() : d.dismiss()))
+            page.on('dialog', d => d.dismiss())
             await page.locator('#logTableBody .btn-edit').first().click()
             await page.waitForSelector('.parcel-card', { state: 'visible' })
             await page.waitForTimeout(200)
@@ -109,8 +109,79 @@ test.describe('토양 수정 중 어긋남 (SAMPL-1-205)', () => {
             const rec = after.find(r => String(r.id) === String(editedId))
             console.log(`[${mode}] 가져오기 뒤 수정모드 유지=${editing}, 저장 뒤 이름=${rec && rec.name}`)
             expect(editing).toBe(false)
-            // 옛 폼 값이 가져온 기록(replace)이나 기존 기록(merge — 같은 id 는 기존이 남는다)을 덮지 않는다
-            expect(rec && rec.name).toBe(mode === 'replace' ? '가져온이름' : '합성농가')
+            // 옛 폼 값이 가져온 기록을 덮지 않는다
+            expect(rec && rec.name).toBe('가져온이름')
         })
     }
+
+    // 병합은 기존 레코드를 그대로 두고 새 ID 만 붙인다 — 고치던 기록과 무관하면 입력을 지키고, 그룹에 붙으면 취소한다
+    async function mergeWhileEditing(page, kind) {
+        await seed(page, group('g1', 501, 2).concat(group('g2', 601, 1)))
+        await page.locator('#logTableBody .btn-edit').first().click()
+        await page.waitForSelector('.parcel-card', { state: 'visible' })
+        await page.waitForTimeout(200)
+        await page.fill('#name', '폼에서고친이름')
+        const imported = kind === 'unrelated'
+            ? group('g3', 701, 1)
+            : [mk({ id: 'g1-9', groupId: 'g1', receptionNumber: '509', parcelIndex: 3, totalParcels: 3, lotAddress: '내성리 900',
+                parcels: [{ id: 'g1-p9', lotAddress: '내성리 900', isMountain: false, subLots: [], crops: [{ name: '고추', area: '1' }], category: '밭', purpose: '무농약', note: '' }] })]
+        await page.setInputFiles('#loadJsonInput', {
+            name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(imported)),
+        })
+        await page.waitForTimeout(600)
+        const editing = await page.evaluate(() => window.soilManager.isEditing())
+        const nameInForm = await page.inputValue('#name')
+        const toast = await page.locator('#toastContainer').innerText()
+        await page.evaluate(() => window.soilManager.form.requestSubmit())
+        await page.waitForTimeout(900)
+        return { editing, nameInForm, toast, after: await stored(page) }
+    }
+
+    test('③-b 무관한 기록만 병합 — 입력이 유지되고, 저장해도 가져온 기록이 남는다', async ({ page }) => {
+        const r = await mergeWhileEditing(page, 'unrelated')
+        expect(r.editing).toBe(true)
+        expect(r.nameInForm).toBe('폼에서고친이름')
+        expect(r.toast).not.toContain('수정을 취소')
+        expect(r.after.filter(x => x.groupId === 'g1').every(x => x.name === '폼에서고친이름')).toBe(true)
+        expect(r.after.some(x => x.groupId === 'g3')).toBe(true)   // 가져온 기록 보존
+        expect(r.after.some(x => x.groupId === 'g2')).toBe(true)
+    })
+
+    test('③-c 고치던 그룹에 붙는 기록을 병합 — 수정을 취소하고 알린다, 가져온 기록은 삼켜지지 않는다', async ({ page }) => {
+        const r = await mergeWhileEditing(page, 'same-group')
+        expect(r.editing).toBe(false)
+        expect(r.toast).toContain('수정을 취소')
+        expect(r.after.some(x => x.id === 'g1-9')).toBe(true)
+    })
+
+    // 삭제 뒤 「삭제된 번호를 입력란에」 채우는 편의가 수정 중인 접수번호를 덮어 저장 값이 바뀌던 것
+    for (const how of ['deleteSample', 'deleteGroup']) {
+        test(`④ 수정 중 무관한 접수 삭제(${how}) — 수정 중인 접수번호가 유지되고 저장된다`, async ({ page }) => {
+            await seed(page, group('g1', 501, 3).concat(group('g2', 700, 1)))
+            await page.locator('#logTableBody .btn-edit').first().click()
+            await page.waitForSelector('.parcel-card', { state: 'visible' })
+            await page.waitForTimeout(200)
+            const editedGid = await page.evaluate(() => window.soilManager.editingGroupIds[0])
+            const gid = editedGid.startsWith('g1') ? 'g1' : 'g2'
+            const otherGid = gid === 'g1' ? 'g2' : 'g1'
+            const before = await page.inputValue('#receptionNumber')
+            await page.evaluate(([how, other]) => how === 'deleteSample'
+                ? window.soilManager.deleteSample(`${other}-1`, other === 'g2' ? '700' : '501')
+                : window.soilManager.deleteGroup(other, other === 'g2' ? '700' : '501'), [how, otherGid])
+            await page.waitForTimeout(400)
+            expect(await page.inputValue('#receptionNumber')).toBe(before)
+            expect(await page.evaluate(() => window.soilManager.isEditing())).toBe(true)
+            await page.evaluate(() => window.soilManager.form.requestSubmit())
+            await page.waitForTimeout(900)
+            const nums = (await stored(page)).filter(r => r.groupId === gid).map(r => r.receptionNumber).sort()
+            expect(nums).toEqual(gid === 'g1' ? ['501', '502', '503'] : ['700'])
+        })
+    }
+
+    test('④-b 새 접수 모드에서는 삭제한 번호가 입력란에 채워진다 (기존 동작 유지)', async ({ page }) => {
+        await seed(page, group('g1', 501, 1).concat(group('g2', 700, 1)))
+        await page.evaluate(() => window.soilManager.deleteSample('g2-1', '700'))
+        await page.waitForTimeout(300)
+        expect(await page.evaluate(() => /** @type {HTMLInputElement} */ (document.getElementById('receptionNumber')).value)).toBe('700')
+    })
 })
