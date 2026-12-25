@@ -111,6 +111,34 @@ test.describe('PR #66 재리뷰 MAJOR (SAMPL-1-207)', () => {
         expect(await storedCrops(page)).toEqual(['배추']);
     });
 
+    test('2) 앞 저장을 기다리던 흙토람 저장은 결과를 옮긴 뒤 그 작물의 새 자리에 쓴다', async ({ page, context }) => {
+        await seed(page, [rec('s', '7', ['고추', '배추'])], { s_0_c0: { pH: '1.1' }, s_0_c1: { pH: '2.2' } });
+        await openEdit(page);
+        const h = await openHeuktoram(context);
+        await h.evaluate(() => {
+            const W = /** @type {any} */ (window);
+            const m = W.heuktoramManager;
+            const real = W.AnalysisDB.updateKeys.bind(W.AnalysisDB);
+            let first = true;
+            W.AnalysisDB.updateKeys = async (/** @type {any[]} */ ...a) => {
+                if (first) { first = false; await new Promise((r) => { W.__releaseIdb = r; }); }
+                return real(...a);
+            };
+            m.handleCellEdit('s_0_c0', 'ec', '0.3');   // 앞 저장 — IndexedDB 쓰기가 멈춘다
+            m.testResults.s_0_c1 = { ...m.testResults.s_0_c1, pH: '9.9' };   // 배추의 새 입력 — 대기열에 선다
+            m.saveTestResults();
+        });
+        await removeCrop(page, 0);                  // 고추 삭제 → 배추 c1→c0
+        await save(page);
+        await expect.poll(async () => (await stores(page)).ls.s_0_c0?.pH).toBe('9.9');
+        await h.evaluate(() => /** @type {any} */ (window).__releaseIdb());
+        await h.evaluate(() => /** @type {any} */ (window).heuktoramManager._pendingIdbSave);
+        await h.waitForTimeout(500);
+        const st = await stores(h);
+        expect(st.idb.s_0_c0?.pH, JSON.stringify(st.idb)).toBe('9.9');
+        expect(st.idb.s_0_c1, JSON.stringify(st.idb)).toBeUndefined();
+    });
+
     for (const noMoveLog of [false, true]) test(`3) 흙토람이 못 쓴 변경은 값이 같은 다른 작물이 그 자리로 옮겨 와도 거기에 쓰지 않는다${noMoveLog ? ' (이동 기록 저장 실패)' : ''}`, async ({ page, context }) => {
         await seed(page, [rec('s', '7', ['고추', '배추', '무'])], { s_0_c0: { pH: '1.1' }, s_0_c1: { pH: '2.2' }, s_0_c2: { pH: '2.2' } });
         await openEdit(page);
