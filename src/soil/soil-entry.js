@@ -58,6 +58,8 @@ import './crop-search.js';
 import './sublot-identity.js';
 // 한 시료 묶음 순수 로직 (SAMPL-1-200 — window.SampleBundle 준비)
 import './sample-bundle.js';
+// 설정 「하위필지 접수」 (SAMPL-1-203 — window.SubLotSetting 준비)
+import './sublot-setting.js';
 
 // Main script
 import './soil-script.js';

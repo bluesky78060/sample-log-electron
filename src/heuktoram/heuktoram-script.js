@@ -559,8 +559,13 @@ class HeuktoramManager {
 
         // 첫 번째 필지 첫 작물이 '필지', 이후 모든 항목(다른 필지 포함)은 '하위필지'
         // 접수번호에 '-숫자' 패턴이 있으면 (예: 468-1) 전체가 하위필지
+        //
+        // 화면 번호는 목록·대장과 같이 하위필지 순번으로 센다 (SAMPL-1-203):
+        // 상위 작물은 모두 접수번호, 하위필지 작물은 `{접수번호}-{하위필지 순번}`.
+        // 전에는 작물마다 +1이라 목록 `5-1`(하위1)이 여기서는 `5-2`·`5-3`이 됐다.
+        // ⚠️ `key`(결과 저장 키)·`isSubLot`(필지구분·건너뛰기)은 종전 그대로다 — 번호만 바꾼다.
         const hasSubLotNumber = /^.+-\d+$/.test(String(log.receptionNumber || ''));
-        let entryCounter = 0; // 접수 건 전체 카운터 (0=필지, 1+=하위필지)
+        let entryCounter = 0; // isSubLot 판정용 (0=첫 필지 첫 작물)
         for (let pi = 0; pi < log.parcels.length; pi++) {
             const parcel = log.parcels[pi];
             // ⚠️ `parcel.crops || [...]`이면 **빈 배열이 truthy라 폴백이 안 걸린다.**
@@ -576,9 +581,7 @@ class HeuktoramManager {
             for (let ci = 0; ci < crops.length; ci++) {
                 rows.push({
                     key: `${log.id}_${pi}_c${ci}`,
-                    displayNumber: (hasSubLotNumber || entryCounter === 0)
-                        ? log.receptionNumber
-                        : `${log.receptionNumber}-${entryCounter}`,
+                    displayNumber: log.receptionNumber,
                     log: log,
                     parcel: parcel,
                     parcelIdx: pi,
@@ -604,7 +607,7 @@ class HeuktoramManager {
                     for (let sci = 0; sci < subCrops.length; sci++) {
                         rows.push({
                             key: `${log.id}_${pi}_s${si}_c${sci}`,
-                            displayNumber: `${log.receptionNumber}-${entryCounter}`,
+                            displayNumber: window.SubLotIdentity.subLotNumber(log.receptionNumber, si),
                             log: log,
                             parcel: parcel,
                             parcelIdx: pi,

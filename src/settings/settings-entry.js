@@ -25,5 +25,8 @@ import '../shared/mrl-api.js';
 import '../cropData.js';
 import '../shared/crop-data-loader.js';
 
+// 설정 「하위필지 접수」 키 (SAMPL-1-203) — 토양 화면과 같은 모듈을 쓴다
+import '../soil/sublot-setting.js';
+
 // Main script
 import './settings-script.js';
