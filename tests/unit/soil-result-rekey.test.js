@@ -230,6 +230,7 @@ describe('applyPlan — 백업만 옮기지 못하면 옛 자리 값을 남기�
             const next = fn(Object.fromEntries(keys.filter(k => k in idb).map(k => [k, idb[k]])))
             for (const k of keys) { if (k in next) idb[k] = next[k]; else delete idb[k] }
         },
+        getMap: async () => JSON.parse(JSON.stringify(idb)),
     })
     for (const removeFails of [false, true]) it(`백업 쓰기가 실패하면 ${removeFails ? '지우기도 실패 → stale' : '백업을 비운다 → dropped'}`, async () => {
         const y = removeFails ? 2036 : 2035
@@ -257,6 +258,54 @@ describe('applyPlan — 백업만 옮기지 못하면 옛 자리 값을 남기�
         }
         expect(idb).toEqual({ s_0_c0: { pH: '6.0' } })
         if (!removeFails) expect(localStorage.getItem(`soilTestResults_${y}`)).toBeNull()
+    })
+})
+
+describe('applyPlan — 백업을 비울 때 백업에만 있는 결과는 지우지 않는다 (SAMPL-1-207 리뷰 MAJOR 2)', () => {
+    const plan = { moves: /** @type {Array<[string, string]>} */ ([['s_0_c1', 's_0_c0']]), remove: ['s_0_c0'] }
+    /** @param {Record<string, any>} idb */
+    const mockDB = (idb) => ({
+        isReady: () => true, init: async () => {},
+        updateKeys: async (/** @type {any} */ _t, /** @type {any} */ _y, /** @type {string[]} */ keys, /** @type {any} */ fn) => {
+            const next = fn(Object.fromEntries(keys.filter(k => k in idb).map(k => [k, idb[k]])))
+            for (const k of keys) { if (k in next) idb[k] = next[k]; else delete idb[k] }
+        },
+        getMap: async () => JSON.parse(JSON.stringify(idb)),
+    })
+    /** @param {number} y @param {Record<string, any>} idb @param {Record<string, any>} ls @param {number} failWrites 처음 몇 번의 백업 쓰기를 실패시킬지 */
+    const run = async (y, idb, ls, failWrites) => {
+        const W = /** @type {any} */ (window)
+        W.AnalysisDB = mockDB(idb)
+        localStorage.setItem(`soilTestResults_${y}`, JSON.stringify(ls))
+        const realSet = localStorage.setItem.bind(localStorage)
+        let n = 0
+        const set = vi.spyOn(localStorage, 'setItem').mockImplementation((k, v) => {
+            if (String(k).startsWith('soilTestResults_') && n++ < failWrites) throw new Error('quota')
+            return realSet(k, v)
+        })
+        try { return await RK.applyPlan(plan, y) }
+        finally { set.mockRestore(); delete W.AnalysisDB }
+    }
+    it('이동 대상이 아닌 접수의 백업 전용 결과가 있으면 백업을 통째로 지우지 않는다', async () => {
+        const y = 2037
+        const idb = { s_0_c0: { pH: '5.0' }, s_0_c1: { pH: '6.0' } }
+        const r = await run(y, idb, { s_0_c0: { pH: '5.0' }, s_0_c1: { pH: '6.0' }, b_0_c0: { pH: '4.4' } }, 99)
+        expect(r).toMatchObject({ ok: true, backup: 'stale' })
+        expect(JSON.parse(localStorage.getItem(`soilTestResults_${y}`) || '{}').b_0_c0, '🚨 접수 B 의 유일한 결과가 지워졌다').toEqual({ pH: '4.4' })
+    })
+    it('줄이는 쓰기는 백업에만 있는 옮긴 값을 새 자리에 남긴다', async () => {
+        const y = 2038
+        const idb = { s_0_c0: { pH: '5.0' }, s_0_c1: { pH: '6.0' } }
+        const r = await run(y, idb, { s_0_c0: { pH: '5.0' }, s_0_c1: { pH: '6.5' } }, 1)
+        expect(r).toMatchObject({ ok: true, backup: 'dropped' })
+        expect(JSON.parse(localStorage.getItem(`soilTestResults_${y}`) || '{}'), '🚨 백업에만 있던 배추 값 6.5 가 사라졌다').toEqual({ s_0_c0: { pH: '6.5' } })
+    })
+    it('IndexedDB 와 같은 값만 있으면 줄이는 쓰기는 옮긴 행을 비운다', async () => {
+        const y = 2039
+        const idb = { s_0_c0: { pH: '5.0' }, s_0_c1: { pH: '6.0' }, b_0_c0: { pH: '4.4' } }
+        const r = await run(y, idb, { s_0_c0: { pH: '5.0' }, s_0_c1: { pH: '6.0' }, b_0_c0: { pH: '4.4' } }, 1)
+        expect(r).toMatchObject({ ok: true, backup: 'dropped' })
+        expect(JSON.parse(localStorage.getItem(`soilTestResults_${y}`) || '{}')).toEqual({ b_0_c0: { pH: '4.4' } })
     })
 })
 

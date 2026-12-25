@@ -569,7 +569,7 @@
                 // IndexedDB에 썼으면 그쪽이 기준(흙토람이 먼저 읽는다)이고 백업만 어긋난다. 못 썼으면 실패다
                 if (!DB) return { ok: false, error };
                 (/** @type {any} */ (window).logger?.warn || console.warn)('[SoilResultRekey] localStorage 백업 갱신 실패:', error);
-                backup = dropFromBackup(keys, year) ? 'dropped' : 'stale';
+                backup = await dropFromBackup(plan, year, DB, (ls) => sources(ls, idbSeen)) ? 'dropped' : 'stale';
             }
             const moveId = recordMoves(plan, year);
             return backup ? { ok: true, backup, moveId } : { ok: true, moveId };
@@ -577,17 +577,31 @@
     }
 
     /**
-     * 백업에서 키를 뺀다(줄어드는 쓰기라 용량 초과로는 잘 실패하지 않는다). 그것도 못 하면 그 연도 백업을 통째로 지운다.
-     * @param {Array<string>} keys @param {string|number} year @returns {boolean} 백업에 옛 자리 값이 남지 않았는가
+     * 백업을 고치지 못했을 때 옮긴 행을 백업에서 뺀다. 지우는 것은 IndexedDB에 같은 값이 있는 칸뿐이다 —
+     * 백업에만 있는 결과(앞선 IndexedDB 저장 실패분, 이동 대상이 아닌 접수 포함)는 유일한 사본이라 남긴다.
+     * 줄이는 쓰기도 못 하면, 백업 전체가 IndexedDB에 있을 때만 통째로 지운다.
+     * @param {{moves: Array<[string, string]>, remove: Array<string>}} plan @param {string|number} year @param {any} DB
+     * @param {(ls: Record<string, any>) => Map<string, any>} sourcesOf
+     * @returns {Promise<boolean>} 백업에 옛 자리 값이 남지 않았는가
      */
-    function dropFromBackup(keys, year) {
+    async function dropFromBackup(plan, year, DB, sourcesOf) {
+        /** @type {Record<string, any>|null} */
+        let ls;
+        try { ls = readLS(year); } catch { return false; }
+        if (ls == null) return true;
+        /** @type {Record<string, any>|null} */
+        let idb = null;
+        try { idb = (await DB.getMap('soil', year)) || {}; } catch { /* 대조할 수 없으면 아무것도 지우지 않는다 */ }
+        if (!idb) return false;
+        const known = /** @type {Record<string, any>} */ (idb);
+        const after = applyToMap(JSON.parse(JSON.stringify(ls)), plan, sourcesOf(ls));
+        const covered = (/** @type {string} */ k) => same(known[k], after[k]);
+        for (const k of touchedKeys(plan)) if (k in after && covered(k)) delete after[k];
         try {
-            const ls = readLS(year);
-            if (ls == null) return true;
-            for (const k of keys) delete ls[k];
-            localStorage.setItem(lsKey(year), JSON.stringify(ls));
+            localStorage.setItem(lsKey(year), JSON.stringify(after));
             return true;
-        } catch { /* 통째로 지운다 */ }
+        } catch { /* 아래에서 통째로 지울 수 있는지 본다 */ }
+        if (Object.keys(after).some(k => !covered(k))) return false;
         try { localStorage.removeItem(lsKey(year)); return true; } catch { return false; }
     }
 
