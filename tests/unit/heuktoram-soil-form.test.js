@@ -121,6 +121,7 @@ beforeAll(async () => {
     await import('../../src/shared/sanitize.js')
     await import('../../src/shared/address-parser.js')
     await import('../../src/soil/sample-bundle.js')   // buildFlatRows가 묶음 색인을 만든다 (SAMPL-1-200)
+    await import('../../src/soil/sublot-identity.js') // 하위필지 행 번호 (SAMPL-1-203, 페이지도 흙토람 스크립트보다 먼저 싣는다)
     saved = { XLSX: globalThis.XLSX, s: globalThis.sanitizeExcelAoa, z: window.JSZip, t: window.showToast }
     globalThis.XLSX = XLSX
     globalThis.sanitizeExcelAoa = window.sanitizeExcelAoa

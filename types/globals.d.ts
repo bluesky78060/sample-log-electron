@@ -50,6 +50,8 @@ declare global {
     var SubLotIdentity: any;
     /** 한 시료 묶음 순수 로직 (SAMPL-1-200) */
     var SampleBundle: any;
+    /** 설정 「하위필지 접수」 (SAMPL-1-203) */
+    var SubLotSetting: any;
     /** 흙토람 미리보기 표 구성 순수 로직 (SAMPL-1-158) */
     var PreviewTable: any;
     /** 접수번호 정합성 점검 순수 로직 (SAMPL-1-155) */
@@ -100,6 +102,8 @@ declare global {
         SubLotIdentity: any;
         /** 한 시료 묶음 순수 로직 (SAMPL-1-200) */
         SampleBundle: any;
+        /** 설정 「하위필지 접수」 (SAMPL-1-203) */
+        SubLotSetting: any;
         /** 농가 ID 순수 규칙 (SAMPL-1-187) */
         FarmerId: any;
         /** 농가 ID 재사용 규칙 (SAMPL-1-188) */
