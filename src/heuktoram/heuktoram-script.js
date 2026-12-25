@@ -253,6 +253,9 @@ class HeuktoramManager {
             getSiblingRows: (row) => this.siblingRowsOf(row),
             bundleOf: (row) => window.SampleBundle.bundleIdOf(row?.log),
             saveTestResults: () => this.saveTestResults(),
+            // 다른 창 변경으로 다시 읽었거나 다시 읽기 전이면 미리보기의 행 키를 믿을 수 없다 (SAMPL-1-202)
+            dataVersion: () => this._dataVersion || 0,
+            isBusy: () => this.blockedByPendingReload(),
             rerender: () => {
                 this.render();
                 this.validateAllRanges();
@@ -341,10 +344,22 @@ class HeuktoramManager {
         // 연도 변경
         this.yearSelect?.addEventListener('change', async () => {
             this.selectedYear = this.yearSelect.value;
+            this._reloadDefers = 0;   // 기다린 횟수는 연도마다 새로 센다
             this.preSelectedLogIds = null;  // 연도 변경 시 필터 초기화 (전체 표시)
             await this.loadData();
             this.render();
         });
+
+        // 다른 창(토양 접수 수정)이 접수나 결과 자리를 바꾸면 다시 읽는다 (SAMPL-1-202).
+        // 옛 사본을 들고 있다가 다음 입력에서 연도 전체를 다시 쓰면 옮겨 둔 결과를 옛 자리로 되돌린다.
+        window.addEventListener('storage', (e) => {
+            // 옮긴 기록도 본다 — 결과가 IndexedDB에만 있으면 결과 쪽 이벤트 없이 기록만 늦게 온다
+            const y = this.selectedYear;
+            if (![`soilTestResults_${y}`, `soilSampleLogs_${y}`, `soilResultMoves_${y}`].includes(e.key)
+                && !e.key?.startsWith(`soilResultMoving_${y}:`)) return;
+            this.scheduleExternalReload(100);
+        });
+        window.addEventListener('pagehide', () => this.flushLsJobs());
 
         // 전체 선택 체크박스
         this.selectAllCheckbox?.addEventListener('change', () => {
@@ -364,6 +379,7 @@ class HeuktoramManager {
         this.bulkTestDateInput?.addEventListener('change', () => {
             const testDate = this.bulkTestDateInput.value;
             if (!testDate) return;
+            if (this.blockedByPendingReload()) { this.bulkTestDateInput.value = ''; return; }
             for (const row of this.flatRows) this.setResultWithSiblings(row, 'testDate', testDate);
             this.saveTestResults();
             this.render();
@@ -372,6 +388,7 @@ class HeuktoramManager {
 
         // 검정일 일괄 삭제
         document.getElementById('clearTestDateBtn')?.addEventListener('click', () => {
+            if (this.blockedByPendingReload()) return;
             if (!confirm('모든 행의 검정일을 삭제하시겠습니까?')) return;
             for (const row of this.flatRows) this.setResultWithSiblings(row, 'testDate', '');
             if (this.bulkTestDateInput) this.bulkTestDateInput.value = '';
@@ -412,9 +429,38 @@ class HeuktoramManager {
     async loadData() {
         // 토양 접수 데이터 로드
         this.sampleLogs = this.loadSampleLogs();
+        this._dataVersion = (this._dataVersion || 0) + 1;   // 가져오기 미리보기가 옛 행으로 계산됐는지 (setupResultImporter)
+        // 이 레코드와 함께 읽은 옮긴 기록 — 칸마다 「그렸을 때」 기준으로 남긴다 (restoreEditingCell)
+        this._loadedMoveIds = new Set(window.SoilResultRekey.readMoves(this.selectedYear).map(e => e.id));
 
         // 검정 결과 로드 (IDB 우선, 실패 시 localStorage 폴백)
         this.testResults = await this.loadTestResults();
+        // 저장 때 이 창이 바꾼 칸만 가려 쓰는 기준 (saveTestResults)
+        try { this._savedResults = JSON.parse(JSON.stringify(this.testResults)); } catch { this._savedResults = null; }
+        // 아직 쓰지 못한 이 창의 변경은 다른 창이 옮긴 자리로 따라 옮긴 뒤, 다시 읽은 값 위에 얹어 보여 준다
+        const RP = window.SoilResultRekey;
+        if (!this._seenMoves) this._seenMoves = {};
+        const seen = this._seenMoves[this.selectedYear];
+        const failed = this._failedOps?.[this.selectedYear];
+        const moveLog = RP.readMoves(this.selectedYear);
+        if (seen && failed) {
+            for (const entry of moveLog) {
+                if (seen.has(entry.id)) continue;
+                failed.ls = RP.remapOps(failed.ls, entry);
+                failed.idb = RP.remapOps(failed.idb, entry);
+            }
+        }
+        this._seenMoves[this.selectedYear] = new Set(moveLog.map(e => e.id));
+        // 읽어 온 저장소의 실패분만, 바꾸기 전 값이 그대로인 칸에만 얹는다. 기준 사본도 같이 맞춰
+        // 다음 저장이 이것을 새 변경으로 보고 대조 없이 쓰지 않게 한다 — 다시 쓰기는 실패 대기열이 대조하며 한다
+        const pending = failed && (this._resultsSource === 'idb' ? failed.idb : failed.ls);
+        if (pending && pending.size > 0) {
+            const before = JSON.stringify(this.testResults);
+            RP.applyOps(this.testResults, pending, { cas: true });
+            if (this._savedResults && JSON.stringify(this.testResults) !== before) {
+                try { this._savedResults = JSON.parse(JSON.stringify(this.testResults)); } catch { /* 기준 사본은 그대로 */ }
+            }
+        }
 
         // flat rows 생성
         this.buildFlatRows();
@@ -428,6 +474,78 @@ class HeuktoramManager {
             const tail = rec.conflicts.length > 3 ? ` 외 ${rec.conflicts.length - 3}건` : '';
             window.showToast?.(`⚠️ 한 시료 묶음 안에 값이 서로 다른 칸이 있습니다: ${head}${tail}. 확인 후 한 번 다시 입력하세요.`, 'warning');
         }
+    }
+
+    /** 보던 접수만 다시 보여 준다 — 토양 목록에서 골라 연 화면이 전체로 바뀌지 않게 */
+    async reloadFromOtherWindow() {
+        this._reloadScheduled = false;
+        // 입력 중이거나 붙잡아 둔 칸의 작물이 바뀌었는데 옮긴 기록이 아직 안 왔으면(접수를 먼저 쓰고 결과를 옮긴다) 조금 기다린다
+        const editing = [...(this._heldEdits || [])];
+        const focused = this.captureEditingCell();
+        if (focused) editing.push(focused);
+        // 토양 창이 결과를 옮기는 중이면 기다린다 — 옮기기 전 배치로 입력하면 뒤이어 오는 이동이 그 칸을 덮는다
+        if (window.SoilResultRekey.movingPending(this.selectedYear)) {
+            this.scheduleExternalReload(150);
+            return;
+        }
+        if (editing.length > 0 && (this._reloadDefers || 0) < 20) {
+            const logs = this.loadSampleLogs();
+            const moves = window.SoilResultRekey.readMoves(this.selectedYear);
+            if (editing.some(ed => this.traceEdit(ed, moves, logs) === undefined)) {
+                this._reloadDefers = (this._reloadDefers || 0) + 1;
+                this.scheduleExternalReload(150);
+                return;
+            }
+        }
+        this._reloadDefers = 0;
+        try {
+            const all = this.allRows || [];
+            if (all.length > 0 && this.flatRows.length < all.length) {
+                this.preSelectedLogIds = new Set(this.flatRows.map(r => r.log.id));
+            }
+            await this.loadData();
+            this.render();
+            const held = this._heldEdits || [];
+            this._heldEdits = [];
+            const moves = window.SoilResultRekey.readMoves(this.selectedYear);
+            for (const ed of held) {
+                if (ed.text.trim() === ed.orig.trim()) continue;
+                const t = this.traceEdit(ed, moves, this.sampleLogs);
+                if (!t) { this.toastDroppedEdit(ed); continue; }
+                const i = this.flatRows.findIndex(r => r.key === t.key);
+                const td = i >= 0 ? this.tableBody?.querySelector(`td[data-row="${i}"][data-field="${ed.field}"]`) : null;
+                if (td) td.textContent = ed.text.trim();
+                this.handleCellEdit(t.key, ed.field, ed.text.trim());
+            }
+        } finally {
+            this._reloadPending = this._reloadScheduled;   // 다시 읽기가 실패해도 붙잡기·막기를 풀어 둔다
+        }
+    }
+
+    /** 다른 창의 변경을 다시 읽기 전에는 여러 칸을 한꺼번에 쓰지 않는다 — 들고 있는 키가 이미 다른 작물 자리일 수 있다 */
+    blockedByPendingReload() {
+        if (!this._reloadPending) return false;
+        window.showToast?.('다른 창에서 접수가 바뀌어 다시 읽는 중입니다. 잠시 뒤 다시 해 주세요.', 'warning');
+        return true;
+    }
+
+    /** 다른 창의 변경을 다시 읽기로 한다. 다시 읽기 전까지 칸을 떠나도 바로 저장하지 않는다 (blur 참조) */
+    scheduleExternalReload(ms) {
+        clearTimeout(this._externalReloadTimer);
+        this._reloadPending = true;
+        this._reloadScheduled = true;
+        this._externalReloadTimer = setTimeout(() => this.reloadFromOtherWindow(), ms);
+    }
+
+    /** @returns {{key: string, logId: string}|null|undefined} SoilResultRekey.traceKey 참조 */
+    traceEdit(ed, moves, logs) {
+        if (ed.year !== this.selectedYear) return null;
+        return window.SoilResultRekey.traceKey({ key: ed.key, logId: ed.logId, fp: ed.fp, seen: ed.seen }, moves, logs);
+    }
+
+    toastDroppedEdit(ed) {
+        const label = this.fieldRanges?.[ed.field]?.label || ed.field;
+        window.showToast?.(`⚠️ 입력 중이던 ${ed.display} ${ed.cropName} ${label} 값 「${ed.text.trim()}」은 다른 창에서 그 행이 지워지거나 바뀌어 반영하지 않았습니다. 확인 후 다시 입력하세요.`, 'warning', 8000);
     }
 
     loadSampleLogs() {
@@ -476,18 +594,21 @@ class HeuktoramManager {
 
     async loadTestResults() {
         // IDB 우선 (init에서 마이그레이션 완료 보장)
+        this._resultsSource = 'ls';
         const lsKey = `soilTestResults_${this.selectedYear}`;
         if (window.AnalysisDB?.isReady?.()) {
             try {
                 // fire-and-forget IDB write의 갭 차단: 진행 중 저장 완료까지 대기
                 if (this._pendingIdbSave) { await this._pendingIdbSave.catch(() => {}); }
                 const map = await window.AnalysisDB.getMap('soil', this.selectedYear);
+                this._resultsSource = 'idb';
                 return map || {};
             } catch (e) {
                 (window.logger?.warn || console.warn)('IDB 검정 결과 로드 실패, LS 폴백:', e);
             }
         }
         // 폴백: localStorage (IDB 미초기화 또는 오류 시)
+        if (this._pendingLsSave) await this._pendingLsSave;
         try {
             const data = localStorage.getItem(lsKey);
             if (!data) return {};
@@ -505,20 +626,72 @@ class HeuktoramManager {
      */
     saveTestResults() {
         const lsKey = `soilTestResults_${this.selectedYear}`;
+        const year = this.selectedYear;
+        const RP = window.SoilResultRekey;
         // 진짜 스냅샷(깊은 복사): 이후 this.testResults 변경이 IDB 비동기 write에 영향 주지 않도록
         let snapshot;
         try { snapshot = JSON.parse(JSON.stringify(this.testResults || {})); }
         catch { snapshot = { ...(this.testResults || {}) }; } // 순환참조 등 극단 케이스 폴백
-        // LS 백업(용량 초과 시 무시 — IDB가 진짜 저장소)
-        try { localStorage.setItem(lsKey, JSON.stringify(snapshot)); }
-        catch (e) { (window.logger?.warn || console.warn)('LS 백업 실패(IDB는 계속):', e); }
-        // IDB 영속 저장 — 진행 중 promise를 보관해 loadTestResults에서 await(fire-and-forget 갭 차단)
+        // 이 창이 바꾼 칸만 쓴다 (SAMPL-1-202) — 연도 전체·행 통째로 쓰면 다른 창(토양 접수 수정)이
+        // 옮겨 둔 결과를 이 창의 옛 사본으로 되돌린다. 쓰지 못한 변경은 남겨 다음 저장 때 다시 쓰되,
+        // 그 칸이 아직 바꾸기 전 값일 때만 쓴다(그 사이 다른 작물의 결과가 옮겨 왔으면 덮지 않는다).
+        const ops = RP.diffOps(this._savedResults, snapshot);
+        this._savedResults = snapshot;
+        if (!this._failedOps) this._failedOps = {};
+        const failed = this._failedOps[year] || (this._failedOps[year] = { ls: new Map(), idb: new Map() });
+        const write = (map, retry, conflicts) => {
+            RP.applyOps(map, retry, { cas: true, conflicts });
+            return RP.applyOps(map, ops);
+        };
+        const reportConflicts = (conflicts) => {
+            if (conflicts.length === 0) return;
+            (window.logger?.warn || console.warn)('[heuktoram] 저장하지 못했던 변경이 다른 창의 수정과 겹쳐 버렸습니다:', conflicts);
+            window.showToast?.(`⚠️ 저장하지 못했던 결과 ${conflicts.length}칸이 다른 창(토양 접수 수정)에서 옮겨진 값과 겹쳐 반영하지 않았습니다. 값을 확인하세요.`, 'warning');
+        };
+        // LS 백업(용량 초과 시 IDB는 계속) — 못 쓴 변경은 다음 저장에 다시.
+        // 다른 창과 겹쳐 쓰지 않게 락 안에서 쓴다(withResultsLock). 락을 기다리는 동안 창이 닫히면 flushLsJobs가 바로 쓴다
+        (this._lsJobs || (this._lsJobs = [])).push(() => {
+            const lsRetry = failed.ls;
+            failed.ls = new Map();
+            if (lsRetry.size === 0 && ops.size === 0) return;
+            const conflicts = [];
+            try {
+                let map;
+                try { map = JSON.parse(localStorage.getItem(lsKey) || '{}') || {}; }
+                catch { map = JSON.parse(JSON.stringify(snapshot)); } // 깨진 백업은 이 창 사본으로 갈아 끼운다
+                localStorage.setItem(lsKey, JSON.stringify(write(map, lsRetry, conflicts)));
+            } catch (e) {
+                failed.ls = RP.mergeOps(RP.mergeOps(lsRetry, ops), failed.ls);
+                (window.logger?.warn || console.warn)('LS 백업 실패(다음 저장 때 다시):', e);
+            }
+            if (!window.AnalysisDB?.isReady?.()) reportConflicts(conflicts); // IDB가 없으면 LS가 기준이다
+        });
+        this._pendingLsSave = RP.withResultsLock(() => this.flushLsJobs())
+            .catch(e => (window.logger?.warn || console.warn)('LS 백업 실패:', e));
+        // IDB 영속 저장 — 진행 중 promise를 보관해 loadTestResults에서 await(fire-and-forget 갭 차단).
+        // 앞 저장이 끝난 뒤, 그때까지 실패한 변경을 합쳐 쓴다(키 단위 쓰기는 순서가 바뀌면 옛 값이 이긴다)
         if (window.AnalysisDB?.isReady?.()) {
-            this._pendingIdbSave = window.AnalysisDB.saveMap('soil', this.selectedYear, snapshot)
-                .catch(e => {
-                    (window.logger?.error || console.error)('IDB 검정 결과 저장 실패:', e);
-                });
+            const DB = window.AnalysisDB;
+            this._pendingIdbSave = (this._pendingIdbSave || Promise.resolve()).then(() => {
+                const retry = failed.idb;
+                failed.idb = new Map();
+                if (retry.size === 0 && ops.size === 0) return;
+                const conflicts = [];
+                const keys = [...new Set([...retry.keys(), ...ops.keys()])];
+                return DB.updateKeys('soil', year, keys, (partial) => write(partial, retry, conflicts))
+                    .then(() => reportConflicts(conflicts))
+                    .catch(e => {
+                        failed.idb = RP.mergeOps(RP.mergeOps(retry, ops), failed.idb);
+                        (window.logger?.error || console.error)('IDB 검정 결과 저장 실패(다음 저장 때 다시):', e);
+                    });
+            });
         }
+    }
+
+    /** 쌓인 LS 백업 쓰기를 순서대로 실행한다 */
+    flushLsJobs() {
+        const jobs = (this._lsJobs || []).splice(0);
+        for (const job of jobs) job();
     }
 
     /**
@@ -631,11 +804,14 @@ class HeuktoramManager {
 
     render() {
         if (!this.tableBody) return;
+        const editing = this.captureEditingCell();
+        this._fpCache = null;
 
         if (this.flatRows.length === 0) {
-            this.tableBody.innerHTML = '';
+            this.replaceRows(() => { this.tableBody.innerHTML = ''; });
             if (this.emptyState) this.emptyState.style.display = 'flex';
             if (this.recordCount) this.recordCount.textContent = '0건';
+            if (editing) this.restoreEditingCell(editing);
             return;
         }
 
@@ -650,11 +826,81 @@ class HeuktoramManager {
             fragment.appendChild(tr);
         }
 
-        this.tableBody.innerHTML = '';
-        this.tableBody.appendChild(fragment);
+        this.replaceRows(() => {
+            this.tableBody.innerHTML = '';
+            this.tableBody.appendChild(fragment);
+        });
+        if (editing) this.restoreEditingCell(editing);
 
         // 기존 검정결과 범위 검증
         this.validateAllRanges();
+    }
+
+    /**
+     * 행을 갈아 끼운다. 입력 중인 칸을 떼어 내면 blur가 나는데, 그 칸이 들고 있던 키는 다른 창이
+     * 결과를 옮긴 뒤라면 다른 작물의 자리일 수 있다 — 그때 저장하면 남의 결과를 덮는다(SAMPL-1-202 실측).
+     * 그래서 이 동안의 blur는 저장하지 않고, 입력은 restoreEditingCell이 새 칸으로 옮긴다.
+     */
+    replaceRows(fn) {
+        this._replacingRows = true;
+        try { fn(); } finally { this._replacingRows = false; }
+    }
+
+    /** 레코드 모양(SoilResultRekey.fingerprint)을 렌더 한 번 동안 레코드마다 한 번만 센다 */
+    logFingerprint(log) {
+        if (!this._fpCache) this._fpCache = new Map();
+        if (!this._fpCache.has(log)) this._fpCache.set(log, window.SoilResultRekey.fingerprint(log));
+        return this._fpCache.get(log);
+    }
+
+    /** 커서가 있는 결과 칸과 그 안의 글자·커서 위치 (아직 저장 전일 수 있다) */
+    captureEditingCell() {
+        const td = document.activeElement;
+        const meta = td && this.tableBody?.contains(td) ? td._editMeta : null;
+        if (!meta) return null;
+        let caret = null;
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount > 0 && td.contains(sel.anchorNode)) {
+            const r = sel.getRangeAt(0);
+            const pre = document.createRange();
+            pre.selectNodeContents(td);
+            pre.setEnd(r.startContainer, r.startOffset);
+            const start = pre.toString().length;
+            caret = { start, end: start + r.toString().length };
+        }
+        return { ...meta, text: td.textContent, caret };
+    }
+
+    /**
+     * 다시 그린 표에서 같은 작물의 칸을 찾아 입력 중이던 글자와 커서를 되돌린다.
+     * 어느 작물인지는 옮긴 기록으로만 확정한다(traceKey). 확정하지 못하면 글자를 다른 행에 붙이지 않고 알린다.
+     */
+    restoreEditingCell(ed) {
+        const t = this.traceEdit(ed, window.SoilResultRekey.readMoves(this.selectedYear), this.sampleLogs);
+        const i = t ? this.flatRows.findIndex(r => r.key === t.key) : -1;
+        const td = i >= 0 ? this.tableBody.querySelector(`td[data-row="${i}"][data-field="${ed.field}"]`) : null;
+        const dirty = ed.text.trim() !== ed.orig.trim();
+        if (!td) {
+            if (dirty) this.toastDroppedEdit(ed);
+            return;
+        }
+        if (dirty) td.textContent = ed.text;
+        td.focus();
+        td._editMeta.orig = ed.orig;   // 아직 저장하지 않은 입력 — 기준은 처음 칸에 들어왔을 때 값
+        const sel = window.getSelection();
+        if (!sel) return;
+        const range = document.createRange();
+        const node = td.firstChild;
+        if (node && node.nodeType === Node.TEXT_NODE && ed.caret) {
+            const len = node.textContent.length;
+            range.setStart(node, Math.min(ed.caret.start, len));
+            range.setEnd(node, Math.min(ed.caret.end, len));
+        } else {
+            range.selectNodeContents(td);
+            range.collapse(false);
+        }
+        sel.removeAllRanges();
+        sel.addRange(range);
     }
 
     createTableRow(row, rowIdx) {
@@ -767,15 +1013,26 @@ class HeuktoramManager {
             td.setAttribute('data-field', field);
             td.contentEditable = true;
             td.textContent = result[field] || '';
+            td._editMeta = { key: row.key, field, year: this.selectedYear, logId: row.log?.id, fp: this.logFingerprint(row.log),
+                seen: this._loadedMoveIds || new Set(), orig: td.textContent, display: row.displayNumber || '', cropName: row.crop?.name || '' };
 
             // 포커스 이벤트
             td.addEventListener('focus', () => {
                 this.focusedCell = { rowIdx, colIdx: ci };
                 td.classList.add('focused');
+                td._editMeta.orig = td.textContent;   // 다시 그려도 입력이 있었는지 가리는 기준 (restoreEditingCell)
             });
             td.addEventListener('blur', () => {
                 td.classList.remove('focused');
                 this.focusedCell = null;  // M-3: 포커스 해제 시 초기화
+                if (this._replacingRows) return;  // 다시 그리느라 떼어 낸 칸 — replaceRows 참조
+                if (this._reloadPending) {
+                    // 다른 창의 변경을 아직 다시 읽지 않았다 — 이 칸의 키가 이미 다른 작물 자리일 수 있다.
+                    // 다시 읽은 뒤 옮긴 기록으로 자리를 찾아 쓴다 (reloadFromOtherWindow)
+                    if (!this._heldEdits) this._heldEdits = [];
+                    this._heldEdits.push({ ...td._editMeta, text: td.textContent, caret: null });
+                    return;
+                }
                 this.handleCellEdit(row.key, field, td.textContent.trim());
             });
 
@@ -1085,6 +1342,7 @@ class HeuktoramManager {
         if (!activeEl || !activeEl.classList.contains('editable-cell')) return;
 
         event.preventDefault();
+        if (this.blockedByPendingReload()) return;
 
         const clipData = event.clipboardData || window.clipboardData;
         const text = clipData.getData('text/plain');
@@ -1192,6 +1450,7 @@ class HeuktoramManager {
     }
 
     applyBulkValues() {
+        if (this.blockedByPendingReload()) return;
         if (this.selectedKeys.size === 0) {
             if (window.showToast) window.showToast('선택된 항목이 없습니다.', 'warning');
             return;

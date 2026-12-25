@@ -115,9 +115,10 @@ test.describe('경지구분이 다른 같은 번호 시료 분리 (SAMPL-1-178)'
         }, null, { timeout: 15000 });
         expect(await page.evaluate(() => /** @type {any} */ (window).APP_VERSION)).toBe(EXPECTED_VERSION);
 
-        const out = await page.evaluate((year) => {
+        const out = await page.evaluate(async (year) => {
             const mgr = /** @type {any} */ (window).heuktoramManager;
             mgr.handleCellEdit('a_0_0', 'pH', '6.5');
+            await mgr._pendingLsSave;   // LS 백업은 락 안에서 쓴다
             const ls = JSON.parse(localStorage.getItem(`soilTestResults_${year}`) || '{}');
             return Object.fromEntries(['a', 'a1', 'b', 'f'].map((id) => [id, ls[`${id}_0_0`]?.pH ?? null]));
         }, YEAR);

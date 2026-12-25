@@ -20,6 +20,7 @@
  *   - saveMap(type, year, map): Promise<void>        — 맵 전체 저장(연도 단위 upsert)
  *   - saveOne(type, year, sampleKey, fields): Promise<void> — 단일 시료 부분 upsert
  *   - deleteYear(type, year): Promise<void>          — 해당 연도 데이터 제거
+ *   - updateKeys(type, year, keys, updater): Promise<void> — 지정 키만 한 트랜잭션에서 읽고 고쳐 쓴다
  *   - isReady(): boolean                             — init 완료 여부
  *   - migrateFromLocalStorage(): Promise<{migrated:number}> — 수동 트리거(테스트용)
  */
@@ -105,6 +106,37 @@ async function saveOne(type, year, sampleKey, fields) {
     });
 }
 
+/**
+ * 지정한 키만 한 트랜잭션 안에서 읽고, updater가 돌려준 맵으로 바꿔 쓴다(맵에서 빠진 키는 삭제).
+ * 다른 키는 건드리지 않는다 — 연도 전체를 다시 쓰는 saveMap과 달리 다른 창이 쓴 다른 행을 덮지 않는다.
+ * @param {string} type @param {string|number} year @param {Array<string>} keys
+ * @param {(partial: Record<string, any>) => Record<string, any>} updater
+ */
+async function updateKeys(type, year, keys, updater) {
+    if (!_ready) throw new Error('AnalysisDB not ready');
+    const t = String(type), y = String(year);
+    const list = [...new Set((keys || []).map(String))];
+    if (list.length === 0) return;
+    const table = db.table(TABLE);
+    await db.transaction('rw', table, async () => {
+        const found = await table.bulkGet(list.map(k => [t, y, k]));
+        const partial = {};
+        found.forEach((row, i) => {
+            if (!row) return;
+            const { type: _t, year: _y, sampleKey: _k, ...fields } = row;
+            partial[list[i]] = fields;
+        });
+        const next = updater(partial) || {};
+        const drop = list.filter(k => !(k in next));
+        if (drop.length > 0) await table.bulkDelete(drop.map(k => [t, y, k]));
+        const rows = Object.entries(next).filter(([k]) => list.includes(k)).map(([sampleKey, fields]) => ({
+            type: t, year: y, sampleKey,
+            ...(fields && typeof fields === 'object' ? fields : {})
+        }));
+        if (rows.length > 0) await table.bulkPut(rows);
+    });
+}
+
 async function deleteYear(type, year) {
     if (!_ready) return;
     await db.table(TABLE).where('[type+year]').equals([String(type), String(year)]).delete();
@@ -157,4 +189,4 @@ async function migrateFromLocalStorage() {
 }
 
 // 전역 노출 (heuktoram-script.js 등 비-모듈 스크립트가 사용)
-window.AnalysisDB = { init, isReady, getMap, saveMap, saveOne, deleteYear, migrateFromLocalStorage };
+window.AnalysisDB = { init, isReady, getMap, saveMap, saveOne, deleteYear, updateKeys, migrateFromLocalStorage };
