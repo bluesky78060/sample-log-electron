@@ -450,19 +450,18 @@ class HeuktoramManager {
         const failed = this._failedOps?.[this.selectedYear];
         const moveLog = RP.readMoves(this.selectedYear);
         if (failed) {
-            // 행 신원(meta)이 있는 변경은 그 작물을 따라간다 — 키만 옮기면 기록이 없을 때 그 자리에 옮겨 온 다른 작물에 쓴다
-            const metaIn = failed.meta || new Map();
-            const metaOut = new Map();
+            // 행 신원(meta)이 있는 변경은 그 작물을 따라간다 — 키만 옮기면 기록이 없을 때 그 자리에 옮겨 온 다른 작물에 쓴다.
+            // 메타는 저장소마다 따로다 — 두 저장소는 다른 때에 실패해 같은 키가 서로 다른 작물을 가리킬 수 있다
             const dropped = new Set();
             for (const side of ['ls', 'idb']) {
+                const metaIn = failed.meta[side];
                 let rest = new Map([...failed[side]].filter(([k]) => !metaIn.has(k)));
                 if (seen) for (const entry of moveLog) if (!seen.has(entry.id)) rest = RP.remapOps(rest, entry);
                 const t = this.traceOps(new Map([...failed[side]].filter(([k]) => metaIn.has(k))), metaIn, this.selectedYear, { logs: this.sampleLogs });
                 failed[side] = RP.mergeOps(rest, t.ops);
-                for (const [k, m] of t.meta) metaOut.set(k, m);
+                failed.meta[side] = t.meta;
                 t.dropped.forEach(k => dropped.add(k));
             }
-            failed.meta = metaOut;
             this.toastDroppedOps(dropped.size);
         }
         this._seenMoves[this.selectedYear] = new Set(moveLog.map(e => e.id));
@@ -717,9 +716,14 @@ class HeuktoramManager {
         const opsMeta = this.opMeta(ops);
         this._savedResults = snapshot;
         if (!this._failedOps) this._failedOps = {};
-        const failed = this._failedOps[year] || (this._failedOps[year] = { ls: new Map(), idb: new Map(), meta: new Map() });
-        if (!failed.meta) failed.meta = new Map();
-        const metaOf = (retry) => new Map([...retry.keys()].filter(k => failed.meta.has(k)).map(k => [k, failed.meta.get(k)]));
+        const failed = this._failedOps[year] || (this._failedOps[year] = { ls: new Map(), idb: new Map(), meta: { ls: new Map(), idb: new Map() } });
+        /** 그 저장소의 실패분과 메타를 함께 꺼낸다 */
+        const takeFailed = (side) => {
+            const ops = failed[side], meta = failed.meta[side];
+            failed[side] = new Map();
+            failed.meta[side] = new Map();
+            return { retry: ops, retryMeta: meta };
+        };
         const reportConflicts = (conflicts) => {
             if (conflicts.length === 0) return;
             (window.logger?.warn || console.warn)('[heuktoram] 저장하지 못했던 변경이 다른 창의 수정과 겹쳐 버렸습니다:', conflicts);
@@ -733,11 +737,12 @@ class HeuktoramManager {
             const n = this.traceOps(ops, opsMeta, year, opts);
             return { retry: r.ops, ops: n.ops, meta: new Map([...r.meta, ...n.meta]), dropped: new Set([...r.dropped, ...n.dropped]).size };
         };
-        const keepTraced = (t) => { for (const [k, m] of t.meta) failed.meta.set(k, m); };
+        const keepFailed = (side, t) => {
+            failed[side] = RP.mergeOps(RP.mergeOps(t.retry, t.ops), failed[side]);
+            for (const [k, m] of t.meta) failed.meta[side].set(k, m);
+        };
         (this._lsJobs || (this._lsJobs = [])).push(() => {
-            const lsRetry = failed.ls;
-            const lsRetryMeta = metaOf(lsRetry);
-            failed.ls = new Map();
+            const { retry: lsRetry, retryMeta: lsRetryMeta } = takeFailed('ls');
             if (lsRetry.size === 0 && ops.size === 0) return;
             const idbReady = !!window.AnalysisDB?.isReady?.();
             // 결과를 옮기는 중이면 옛 키에 쓴다 — 토양 창이 같은 락 안에서 백업을 옮길 때 함께 옮긴다
@@ -751,8 +756,7 @@ class HeuktoramManager {
                 RP.applyOps(map, t.retry, { cas: true, conflicts });
                 localStorage.setItem(lsKey, JSON.stringify(RP.applyOps(map, t.ops)));
             } catch (e) {
-                failed.ls = RP.mergeOps(RP.mergeOps(t.retry, t.ops), failed.ls);
-                keepTraced(t);
+                keepFailed('ls', t);
                 (window.logger?.warn || console.warn)('LS 백업 실패(다음 저장 때 다시):', e);
             }
             if (!idbReady) reportConflicts(conflicts); // IDB가 없으면 LS가 기준이다
@@ -764,9 +768,7 @@ class HeuktoramManager {
         if (window.AnalysisDB?.isReady?.()) {
             const DB = window.AnalysisDB;
             this._pendingIdbSave = (this._pendingIdbSave || Promise.resolve()).then(async () => {
-                const retry = failed.idb;
-                const retryMeta = metaOf(retry);
-                failed.idb = new Map();
+                const { retry, retryMeta } = takeFailed('idb');
                 if (retry.size === 0 && ops.size === 0) return;
                 const RETRY = {};
                 const keysOf = (t) => [...new Set([...t.retry.keys(), ...t.ops.keys()])];
@@ -792,8 +794,7 @@ class HeuktoramManager {
                     } catch (e) {
                         if (e === RETRY) continue;
                         t = t || trace(retry, retryMeta);
-                        failed.idb = RP.mergeOps(RP.mergeOps(t.retry, t.ops), failed.idb);
-                        keepTraced(t);
+                        keepFailed('idb', t);
                         (window.logger?.error || console.error)('IDB 검정 결과 저장 실패(다음 저장 때 다시):', e);
                         return;
                     }

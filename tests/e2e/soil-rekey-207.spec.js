@@ -277,3 +277,55 @@ test.describe('옛 하위필지 배정 이관과 결과 (SAMPL-1-207 B)', () => 
     });
 });
 
+
+test.describe('실패한 저장과 결과 이동 (SAMPL-1-207 리뷰 MAJOR)', () => {
+    test('LS·IDB 가 서로 다른 때에 실패한 변경은 각자의 작물을 따라간다 — 배추 변경이 무에 붙지 않는다', async ({ page, context }) => {
+        await seed(page, [rec('s', '7', ['고추', '배추', '무'])], { s_0_c0: { pH: '1.1' }, s_0_c1: { pH: '2.2' }, s_0_c2: { pH: '2.2' } });
+        await openEdit(page);
+        const h = await openHeuktoram(context);
+        await h.evaluate(async () => {
+            const W = /** @type {any} */ (window);
+            const m = W.heuktoramManager;
+            W.__realSetItem = Storage.prototype.setItem;
+            Storage.prototype.setItem = function (k, v) {
+                if (String(k).startsWith('soilTestResults_')) throw new Error('synthetic quota');
+                return W.__realSetItem.call(this, k, v);
+            };
+            W.__realUpdateKeys = W.AnalysisDB.updateKeys;
+            W.AnalysisDB.updateKeys = async () => {
+                await new Promise((r) => { W.__releaseIdb = r; });
+                throw new Error('synthetic IDB failure');
+            };
+            m.testResults.s_0_c1 = { ...m.testResults.s_0_c1, pH: '7.0' };   // 배추
+            m.testResults.s_0_c2 = { ...m.testResults.s_0_c2, ec: '0.5' };   // 무
+            m.saveTestResults();
+            await m._pendingLsSave;                                           // LS 는 이동 전에 실패
+        });
+        await removeCrop(page, 0);                  // 고추 삭제 → 배추 c1→c0, 무 c2→c1
+        await save(page);
+        await h.evaluate(async () => {
+            const W = /** @type {any} */ (window);
+            await new Promise((r) => { const t = setInterval(() => { if (W.__releaseIdb) { clearInterval(t); r(undefined); } }, 20); });
+            W.__releaseIdb();                       // IDB 는 이동 뒤에 실패
+            await W.heuktoramManager._pendingIdbSave;
+            Storage.prototype.setItem = W.__realSetItem;
+            W.AnalysisDB.updateKeys = W.__realUpdateKeys;
+        });
+        await h.waitForFunction(() => /** @type {any} */ (window).heuktoramManager.allRows.length === 2, null, { timeout: 10000 });
+        await h.waitForTimeout(500);
+        await h.evaluate(async () => {
+            const m = /** @type {any} */ (window).heuktoramManager;
+            m.handleCellEdit('s_0_c0', 'om', '30');   // 다음 저장이 못 쓴 변경을 다시 쓴다
+            await m._pendingLsSave;
+            await m._pendingIdbSave;
+        });
+        const st = await stores(h);
+        expect(st.ls.s_0_c1?.pH, `🚨 배추 변경이 백업의 무에 붙었다: ${JSON.stringify(st.ls)}`).toBe('2.2');
+        expect(st.ls.s_0_c0?.pH, JSON.stringify(st.ls)).toBe('7.0');
+        expect(st.ls.s_0_c1?.ec, JSON.stringify(st.ls)).toBe('0.5');
+        expect(st.idb.s_0_c1?.pH, JSON.stringify(st.idb)).toBe('2.2');
+        expect(st.idb.s_0_c0?.pH, JSON.stringify(st.idb)).toBe('7.0');
+        expect(st.idb.s_0_c1?.ec, JSON.stringify(st.idb)).toBe('0.5');
+    });
+
+});
