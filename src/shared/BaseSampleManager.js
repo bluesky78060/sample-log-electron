@@ -397,6 +397,9 @@ class BaseSampleManager {
     async loadYearData(year) {
         this.listViewStale = true;  // PER-5
         this.log(`📅 ${year}년 데이터 로드 시작`);
+        // 연도를 빠르게 두 번 바꾸면 먼저 시작한 로드의 클라우드 응답이 늦게 와서 나중 연도 화면을 덮는다 (SAMPL-1-206)
+        const loadSeq = this._loadYearSeq = (this._loadYearSeq || 0) + 1;
+        const superseded = () => loadSeq !== this._loadYearSeq;
 
         try {
             const yearStorageKey = this.getStorageKey(year);
@@ -419,6 +422,7 @@ class BaseSampleManager {
                         firebaseLogs = res.data;
                         fromCache = res.fromCache === true;
                     }
+                    if (superseded()) { this.log(` ${year}년 응답이 늦어 버립니다 (더 나중 로드가 있음)`); return; }
 
                     if (firebaseLogs && firebaseLogs.length > 0) {
                         this.log(` Firebase 데이터:`, firebaseLogs.length, '건', `(fromCache=${fromCache})`);
@@ -511,6 +515,7 @@ class BaseSampleManager {
                 }
             }
 
+            if (superseded()) return;
             // FileAPI 경로 업데이트
             if (this.FileAPI) {
                 await this.FileAPI.updateAutoSavePath(year);
