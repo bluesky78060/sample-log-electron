@@ -103,8 +103,27 @@ test.describe('PR #66 재리뷰 MAJOR (SAMPL-1-207)', () => {
         await save(b);
         await expect.poll(async () => (await stores(b)).idb.s_0_c0?.pH).toBe('2.2');
         await page.evaluate(() => /** @type {any} */ (window).__releaseFarmer());
-        await expect(page.locator('body')).toContainText('다른 곳에서 이 접수가 바뀌었습니다', { timeout: 5000 });   // 저장소 대조가 멈춘다
+        await expect(page.locator('body')).toContainText('다른 창에서 이 접수를 먼저 저장했습니다', { timeout: 5000 });
         await page.waitForTimeout(500);
+        const st = await stores(page);
+        expect(st.idb.s_0_c0?.pH, JSON.stringify(st.idb)).toBe('2.2');
+        expect(st.ls.s_0_c0?.pH, JSON.stringify(st.ls)).toBe('2.2');
+        expect(await storedCrops(page)).toEqual(['배추']);
+    });
+
+    test('1-b) 수정 화면을 열어 둔 사이 다른 창이 같은 수정을 저장했으면, 늦게 저장해도 옮긴 결과를 지우지 않는다', async ({ page, context }) => {
+        await seed(page, [rec('s', '7', ['고추', '배추'])], { s_0_c0: { pH: '1.1' }, s_0_c1: { pH: '2.2' } });
+        await openEdit(page);
+        const b = await context.newPage();
+        await openEdit(b);
+        await removeCrop(b, 0);                     // 창 B: 고추 삭제를 먼저 끝까지 저장
+        await save(b);
+        await expect.poll(async () => (await stores(b)).idb.s_0_c0?.pH).toBe('2.2');
+        await removeCrop(page, 0);                  // 창 A: 열어 둔 옛 화면에서 같은 수정
+        await page.click('#navSubmitBtn');
+        await expect(page.locator('body')).toContainText('다른 창에서 이 접수를 먼저 저장했습니다', { timeout: 5000 });
+        await page.click('#navSubmitBtn');          // 다시 눌러도 옛 목록으로는 저장하지 않는다
+        await page.waitForTimeout(1000);
         const st = await stores(page);
         expect(st.idb.s_0_c0?.pH, JSON.stringify(st.idb)).toBe('2.2');
         expect(st.ls.s_0_c0?.pH, JSON.stringify(st.ls)).toBe('2.2');

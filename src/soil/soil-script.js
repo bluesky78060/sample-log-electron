@@ -2964,6 +2964,33 @@ class SoilSampleManager extends window.BaseSampleManager {
         return true;
     }
 
+    /** 이 창이 레코드를 읽을 때 있던 결과 이동 기록 — 그 뒤 다른 창이 같은 레코드를 옮겼는지 저장 때 본다 (validateSnapshot) */
+    onAfterLoad(data, year) {
+        this._seenMoveIds = new Set((window.SoilResultRekey?.readMoves(year) || []).map(e => e.id));
+        return super.onAfterLoad(data, year);
+    }
+
+    captureSaveSnapshot(mode, oldMembers = [], editId = null, groupId = null) {
+        const snap = super.captureSaveSnapshot(mode, oldMembers, editId, groupId);
+        if (mode !== 'new') snap.memberFps = Object.fromEntries(oldMembers.map(m => [String(m.id), window.SoilResultRekey.fingerprint(m)]));
+        return snap;
+    }
+
+    /**
+     * 다른 창이 이 창이 읽은 뒤 같은 레코드의 결과를 옮겼고 이 창의 레코드는 그 전 모양이면 멈춘다 —
+     * 그대로 저장하면 이미 옮겨진 결과에 같은 이동을 또 해 남은 결과를 지운다 (SAMPL-1-207 MAJOR 1).
+     * 저장 버튼을 누르기 전에 다른 창이 저장한 경우라 저장소 지문 대조(storedPrints)로는 못 잡는다.
+     */
+    validateSnapshot(snap) {
+        const v = super.validateSnapshot(snap);
+        if (!v.ok || !snap.memberFps) return v;
+        const seen = this._seenMoveIds || new Set();
+        const fps = snap.memberFps;
+        const moved = window.SoilResultRekey.readMoves(this.selectedYear).some(e => !seen.has(e.id) && e.before
+            && Object.keys(fps).some(id => Object.prototype.hasOwnProperty.call(e.before, id) && e.after?.[id] !== fps[id]));
+        return moved ? this.markStaleTargets(snap.memberIds) : v;
+    }
+
     async planResultRekey(oldLogs, newLogs) {
         const RK = window.SoilResultRekey;
         const seenMoveIds = RK.readMoves(this.selectedYear).map(e => e.id);   // 이 뒤에 다른 창이 옮기면 applyPlan 이 멈춘다
@@ -3021,6 +3048,7 @@ class SoilSampleManager extends window.BaseSampleManager {
     async applyResultRekey(rekey) {
         if (!rekey || (!rekey.changed && !rekey.reshaped)) return;
         const r = await window.SoilResultRekey.applyPlan(rekey, this.selectedYear);
+        if (r.moveId) this._seenMoveIds?.add(r.moveId);   // 이 창이 남긴 기록은 다른 창의 이동이 아니다
         if (r.ok && r.backup) {
             this.showToast(r.backup === 'dropped'
                 ? '흙토람 검정결과는 옮겼지만 백업 사본을 고치지 못해, 옮긴 행의 백업을 비웠습니다. 저장 공간을 확인하세요.'

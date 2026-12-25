@@ -27,7 +27,8 @@ class BaseSampleManager {
     /** 모달 대기 뒤 재검증 실패 안내 (SAMPL-1-193 §1.6) */
     static SNAPSHOT_ABORT_MESSAGES = {
         'year-changed': '기다리는 동안 연도가 바뀌었습니다. 다시 저장해 주세요.',
-        'target-changed': '다른 곳에서 이 접수가 바뀌었습니다. 다시 저장해 주세요.'
+        'target-changed': '다른 곳에서 이 접수가 바뀌었습니다. 다시 저장해 주세요.',
+        'stale-window': '다른 창에서 이 접수를 먼저 저장했습니다. 이 창의 목록은 그 전 것이라 저장하지 않았습니다. 창을 다시 연 뒤 수정해 주세요.'
     };
 
     /**
@@ -499,6 +500,7 @@ class BaseSampleManager {
             // 후처리 hook (예: water의 smartMerge)
             const processed = this.onAfterLoad(this.sampleLogs, year);
             if (processed) this.sampleLogs = processed;
+            this._staleTargetIds = null;   // 다시 읽었다 — 다른 창이 먼저 저장한 대상도 이제 최신이다 (markStaleTargets)
 
             // UI 업데이트 (기본 필터 적용)
             this.filterAndRenderLogs();
@@ -1562,6 +1564,7 @@ class BaseSampleManager {
     validateSnapshot(snap) {
         if (String(this.selectedYear) !== snap.year) return { ok: false, reason: 'year-changed' };
         if (snap.mode === 'new') return { ok: true };
+        if (snap.memberIds.some(id => this._staleTargetIds?.has(id))) return { ok: false, reason: 'stale-window' };
         const byId = new Map(this.sampleLogs.map(l => [String(l.id), l]));
         if (snap.editId && !byId.has(snap.editId)) return { ok: false, reason: 'target-missing' };
         for (const id of snap.memberIds) {
@@ -1575,9 +1578,20 @@ class BaseSampleManager {
         }
         if (snap.storedPrints) {
             const now = this.storedTargetPrints(snap.memberIds, snap.groupId);
-            if (now && JSON.stringify(now) !== JSON.stringify(snap.storedPrints)) return { ok: false, reason: 'target-changed' };
+            if (now && JSON.stringify(now) !== JSON.stringify(snap.storedPrints)) return this.markStaleTargets(snap.memberIds);
         }
         return { ok: true };
+    }
+
+    /**
+     * 다른 창이 먼저 저장한 대상 — 이 창의 메모리는 그 전 것이라, 다시 저장해도 같은 옛 값으로 덮는다.
+     * 다시 읽을 때까지(loadYearData) 그 대상의 저장을 막는다.
+     * @param {Array<string>} ids @returns {{ ok: false, reason: string }}
+     */
+    markStaleTargets(ids) {
+        if (!this._staleTargetIds) this._staleTargetIds = new Set();
+        ids.forEach(id => this._staleTargetIds.add(String(id)));
+        return { ok: false, reason: 'stale-window' };
     }
 
     /**

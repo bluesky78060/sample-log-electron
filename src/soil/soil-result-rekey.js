@@ -418,6 +418,7 @@
      * 옮긴 기록을 남긴다 — 흙토람 창이 아직 쓰지 못한 자기 변경(옛 키)을 새 키로 옮길 때 읽는다.
      * before·after는 레코드별 행 모양이다 — 입력 중인 칸이 어느 작물인지 끊김 없이 따라갔는지 확인한다(traceKey).
      * @param {{moves: Array<[string, string]>, remove: Array<string>, before?: Record<string, string>, after?: Record<string, string>}} plan @param {string|number} year
+     * @returns {string|null} 남긴 기록 id
      */
     function recordMoves(plan, year) {
         try {
@@ -426,8 +427,10 @@
             const id = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
             list.push({ id, moves: plan.moves, remove: plan.remove, before: plan.before, after: plan.after });
             localStorage.setItem(movesKey(year), JSON.stringify(list.slice(-MOVE_LOG_LIMIT)));
+            return id;
         } catch (e) {
             (/** @type {any} */ (window).logger?.warn || console.warn)('[SoilResultRekey] 옮긴 기록 저장 실패:', e);
+            return null;
         }
     }
 
@@ -517,13 +520,14 @@
      * 백업(localStorage)만 실패하면 건드리는 키를 백업에서 뺀다(backup: 'dropped') — IndexedDB를 못 읽을 때 흙토람이
      * 백업을 읽는데, 옛 자리 값이 다른 작물 행에 보이는 것보다 비어 있는 편이 낫다. 그것도 못 하면 backup: 'stale'.
      * @param {{moves: Array<[string, string]>, remove: Array<string>, seenMoveIds?: Array<string>}} plan @param {string|number} year
-     * @returns {Promise<{ok: boolean, error?: any, conflict?: boolean, backup?: 'dropped'|'stale'}>}
+     * @returns {Promise<{ok: boolean, error?: any, conflict?: boolean, backup?: 'dropped'|'stale', moveId?: string|null}>}
      */
     async function applyPlan(plan, year) {
         const keys = touchedKeys(plan);
         if (keys.length === 0) {
-            if (/** @type {any} */ (plan).reshaped) await withResultsLock(() => recordMoves(plan, year));   // 결과는 그대로여도 행 모양이 바뀐 기록 (traceKey)
-            return { ok: true };
+            // 결과는 그대로여도 행 모양이 바뀐 기록 (traceKey)
+            const moveId = /** @type {any} */ (plan).reshaped ? await withResultsLock(() => recordMoves(plan, year)) : null;
+            return { ok: true, moveId };
         }
         // 저장소마다 자기 값을 옮긴다. 다른 저장소 값은 이 저장소에 그 키가 아예 없을 때만 빌린다 —
         // 두 값이 어긋났으면 어느 쪽이 새 값인지 모르므로 한쪽으로 덮지 않는다(흙토람의 재시도가 맞춘다)
@@ -567,8 +571,8 @@
                 (/** @type {any} */ (window).logger?.warn || console.warn)('[SoilResultRekey] localStorage 백업 갱신 실패:', error);
                 backup = dropFromBackup(keys, year) ? 'dropped' : 'stale';
             }
-            recordMoves(plan, year);
-            return backup ? { ok: true, backup } : { ok: true };
+            const moveId = recordMoves(plan, year);
+            return backup ? { ok: true, backup, moveId } : { ok: true, moveId };
         });
     }
 
