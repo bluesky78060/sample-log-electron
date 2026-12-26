@@ -1,8 +1,8 @@
 // npm packages
+// DOMPurify 는 반드시 첫 import — settings-script.js 가 평가 중에 sanitizeHTML 을 부른다 (SAMPL-1-211)
+import '../shared/dompurify-global.js';
 import * as XLSX from 'xlsx-js-style';
-import DOMPurify from 'dompurify';
 window.XLSX = XLSX; // 작물 데이터 .xlsx 파싱에 필요 (SAMPL-1-126, soil-entry.js와 동일 패턴)
-window.DOMPurify = DOMPurify;
 
 // Shared modules (순서 유지 - window.* 전역 설정)
 import '../shared/logger.js';
