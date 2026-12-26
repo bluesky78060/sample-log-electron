@@ -6535,15 +6535,11 @@ select {
     background: rgba(41, 37, 36, 0.98);
 }
 
+/* SAMPL-1-213: 자체 검색 UI는 다크 글자색을 쓰므로 흰 바탕을 강제하면 도로명이 안 보인다 */
 [data-theme="dark"] .postcode-container {
-    background: #ffffff;
+    background: transparent;
     border-radius: 8px;
     overflow: hidden;
-}
-
-[data-theme="dark"] #daumPostcodeContainer {
-    background: #ffffff;
-    border-radius: 8px;
 }
 
 /* 다크 모드 지역 선택 모달 */
