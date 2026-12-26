@@ -37,7 +37,9 @@ class AddressManager {
         this._lastKeyword = '';
         this._total = 0;
         this._items = [];
-        this._searching = false;
+        this._searchSeq = 0;
+        this._inflight = null;
+        this._closeTimer = null;
         this._uiReady = false;
 
         this.init();
@@ -93,6 +95,11 @@ class AddressManager {
             this.modal.classList.remove('hidden');
         }
 
+        // 닫은 직후 100ms 안에 다시 열면 대기 중이던 초기화가 열린 모달을 지운다 — 지금 끝내고 새로 그린다
+        if (this._closeTimer) {
+            clearTimeout(this._closeTimer);
+            this._resetSearchState();
+        }
         this._renderSearchUI();
         // 자동 포커스 (모달 트랜지션 고려)
         setTimeout(() => {
@@ -107,16 +114,18 @@ class AddressManager {
     _renderSearchUI() {
         // SAMPL-1-47 M-4: 중복 렌더 방지 (delegation + direct binding 동시 트리거 케이스)
         if (this._uiReady && this.container.querySelector('.juso-search-input')) return;
+        // SAMPL-1-213: 실제 검색해 결과가 나오는 공개 지명만 (2026-12-26 JUSO API로 확인: 253/6/1건)
+        const JUSO_EXAMPLES = ['봉화군 삼계리', '봉화초등학교', '봉화군청'];
         const safeId = 'juso-' + Math.random().toString(36).slice(2, 8);
         this.container.innerHTML = `
             <div class="juso-search-wrap" data-id="${safeId}">
                 <div class="juso-search-row">
                     <input type="text" class="juso-search-input"
-                        placeholder="도로명/지번/건물명 검색 (예: 봉화읍 봉성로 1)"
+                        placeholder="도로명/지번/건물명 검색 (예: 봉화군 삼계리)"
                         autocomplete="off" maxlength="80">
                     <button type="button" class="juso-search-btn">검색</button>
                 </div>
-                <div class="juso-search-hint">예: <em>봉화읍 봉성로</em>, <em>봉화군 삼계리</em>, <em>봉화초등학교</em></div>
+                <div class="juso-search-hint">예: ${JUSO_EXAMPLES.map((q) => `<button type="button" class="juso-example" data-q="${q}">${q}</button>`).join(', ')}</div>
                 <div class="juso-search-status" aria-live="polite"></div>
                 <ul class="juso-search-results"></ul>
                 <div class="juso-search-pager">
@@ -156,6 +165,15 @@ class AddressManager {
             if (this._page < maxPage) doSearch(this._page + 1);
         });
 
+        // SAMPL-1-213: 예시를 누르면 그 말로 바로 검색 (button이라 Enter/Space 키보드도 click으로 온다)
+        this.container.querySelector('.juso-search-hint').addEventListener('click', (e) => {
+            const ex = e.target.closest('.juso-example');
+            if (!ex) return;
+            input.value = ex.dataset.q;
+            doSearch(1);
+            input.focus();
+        });
+
         results.addEventListener('click', (e) => {
             const li = e.target.closest('li[data-idx]');
             if (!li) return;
@@ -182,7 +200,6 @@ class AddressManager {
      * 실제 검색 실행 (JusoService 호출 + 렌더링)
      */
     async _runSearch() {
-        if (this._searching) return;
         const statusEl = this.container.querySelector('.juso-search-status');
         const resultsEl = this.container.querySelector('.juso-search-results');
         const prevBtn = this.container.querySelector('.juso-page-prev');
@@ -191,7 +208,13 @@ class AddressManager {
         // SAMPL-1-47 M-6: 검색 중 버튼 비활성화 (입력 무시 시각화)
         const searchBtn = this.container.querySelector('.juso-search-btn');
 
-        this._searching = true;
+        // 최신 요청만 화면에 반영한다. 검색 중 다른 검색(예시·Enter)이 들어오면 늦게 온 이전 응답은 버린다.
+        const keyword = this._lastKeyword;
+        const page = this._page;
+        // 같은 검색어·페이지가 진행 중이면 새 요청을 내지 않는다 (연타가 main의 초당 호출 제한에 걸린다)
+        if (this._inflight && this._inflight.keyword === keyword && this._inflight.page === page) return;
+        const seq = ++this._searchSeq;
+        this._inflight = { keyword, page };
         if (searchBtn) searchBtn.disabled = true;
         statusEl.textContent = '검색 중...';
         resultsEl.innerHTML = '';
@@ -199,10 +222,11 @@ class AddressManager {
         nextBtn.disabled = true;
 
         try {
-            const r = await window.JusoService.search(this._lastKeyword, {
-                page: this._page,
+            const r = await window.JusoService.search(keyword, {
+                page,
                 size: this._pageSize
             });
+            if (seq !== this._searchSeq) return;
             if (!r.ok) {
                 statusEl.textContent = `오류: ${r.error || '검색 실패'}`;
                 infoEl.textContent = '0 건';
@@ -224,10 +248,13 @@ class AddressManager {
             prevBtn.disabled = this._page <= 1;
             nextBtn.disabled = this._page >= maxPage;
         } catch (err) {
+            if (seq !== this._searchSeq) return;
             statusEl.textContent = `오류: ${err?.message || '알 수 없는 오류'}`;
         } finally {
-            this._searching = false;
-            if (searchBtn) searchBtn.disabled = false;
+            if (seq === this._searchSeq) {
+                this._inflight = null;
+                if (searchBtn) searchBtn.disabled = false;
+            }
         }
     }
 
@@ -317,16 +344,23 @@ class AddressManager {
         if (this.modal) {
             this.modal.classList.add('hidden');
         }
-        setTimeout(() => {
-            if (this.container) {
-                this.container.innerHTML = '';
-            }
-            this._uiReady = false;
-            this._items = [];
-            this._page = 1;
-            this._total = 0;
-            this._lastKeyword = '';
-        }, 100);
+        // 닫는 즉시 진행 중 응답을 무효화하고, 초기화는 트랜지션 뒤로 미룬다 (다시 열면 openSearch가 취소)
+        this._searchSeq++;
+        this._inflight = null;
+        clearTimeout(this._closeTimer);
+        this._closeTimer = setTimeout(() => this._resetSearchState(), 100);
+    }
+
+    _resetSearchState() {
+        this._closeTimer = null;
+        if (this.container) {
+            this.container.innerHTML = '';
+        }
+        this._uiReady = false;
+        this._items = [];
+        this._page = 1;
+        this._total = 0;
+        this._lastKeyword = '';
     }
 
     /**
@@ -382,7 +416,9 @@ class AddressManager {
         .juso-search-btn { padding: 8px 14px; background: #2563eb; color: #fff; border: 0; border-radius: 6px; cursor: pointer; font-weight: 500; }
         .juso-search-btn:hover { background: #1d4ed8; }
         .juso-search-hint { font-size: 12px; color: #6b7280; }
-        .juso-search-hint em { font-style: normal; color: #2563eb; }
+        .juso-example { font: inherit; padding: 0; background: none; border: 0; color: #2563eb; cursor: pointer; text-decoration: underline; }
+        .juso-example:hover { color: #1d4ed8; }
+        .juso-example:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; border-radius: 2px; }
         .juso-search-status { min-height: 18px; font-size: 12px; color: #6b7280; }
         .juso-search-results { list-style: none; padding: 0; margin: 0; max-height: 360px; overflow-y: auto; border: 1px solid #e5e7eb; border-radius: 6px; }
         .juso-search-results:empty { border: 0; }
@@ -407,6 +443,8 @@ class AddressManager {
         [data-theme="dark"] .juso-search-results li:hover, [data-theme="dark"] .juso-search-results li:focus { background: #1e3a8a; }
         [data-theme="dark"] .juso-item-road { color: #f9fafb; }
         [data-theme="dark"] .juso-search-pager button { background: #1f2937; border-color: #374151; color: #e5e7eb; }
+        [data-theme="dark"] .juso-example { color: #60a5fa; }
+        [data-theme="dark"] .juso-example:hover { color: #93c5fd; }
         [data-theme="dark"] .juso-zip { color: #60a5fa; }
     `;
     document.head.appendChild(style);
