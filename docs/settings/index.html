@@ -422,6 +422,55 @@
             color: #A8A29E !important;
         }
 
+        @media screen {
+        /* SAMPL-1-214: 위 패널 규칙에서 빠진 것들 — 모두 인라인 색이라 !important로만 덮인다 */
+        [data-theme="dark"] #mrlCacheStatus,
+        [data-theme="dark"] #receptionAuditResult > div {
+            background: #292524 !important;
+            color: #D6D3D1 !important;
+        }
+
+        [data-theme="dark"] #mrlCacheStatus div[style*="color: #64748b"],
+        [data-theme="dark"] #mrlProgressText,
+        [data-theme="dark"] .alert small[style*="color: #64748b"] {
+            color: #A8A29E !important;
+        }
+
+        [data-theme="dark"] #receptionAuditResult div,
+        [data-theme="dark"] #receptionAuditResult li {
+            color: #D6D3D1 !important;
+        }
+
+        /* 경고 안내(`#92400e`)·그 안의 굵은 글씨 — 어두운 파랑 바탕에서 2:1 이었다 */
+        [data-theme="dark"] .alert small[style*="color: #92400e"],
+        [data-theme="dark"] .alert small[style*="color: #92400e"] strong {
+            color: #FCD34D !important;
+        }
+
+        [data-theme="dark"] #mrlProgressBar > div:first-child {
+            background: #44403C !important;
+        }
+
+        [data-theme="dark"] label[for="mrlApiKey"] {
+            color: #D6D3D1 !important;
+        }
+
+        [data-theme="dark"] #mrlApiKey {
+            background: #1C1917;
+            border-color: #57534E !important;
+            color: #E7E5E4;
+        }
+
+        [data-theme="dark"] #mrlApiKey::placeholder {
+            color: #A8A29E;
+        }
+
+        /* 주황 버튼 — 흰 글자가 1.5~2.2:1 */
+        [data-theme="dark"] .btn-warning {
+            background: #B45309;
+        }
+        }
+
         /* 삭제 버튼 */
         [data-theme="dark"] #deleteAuthFileBtn {
             background: #2D1515 !important;

@@ -1408,6 +1408,26 @@ tr.farm-separator:hover {
     background-color: rgba(139, 92, 246, 0.08);
 }
 
+@media screen {
+/* 고정·관리 칸은 불투명이어야 한다(가로 스크롤 때 밑으로 지나가는 열이 비친다).
+   라이트의 `tr:hover td.col-action`·`tr.row-completed td.…`가 명시도로 다크 기본값을 이겨
+   흰 칸으로 돌아가던 것을 더 높은 명시도로 덮는다 (SAMPL-1-214) */
+[data-theme="dark"] .data-table tbody tr:hover td.sticky-col,
+[data-theme="dark"] .data-table tbody tr:hover td.col-action {
+    background: linear-gradient(rgba(139, 92, 246, 0.08), rgba(139, 92, 246, 0.08)), #1C1917;
+}
+
+[data-theme="dark"] .data-table tbody tr.row-completed td.sticky-col,
+[data-theme="dark"] .data-table tbody tr.row-completed td.col-action {
+    background: linear-gradient(rgba(74, 222, 128, 0.1), rgba(74, 222, 128, 0.1)), #1C1917;
+}
+
+[data-theme="dark"] .data-table tbody tr.row-completed:hover td.sticky-col,
+[data-theme="dark"] .data-table tbody tr.row-completed:hover td.col-action {
+    background: linear-gradient(rgba(74, 222, 128, 0.2), rgba(74, 222, 128, 0.2)), #1C1917;
+}
+}
+
 [data-theme="dark"] .data-table .col-name {
     border-right-color: #44403c;
 }
@@ -1571,6 +1591,29 @@ select#landClass1Tab.landclass1-tab.has-filter {
     border-color: var(--gray-700, #374151);
 }
 [data-theme="dark"] .sample-bundle-title { color: var(--gray-200, #e5e7eb); }
+@media screen {
+/* ⚠️ 다크에서는 --gray-* 가 이미 뒤집혀 있다(--gray-800 = #F5F3EF). 예전 규칙은 800을 바탕에 써서
+   흰 판 위에 흰 글자였다 (SAMPL-1-214) */
+[data-theme="dark"] .sample-bundle-box {
+    background: var(--gray-100);
+    border-color: var(--gray-200);
+}
+[data-theme="dark"] .sample-bundle-title { color: var(--gray-800); }
+[data-theme="dark"] .sample-bundle-option { color: var(--gray-700); }
+}
+
+@media screen {
+/* 안내 글(placeholder) 대비가 3 아래라 올린다 (SAMPL-1-214) */
+[data-theme="dark"] .lot-address-input::placeholder,
+[data-theme="dark"] .sub-lot-input::placeholder,
+[data-theme="dark"] .crop-direct-input::placeholder,
+[data-theme="dark"] .area-direct-input::placeholder,
+[data-theme="dark"] .parcel-card input[type="text"]::placeholder,
+[data-theme="dark"] .parcel-card input[type="number"]::placeholder,
+[data-theme="dark"] .parcel-note-input::placeholder {
+    color: rgba(134, 239, 172, 0.75) !important;
+}
+}
 
 /* 하위필지 행 (SAMPL-1-203): 선택·완료·삭제는 접수 첫 행에서만 한다 */
 .data-table tbody tr.attached-row .attached-mark {

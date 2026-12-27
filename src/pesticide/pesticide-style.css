@@ -671,6 +671,43 @@
     color: #D6D3D1;
 }
 
+@media screen {
+/* 네비바 버튼 — 라이트 전용 `.pesticide-navbar .xxx` 규칙이 전역 다크 규칙과 명시도가 같고
+   뒤에 로드돼 이겼다. 아이콘이 #2D2D2D·#5A5A5A 그대로라 거의 안 보였다 (SAMPL-1-214) */
+[data-theme="dark"] .pesticide-navbar .util-btn,
+[data-theme="dark"] .pesticide-navbar .autosave-folder-btn {
+    color: rgba(255, 255, 255, 0.6);
+}
+
+[data-theme="dark"] .pesticide-navbar .util-btn:hover,
+[data-theme="dark"] .pesticide-navbar .autosave-folder-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: white;
+}
+
+[data-theme="dark"] .pesticide-navbar .nav-btn,
+[data-theme="dark"] .pesticide-navbar .action-btn-icon {
+    background: rgba(255, 255, 255, 0.06);
+    color: #D6D3D1;
+}
+
+[data-theme="dark"] .pesticide-navbar .nav-btn:hover,
+[data-theme="dark"] .pesticide-navbar .action-btn-icon:hover {
+    background: rgba(255, 255, 255, 0.12);
+    color: white;
+}
+
+[data-theme="dark"] .pesticide-navbar .nav-btn.active,
+[data-theme="dark"] .pesticide-navbar .action-btn-icon.submit {
+    background: #7C9082;
+    color: white;
+}
+
+[data-theme="dark"] .pesticide-navbar .navbar-divider {
+    background: rgba(255, 255, 255, 0.1);
+}
+}
+
 [data-theme="dark"] .back-btn {
     background: rgba(124, 144, 130, 0.1);
     color: #D6D3D1;
@@ -1513,6 +1550,14 @@
 .pa-view-btn .material-icons-outlined { color: white !important; }
 .pa-view-btn .util-btn-label { color: white !important; }
 
+@media screen {
+/* 다크에서 툴팁 바탕이 밝은색(#D6D3D1)으로 뒤집히는데 위 !important 흰 글자가 그대로였다 (SAMPL-1-214) */
+[data-theme="dark"] .pa-view-btn .util-btn-label {
+    color: #1C1917 !important;
+}
+}
+
+
 /* 분석결과 버튼 (테이블 행) */
 .btn-analysis-open {
     background: none;
@@ -2176,6 +2221,48 @@
     background-color: rgba(220, 38, 38, 0.08);
 }
 
+@media screen {
+/* 고정·관리 칸은 불투명이어야 한다(가로 스크롤 때 밑으로 지나가는 열이 비친다).
+   라이트의 `tr:hover td.col-action`·`tr.row-completed td.…`가 명시도로 다크 기본값을 이겨
+   흰 칸으로 돌아가던 것을 더 높은 명시도로 덮는다 (SAMPL-1-214) */
+[data-theme="dark"] .data-table tbody tr:hover td.sticky-col,
+[data-theme="dark"] .data-table tbody tr:hover td.col-action {
+    background: linear-gradient(rgba(220, 38, 38, 0.08), rgba(220, 38, 38, 0.08)), #1C1917;
+}
+
+[data-theme="dark"] .data-table tbody tr.row-completed td.sticky-col,
+[data-theme="dark"] .data-table tbody tr.row-completed td.col-action {
+    background: linear-gradient(rgba(74, 222, 128, 0.1), rgba(74, 222, 128, 0.1)), #1C1917;
+}
+
+[data-theme="dark"] .data-table tbody tr.row-completed:hover td.sticky-col,
+[data-theme="dark"] .data-table tbody tr.row-completed:hover td.col-action {
+    background: linear-gradient(rgba(74, 222, 128, 0.2), rgba(74, 222, 128, 0.2)), #1C1917;
+}
+}
+
 [data-theme="dark"] .data-table .col-name {
     border-right-color: #7f1d1d;
+}
+
+@media screen {
+/* 잔류농약 목록 표 — `.pesticide-navbar ~ .main-content …`(라이트 전용)가 전역 다크 규칙을 이겼다.
+   머리글 글자가 어두운 보라(#6D28D9), 마우스 올린 행이 통째로 연보라 흰 판, 수정 버튼이 초록 글자 (SAMPL-1-214) */
+[data-theme="dark"] .pesticide-navbar ~ .main-content .data-table th {
+    color: #C4B5FD;
+}
+
+[data-theme="dark"] .pesticide-navbar ~ .main-content .data-table tbody tr:hover {
+    background: rgba(139, 92, 246, 0.12);
+}
+
+[data-theme="dark"] .pesticide-navbar ~ .main-content .btn-edit {
+    background: rgba(139, 92, 246, 0.2);
+    color: #C4B5FD;
+}
+
+[data-theme="dark"] .pesticide-navbar ~ .main-content .btn-edit:hover {
+    background: rgba(139, 92, 246, 0.35);
+    color: white;
+}
 }

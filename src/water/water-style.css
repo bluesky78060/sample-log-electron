@@ -1554,6 +1554,14 @@ textarea:focus {
     color: white !important;
 }
 
+@media screen {
+/* 다크에서 툴팁 바탕이 밝은색(#D6D3D1)으로 뒤집히는데 위 !important 흰 글자가 그대로였다 (SAMPL-1-214) */
+[data-theme="dark"] .water-analysis-link-btn .util-btn-label {
+    color: #1C1917 !important;
+}
+}
+
+
 /* ========================================
    분석결과 입력 모달
    ======================================== */
@@ -2067,6 +2075,26 @@ textarea:focus {
 
 [data-theme="dark"] .data-table tbody tr:hover td.sticky-col {
     background-color: rgba(59, 130, 246, 0.08);
+}
+
+@media screen {
+/* 고정·관리 칸은 불투명이어야 한다(가로 스크롤 때 밑으로 지나가는 열이 비친다).
+   라이트의 `tr:hover td.col-action`·`tr.row-completed td.…`가 명시도로 다크 기본값을 이겨
+   흰 칸으로 돌아가던 것을 더 높은 명시도로 덮는다 (SAMPL-1-214) */
+[data-theme="dark"] .data-table tbody tr:hover td.sticky-col,
+[data-theme="dark"] .data-table tbody tr:hover td.col-action {
+    background: linear-gradient(rgba(59, 130, 246, 0.08), rgba(59, 130, 246, 0.08)), #1C1917;
+}
+
+[data-theme="dark"] .data-table tbody tr.row-completed td.sticky-col,
+[data-theme="dark"] .data-table tbody tr.row-completed td.col-action {
+    background: linear-gradient(rgba(74, 222, 128, 0.1), rgba(74, 222, 128, 0.1)), #1C1917;
+}
+
+[data-theme="dark"] .data-table tbody tr.row-completed:hover td.sticky-col,
+[data-theme="dark"] .data-table tbody tr.row-completed:hover td.col-action {
+    background: linear-gradient(rgba(74, 222, 128, 0.2), rgba(74, 222, 128, 0.2)), #1C1917;
+}
 }
 
 [data-theme="dark"] .data-table .col-name {

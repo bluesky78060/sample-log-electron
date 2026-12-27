@@ -757,6 +757,16 @@
             color-scheme: dark;
         }
 
+        /* 글자색 변수가 라이트 값 그대로여서 매핑 라벨(--text-strong)이 어두운 글자였다 (SAMPL-1-214).
+           인쇄는 건드리지 않는다. */
+        @media screen {
+            [data-theme="dark"] {
+                --text-strong: #E7E5E4;
+                --text-body: #D6D3D1;
+                --text-muted: #A8A29E;
+            }
+        }
+
         [data-theme="dark"] body {
             background: #1C1917;
         }

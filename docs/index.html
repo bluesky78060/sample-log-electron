@@ -614,6 +614,14 @@
             color: #57534E;
         }
 
+        /* 푸터·버전 글자가 어두운 바탕에서 1.4~1.9:1 이었다 (SAMPL-1-214) */
+        @media screen {
+            [data-theme="dark"] .footer,
+            [data-theme="dark"] .version-info {
+                color: #A8A29E;
+            }
+        }
+
         [data-theme="dark"] .top-bar {
             background: rgba(28, 25, 23, 0.97);
             box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);

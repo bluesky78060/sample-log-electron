@@ -54,3 +54,11 @@
 .table-wrapper::-webkit-scrollbar-thumb { background: var(--hma-primary-light); border-radius: 4px; }
 [data-theme="dark"] .table-wrapper::-webkit-scrollbar-track { background: #292524; }
 [data-theme="dark"] .table-wrapper::-webkit-scrollbar-thumb { background: rgba(217,119,6,0.3); }
+
+@media screen {
+/* 뒤로가기 hover 가 밝은 바탕(#F5F3EF)에 포인트색 글자로 돌아가 대비가 3 아래였다 (SAMPL-1-214) */
+[data-theme="dark"] .heavy-metal-analysis-page .back-btn:hover {
+    background: rgba(255, 255, 255, 0.15);
+    color: #fff;
+}
+}
