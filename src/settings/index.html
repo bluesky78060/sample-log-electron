@@ -423,6 +423,102 @@
             color: #A8A29E !important;
         }
 
+        @media screen {
+        /* 안내 글(#64748b)이 어두운 카드 위에서 3.2:1 이었다 */
+        [data-theme="dark"] .help-text {
+            color: #A8A29E !important;
+        }
+
+        /* JS가 상태마다 인라인 색을 넣는 칸(허용/거부, 연결·캐시 상태).
+           색을 통째로 고정하면 허용도 거부색이 된다 — 낮은 대비 색만 골라 올린다.
+           인라인 색은 CSSOM이 rgb() 로 직렬화하므로 속성 선택자도 rgb() 로 쓴다 */
+        [data-theme="dark"] :is(#currentAccessStatus, #allowedGateway, #mrlConnStatus, #mrlCacheExpiry)[style*="rgb(220, 38, 38)"] {
+            color: #f87171 !important;
+        }
+
+        [data-theme="dark"] :is(#mrlConnStatus, #mrlCacheExpiry)[style*="rgb(5, 150, 105)"] {
+            color: #34d399 !important;
+        }
+
+        [data-theme="dark"] :is(#mrlConnStatus, #mrlCacheExpiry)[style*="rgb(100, 116, 139)"] {
+            color: #A8A29E !important;
+        }
+
+        [data-theme="dark"] .toast.success { background: #15803d; border-color: #15803d; }
+        [data-theme="dark"] .toast.warning { background: #b45309; border-color: #b45309; }
+
+        /* 흰 글자를 받치려면 #7C9082(3.4:1)보다 짙어야 한다 */
+        [data-theme="dark"] .btn-primary,
+        [data-theme="dark"] .btn-success {
+            background: #5f7767;
+            color: #fff;
+        }
+
+        [data-theme="dark"] .btn-primary:hover,
+        [data-theme="dark"] .btn-success:hover {
+            background: #56705f;
+        }
+
+        /* SAMPL-1-214: 위 패널 규칙에서 빠진 것들 — 모두 인라인 색이라 !important로만 덮인다 */
+        [data-theme="dark"] #mrlCacheStatus,
+        [data-theme="dark"] #receptionAuditResult > div {
+            background: #292524 !important;
+            color: #D6D3D1 !important;
+        }
+
+        [data-theme="dark"] #mrlCacheStatus div[style*="color: #64748b"],
+        [data-theme="dark"] #mrlProgressText,
+        [data-theme="dark"] .alert small[style*="color: #64748b"] {
+            color: #A8A29E !important;
+        }
+
+        [data-theme="dark"] #receptionAuditResult div,
+        [data-theme="dark"] #receptionAuditResult li {
+            color: #D6D3D1 !important;
+        }
+
+        /* 점검 결과의 상태 색(문제 0건=초록, 문제 있음=노랑, 읽지 못함=빨강)은 배경으로 구분된다.
+           위의 회색 고정이 그 구분을 지우지 않도록 상자 배경(인라인 rgb)별로 다시 칠한다 */
+        [data-theme="dark"] #receptionAuditResult > div[style*="rgb(240, 253, 244)"] { background: #052e16 !important; }
+        [data-theme="dark"] #receptionAuditResult > div[style*="rgb(255, 251, 235)"] { background: #2b2107 !important; }
+        [data-theme="dark"] #receptionAuditResult > div[style*="rgb(254, 242, 242)"] { background: #3b0f0f !important; }
+
+        [data-theme="dark"] #receptionAuditResult > div[style*="rgb(240, 253, 244)"],
+        [data-theme="dark"] #receptionAuditResult > div[style*="rgb(240, 253, 244)"] :is(div, li) { color: #bbf7d0 !important; }
+        [data-theme="dark"] #receptionAuditResult > div[style*="rgb(255, 251, 235)"],
+        [data-theme="dark"] #receptionAuditResult > div[style*="rgb(255, 251, 235)"] :is(div, li) { color: #fde68a !important; }
+        [data-theme="dark"] #receptionAuditResult > div[style*="rgb(254, 242, 242)"] { color: #fecaca !important; }
+
+        /* 경고 안내(`#92400e`)·그 안의 굵은 글씨 — 어두운 파랑 바탕에서 2:1 이었다 */
+        [data-theme="dark"] .alert small[style*="color: #92400e"],
+        [data-theme="dark"] .alert small[style*="color: #92400e"] strong {
+            color: #FCD34D !important;
+        }
+
+        [data-theme="dark"] #mrlProgressBar > div:first-child {
+            background: #44403C !important;
+        }
+
+        [data-theme="dark"] label[for="mrlApiKey"] {
+            color: #D6D3D1 !important;
+        }
+
+        [data-theme="dark"] #mrlApiKey {
+            background: #1C1917;
+            border-color: #57534E !important;
+            color: #E7E5E4;
+        }
+
+        [data-theme="dark"] #mrlApiKey::placeholder {
+            color: #A8A29E;
+        }
+
+        /* 주황 버튼 — 흰 글자가 1.5~2.2:1 */
+        [data-theme="dark"] .btn-warning {
+            background: #B45309;
+        }
+        }
+
         /* 삭제 버튼 */
         [data-theme="dark"] #deleteAuthFileBtn {
             background: #2D1515 !important;

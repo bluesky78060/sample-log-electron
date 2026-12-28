@@ -597,6 +597,14 @@
     color: #6B7280;
 }
 
+@media screen {
+/* 다크: 파스텔 바탕이 그대로 흰 덩어리로 남았다 (SAMPL-1-214) */
+[data-theme="dark"] .animal-type-badge.cow { background: rgba(251, 191, 36, 0.15); color: #FCD34D; }
+[data-theme="dark"] .animal-type-badge.pig { background: rgba(236, 72, 153, 0.15); color: #F9A8D4; }
+[data-theme="dark"] .animal-type-badge.chicken { background: rgba(248, 113, 113, 0.15); color: #FCA5A5; }
+[data-theme="dark"] .animal-type-badge.other { background: #44403C; color: #D6D3D1; }
+}
+
 /* 시료종류 배지 */
 .sample-type-badge {
     display: inline-flex;
@@ -1709,6 +1717,14 @@ div.animal-type-options label.checkbox-card.small div.checkbox-content {
 .ca-view-btn .material-icons-outlined { color: white !important; }
 .ca-view-btn .util-btn-label { color: white !important; }
 
+@media screen {
+/* 다크에서 툴팁 바탕이 밝은색(#D6D3D1)으로 뒤집히는데 위 !important 흰 글자가 그대로였다 (SAMPL-1-214) */
+[data-theme="dark"] .ca-view-btn .util-btn-label {
+    color: #1C1917 !important;
+}
+}
+
+
 .btn-analysis-open {
     background: none; border: 1px solid #16a34a; color: #16a34a;
     border-radius: 4px; padding: 0.15rem 0.4rem; font-size: 0.7rem;
@@ -1856,6 +1872,26 @@ div.animal-type-options label.checkbox-card.small div.checkbox-content {
     background-color: rgba(34, 197, 94, 0.08);
 }
 
+@media screen {
+/* 고정·관리 칸은 불투명이어야 한다(가로 스크롤 때 밑으로 지나가는 열이 비친다).
+   라이트의 `tr:hover td.col-action`·`tr.row-completed td.…`가 명시도로 다크 기본값을 이겨
+   흰 칸으로 돌아가던 것을 더 높은 명시도로 덮는다 (SAMPL-1-214) */
+[data-theme="dark"] .data-table tbody tr:hover td.sticky-col,
+[data-theme="dark"] .data-table tbody tr:hover td.col-action {
+    background: linear-gradient(rgba(34, 197, 94, 0.08), rgba(34, 197, 94, 0.08)), #1C1917;
+}
+
+[data-theme="dark"] .data-table tbody tr.row-completed td.sticky-col,
+[data-theme="dark"] .data-table tbody tr.row-completed td.col-action {
+    background: linear-gradient(rgba(74, 222, 128, 0.1), rgba(74, 222, 128, 0.1)), #1C1917;
+}
+
+[data-theme="dark"] .data-table tbody tr.row-completed:hover td.sticky-col,
+[data-theme="dark"] .data-table tbody tr.row-completed:hover td.col-action {
+    background: linear-gradient(rgba(74, 222, 128, 0.2), rgba(74, 222, 128, 0.2)), #1C1917;
+}
+}
+
 [data-theme="dark"] .data-table .col-name {
     border-right-color: #14532d;
 }
@@ -1879,4 +1915,16 @@ div.animal-type-options label.checkbox-card.small div.checkbox-content {
 /* 자동완성 드롭다운이 옆 카드 위로 떠 보이도록 z-index 보강 */
 .compost-navbar ~ .main-content .lot-address-autocomplete-list {
     z-index: 1050;
+}
+
+@media screen {
+/* 앰버 안내 글이 .5 투명도라 갈색 바탕에서 3.7:1 이었다. 앞 규칙이 !important 라 같은 선택자로 덮는다 */
+[data-theme="dark"] .compost-navbar ~ .main-content input[type="text"]::placeholder,
+[data-theme="dark"] .compost-navbar ~ .main-content input[type="number"]::placeholder,
+[data-theme="dark"] .compost-navbar ~ .main-content input[type="tel"]::placeholder,
+[data-theme="dark"] .compost-navbar ~ .main-content input[type="email"]::placeholder,
+[data-theme="dark"] .compost-navbar ~ .main-content textarea::placeholder,
+[data-theme="dark"] .moisture-input::placeholder {
+    color: rgba(252, 211, 77, 0.75) !important;
+}
 }

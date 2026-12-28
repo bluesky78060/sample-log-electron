@@ -1375,3 +1375,16 @@
     background: var(--primary-light, #dbeafe);
     color: var(--primary, #2563eb);
 }
+
+@media screen {
+/* 드롭존 아이콘이 어두운 바탕에서 2.7:1이었다 (SAMPL-1-214) */
+[data-theme="dark"] .importer-dropzone-icon {
+    color: #a78bfa;
+    opacity: 1;
+}
+
+/* 마우스를 올린 뒤로가기 아이콘(#a78bfa)이 4.5 경계(4.497)였다 */
+[data-theme="dark"] .heuktoram-page .back-btn:hover {
+    color: #c4b5fd;
+}
+}

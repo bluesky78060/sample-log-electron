@@ -615,6 +615,23 @@
             color: #57534E;
         }
 
+        /* 푸터·버전 글자가 어두운 바탕에서 1.4~1.9:1 이었다 (SAMPL-1-214) */
+        @media screen {
+        /* 흰 글자를 받치려면 #7C9082(3.4:1)보다 짙어야 한다 */
+        [data-theme="dark"] body .sync-btn {
+            background: #5f7767;
+        }
+
+        [data-theme="dark"] body .sync-btn:hover {
+            background: #56705f;
+        }
+
+            [data-theme="dark"] .footer,
+            [data-theme="dark"] .version-info {
+                color: #A8A29E;
+            }
+        }
+
         [data-theme="dark"] .top-bar {
             background: rgba(28, 25, 23, 0.97);
             box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
