@@ -305,7 +305,7 @@ const PAGES = {
     pesticide: ['date', 'searchDateFromInput', 'searchDateToInput', 'mailDateInput', 'importDate', 'paTestDate'],
     soil: ['date', 'searchDateFromInput', 'searchDateToInput', 'mailDateInput', 'importDate'],
     water: ['date', 'searchDateFromInput', 'searchDateToInput', 'mailDateInput', 'importDate', 'analysisTestDate'],
-    compost: ['date', 'productionDate', 'searchDateFromInput', 'searchDateToInput', 'mailDateInput', 'importDate', 'caTestDate'],
+    compost: ['date', 'productionDate', 'liquidProductionDate', 'searchDateFromInput', 'searchDateToInput', 'mailDateInput', 'importDate', 'caTestDate'],
     'heavy-metal': ['date', 'samplingDate', 'searchDateFromInput', 'searchDateToInput', 'mailDateInput', 'importDate', 'hmTestDate'],
     'water-analysis': ['bulkTestDate'],
     heuktoram: ['bulkTestDate']

@@ -42,5 +42,8 @@ import '../shared/excel-import-manager.js';
 // Data
 // 정적 시·군 데이터 제거 - 자동완성은 juso API 단독
 
+// 「액비도 함께 접수」 순수 규칙 (SAMPL-1-216)
+import './compost-liquid-pair.js';
+
 // Main script
 import './compost-script.js';

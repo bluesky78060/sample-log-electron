@@ -1928,3 +1928,225 @@ div.animal-type-options label.checkbox-card.small div.checkbox-content {
     color: rgba(252, 211, 77, 0.75) !important;
 }
 }
+
+/* ========================================
+   액비도 함께 접수 (SAMPL-1-216)
+   ======================================== */
+/* 의뢰내용 카드는 내용 폭(flex: 0 0 auto)으로 정해진다 — 안내 문장이 길다고 카드가 늘어나지 않게
+   이 두 상자는 자기 폭을 내용에서 얻지 않고 카드 폭을 따른다 */
+.liquid-also,
+.liquid-panel {
+    width: 0;
+    min-width: 100%;
+    box-sizing: border-box;
+}
+
+.liquid-also {
+    margin-top: 0.6rem;
+}
+
+.compost-navbar ~ .main-content .liquid-also-toggle {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.4rem 0.6rem;
+    padding: 0.5rem 0.75rem;
+    margin: 0;
+    border: 1.5px dashed var(--compost-primary);
+    border-radius: 10px;
+    background: var(--compost-primary-light);
+    cursor: pointer;
+    font-size: 0.85rem;
+    color: #422006;
+}
+
+.liquid-also-toggle input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    accent-color: var(--compost-primary);
+}
+
+.liquid-also-title {
+    font-weight: 700;
+}
+
+.liquid-also-sub {
+    font-size: 0.78rem;
+    color: #57534e;
+}
+
+.liquid-also-toggle:has(input:disabled) {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.liquid-also-hint {
+    margin: 0.35rem 0 0;
+    font-size: 0.8rem;
+    line-height: 1.4;
+    color: #57534e;
+}
+
+.liquid-also-hint:empty {
+    display: none;
+}
+
+.liquid-also-hint.is-error,
+.liquid-number-notice.is-error {
+    color: #b91c1c;
+    font-weight: 600;
+}
+
+.liquid-panel {
+    margin-top: 0.75rem;
+    padding: 0.75rem;
+    border: 1.5px solid #0e7490;
+    border-radius: 10px;
+    background: #ecfeff;
+}
+
+.liquid-panel.hidden {
+    display: none;
+}
+
+.liquid-panel h4 {
+    margin: 0 0 0.35rem;
+    font-size: 0.95rem;
+    color: #155e75;
+}
+
+.liquid-panel h4 small {
+    font-weight: 400;
+    color: #57534e;
+}
+
+.liquid-panel-help {
+    margin: 0 0 0.6rem;
+    font-size: 0.78rem;
+    line-height: 1.45;
+    color: #44403c;
+}
+
+.liquid-panel input[readonly] {
+    font-weight: 700;
+    background: #cffafe;
+}
+
+.liquid-number-notice {
+    margin: 0 0 0.5rem;
+    font-size: 0.8rem;
+    line-height: 1.4;
+}
+
+.liquid-number-notice:empty {
+    display: none;
+}
+
+.liquid-follow-state {
+    display: block;
+    margin-top: 0.2rem;
+    font-size: 0.74rem;
+    color: #57534e;
+}
+
+.liquid-follow-state.is-own {
+    color: #92400e;
+    font-weight: 600;
+}
+
+.liquid-follow-reset {
+    margin-left: 0.25rem;
+    padding: 0.1rem 0.45rem;
+    border: 1px solid #0e7490;
+    border-radius: 6px;
+    background: #fff;
+    color: #155e75;
+    font-size: 0.74rem;
+    cursor: pointer;
+}
+
+.liquid-follow-reset:hover {
+    background: #cffafe;
+}
+
+/* 결과 창: 퇴비 | 액비 두 칸 */
+.result-table-pair .result-pair-head th {
+    text-align: center;
+}
+
+.result-table-pair td {
+    width: 38%;
+}
+
+.result-table-pair td.result-pair-diff {
+    font-weight: 700;
+    box-shadow: inset 3px 0 0 #0e7490;
+}
+
+[data-theme="dark"] .compost-navbar ~ .main-content .liquid-also-toggle {
+    background: rgba(69, 26, 3, 0.9);
+    border-color: rgba(217, 119, 6, 0.7);
+    color: #fde68a;
+}
+
+[data-theme="dark"] .liquid-also-sub,
+[data-theme="dark"] .liquid-also-hint,
+[data-theme="dark"] .liquid-follow-state,
+[data-theme="dark"] .liquid-panel h4 small,
+[data-theme="dark"] .liquid-panel-help {
+    color: #d6d3d1;
+}
+
+[data-theme="dark"] .liquid-also-hint.is-error,
+[data-theme="dark"] .liquid-number-notice.is-error {
+    color: #fca5a5;
+}
+
+[data-theme="dark"] .liquid-panel {
+    background: rgba(8, 51, 68, 0.55);
+    border-color: #0891b2;
+}
+
+[data-theme="dark"] .liquid-panel h4 {
+    color: #67e8f9;
+}
+
+[data-theme="dark"] .liquid-panel input[readonly] {
+    background: rgba(8, 51, 68, 0.9) !important;
+    color: #cffafe !important;
+}
+
+[data-theme="dark"] .liquid-follow-state.is-own {
+    color: #fcd34d;
+}
+
+[data-theme="dark"] .liquid-follow-reset {
+    background: rgba(8, 51, 68, 0.9);
+    border-color: #0891b2;
+    color: #a5f3fc;
+}
+
+[data-theme="dark"] .liquid-follow-reset:hover {
+    background: rgba(14, 116, 144, 0.5);
+}
+
+[data-theme="dark"] .result-table-pair td.result-pair-diff {
+    box-shadow: inset 3px 0 0 #22d3ee;
+}
+
+/* 다크 모드 등록 결과 표 — 항목 칸(th)·표 바탕이 라이트 색 그대로라 글자가 안 보였다 (SAMPL-1-216 확인) */
+[data-theme="dark"] #registrationResultModal .result-table {
+    background: rgba(28, 25, 23, 0.9);
+}
+
+[data-theme="dark"] #registrationResultModal .result-table th {
+    background: rgba(69, 26, 3, 0.9);
+    color: #fcd34d;
+    border-color: rgba(161, 98, 7, 0.4);
+}
+
+[data-theme="dark"] #registrationResultModal .result-table td {
+    color: #e7e5e4;
+    border-color: rgba(161, 98, 7, 0.25);
+}
