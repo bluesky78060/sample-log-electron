@@ -2261,7 +2261,7 @@ class CompostSampleManager extends window.BaseSampleManager {
     setupJSONHandlers() {
         const jsonHandlerOptions = {
             getData: () => this.sampleLogs,
-            setData: (data) => this.applyImportedLogs(data),
+            setData: (data, imported) => this.applyImportedLogs(data, imported),
             saveData: () => this.saveLogs(),
             renderData: () => this.filterAndRenderLogs(),
             showToast: window.showToast
@@ -3017,7 +3017,7 @@ class CompostSampleManager extends window.BaseSampleManager {
         try {
             const autoSaveData = await window.loadFromAutoSaveFile();
             if (autoSaveData && autoSaveData.length > 0) {
-                this.sampleLogs = autoSaveData;
+                this.sampleLogs = window.YearBucketMerge.assignLegacyIds(autoSaveData); // 창마다 같은 ID
                 // 다른 창이 그 사이 저장한 접수는 병합으로 살린다. 못 쓰면 빈 목록으로 되돌리고 알린다
                 if (!this.saveLogs()) return;
                 this.filterAndRenderLogs();

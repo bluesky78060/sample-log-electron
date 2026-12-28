@@ -2807,7 +2807,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
         SampleUtils.setupJSONLoadHandler({
             inputElement: loadJsonInput,
             getData: () => this.sampleLogs,
-            setData: (data) => this.applyImportedLogs(data),
+            setData: (data, imported) => this.applyImportedLogs(data, imported),
             saveData: () => this.saveLogs(),
             renderData: () => this.filterAndRenderLogs(),
             showToast: window.showToast,

@@ -842,7 +842,7 @@ function mergeJSONData(currentData, loadedData, deduplicateById) {
  * @param {Object} options - 옵션
  * @param {HTMLInputElement} options.inputElement - 파일 input 요소
  * @param {Function} options.getData - 현재 데이터 getter
- * @param {Function} options.setData - 데이터 setter
+ * @param {Function} options.setData - 데이터 setter (새 목록, 그중 파일에서 들인 접수)
  * @param {Function} options.saveData - 데이터 저장 함수 — false 를 돌려주면 저장 실패
  * @param {Function} options.renderData - 데이터 렌더링 함수
  * @param {Function} [options.showToast] - 토스트 메시지 함수
@@ -864,10 +864,14 @@ function setupJSONLoadHandler(options) {
 
             if (Array.isArray(loadedData)) {
                 const currentData = getData();
+                // 둘째 인자: 그중 파일에서 들인 접수 — 저장 병합이 「이 창이 넣은 것」으로 본다 (SAMPL-1-217)
                 if (currentData.length > 0 && confirm(`${loadedData.length}건의 데이터를 불러옵니다. 기존 데이터에 추가하시겠습니까?\n\n(취소 선택 시 기존 데이터를 대체합니다)`)) {
-                    setData(mergeJSONData(currentData, loadedData, deduplicateById));
+                    const next = mergeJSONData(currentData, loadedData, deduplicateById);
+                    window.YearBucketMerge?.assignLegacyIds(next); // ID 없는 접수 — 두 창이 같은 파일을 들여도 같은 ID
+                    setData(next, loadedData.filter(l => next.includes(l)));
                 } else {
-                    setData(loadedData);
+                    window.YearBucketMerge?.assignLegacyIds(loadedData);
+                    setData(loadedData, loadedData);
                 }
                 const saved = saveData();
                 renderData();
@@ -891,7 +895,7 @@ function setupJSONLoadHandler(options) {
  * @param {HTMLElement} options.buttonElement - 불러오기 버튼 요소
  * @param {Object} options.FileAPI - 파일 API 인스턴스
  * @param {Function} options.getData - 현재 데이터 getter
- * @param {Function} options.setData - 데이터 setter
+ * @param {Function} options.setData - 데이터 setter (새 목록, 그중 파일에서 들인 접수)
  * @param {Function} options.saveData - 데이터 저장 함수 — false 를 돌려주면 저장 실패
  * @param {Function} options.renderData - 데이터 렌더링 함수
  * @param {Function} [options.showToast] - 토스트 메시지 함수
@@ -912,10 +916,14 @@ function setupElectronLoadHandler(options) {
 
             if (Array.isArray(loadedData)) {
                 const currentData = getData();
+                // 둘째 인자: 그중 파일에서 들인 접수 — 저장 병합이 「이 창이 넣은 것」으로 본다 (SAMPL-1-217)
                 if (currentData.length > 0 && confirm(`${loadedData.length}건의 데이터를 불러옵니다. 기존 데이터에 추가하시겠습니까?\n\n(취소 선택 시 기존 데이터를 대체합니다)`)) {
-                    setData(mergeJSONData(currentData, loadedData, deduplicateById));
+                    const next = mergeJSONData(currentData, loadedData, deduplicateById);
+                    window.YearBucketMerge?.assignLegacyIds(next); // ID 없는 접수 — 두 창이 같은 파일을 들여도 같은 ID
+                    setData(next, loadedData.filter(l => next.includes(l)));
                 } else {
-                    setData(loadedData);
+                    window.YearBucketMerge?.assignLegacyIds(loadedData);
+                    setData(loadedData, loadedData);
                 }
                 const saved = saveData();
                 renderData();

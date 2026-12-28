@@ -72,27 +72,63 @@
         return { storedPrints, memPrints };
     }
 
-    /** @param {string | null} text @returns {Array<any> | null} 못 읽으면 null */
+    /** 53비트 문자열 해시(cyrb53) @param {string} str */
+    function hash53(str) {
+        let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+        for (let i = 0; i < str.length; i++) {
+            const ch = str.charCodeAt(i);
+            h1 = Math.imul(h1 ^ ch, 2654435761);
+            h2 = Math.imul(h2 ^ ch, 1597334677);
+        }
+        h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+        h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+        return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+    }
+
+    /**
+     * ID 없는 옛 접수에 내용으로 정한 ID 를 붙인다(제자리). 같은 저장소를 읽은 창은 같은 ID 를 얻는다 —
+     * 저장할 때마다 임의 ID 를 붙이면 두 창이 같은 접수를 서로 다른 접수로 보고 둘 다 남긴다.
+     * 내용이 같은 접수가 여럿이면 목록 순서로 -0, -1 … 을 붙여 하나로 합치지 않는다.
+     * @param {Array<any>} logs @returns {Array<any>}
+     */
+    function assignLegacyIds(logs) {
+        /** @type {Map<string, number>} */ const seen = new Map();
+        const taken = new Set(logs.filter(l => l && l.id).map(l => String(l.id)));
+        for (const l of logs) {
+            if (!l || typeof l !== 'object' || l.id) continue;
+            const h = hash53(print(l));
+            let n = seen.get(h) || 0;
+            while (taken.has(`legacy-${h}-${n}`)) n++; // 같은 파일을 두 번 들인 것 등 — 같은 ID 둘을 만들지 않는다
+            seen.set(h, n + 1);
+            l.id = `legacy-${h}-${n}`;
+            taken.add(l.id);
+        }
+        return logs;
+    }
+
+    /** @param {string | null} text @returns {Array<any> | null} 못 읽으면 null. ID 없는 접수엔 assignLegacyIds */
     function parseStored(text) {
         if (text === null || text === undefined || text === '') return null;
         try {
             const v = JSON.parse(text);
-            return Array.isArray(v) ? v : null;
+            return Array.isArray(v) ? assignLegacyIds(v) : null;
         } catch {
             return null;
         }
     }
 
     /**
-     * @param {{ mine: Array<any>, stored: Array<any> | null, base: BucketBase | null }} input
+     * @param {{ mine: Array<any>, stored: Array<any> | null, base: BucketBase | null, unrelated?: boolean, explicit?: Set<string> | null }} input
      *   mine: 이 창이 쓰려는 목록(id 가 채워진 뒤) / stored: 지금 저장소의 목록(못 읽으면 null) /
-     *   base: 이 창이 마지막으로 읽거나 쓴 때의 지문(이 연도를 읽은 적이 없으면 null)
+     *   base: 이 창이 마지막으로 읽거나 쓴 때의 지문(이 연도를 읽은 적이 없으면 null) /
+     *   unrelated: 저장소가 base 와 이어지는지 모른다(캐시 정리·뒤로 가기 캐시) — 저장소에 없다는 것을 「다른 창이 지웠다」로 읽지 않는다 /
+     *   explicit: 이 창이 이번에 명시적으로 넣은 접수 id(가져오기) — base 와 같아도 이 창이 바꾼 것으로 본다
      * @returns {{ logs: Array<any>, adopted: Array<any>, updatedByOther: Array<any>, removedByOther: Array<any>,
      *   conflicts: Array<{ id: string, kind: 'both-changed' | 'deleted-by-other' | 'changed-by-other', mine: any, stored: any }> }}
      *   adopted: 다른 창이 새로 저장한 접수 / updatedByOther: 다른 창의 수정을 받아들인 것 / removedByOther: 다른 창이 지운 것을 뺀 것
      */
-    function merge({ mine, stored, base: givenBase }) {
-        let base = givenBase;
+    function merge({ mine, stored, base, unrelated: givenUnrelated = false, explicit = null }) {
+        let unrelated = givenUnrelated;
         const out = { logs: /** @type {Array<any>} */ ([]), adopted: /** @type {Array<any>} */ ([]),
             updatedByOther: /** @type {Array<any>} */ ([]), removedByOther: /** @type {Array<any>} */ ([]),
             conflicts: /** @type {Array<any>} */ ([]) };
@@ -104,9 +140,9 @@
         const storedById = new Map();
         for (const s of stored) if (s && s.id != null) storedById.set(String(s.id), s);
         // 저장소에 이 창이 알던 접수가 하나도 없다 — 캐시 정리 뒤 다른 창이 새로 만든 대장이다.
-        // 그 기준으로 빼면 이 창의 접수가 전부 「다른 창이 지운 것」이 되므로 합집합으로 쓴다(되살아날 수는 있어도 잃지 않는다).
+        // 그대로 견주면 이 창의 접수가 전부 「다른 창이 지운 것」이 된다(되살아날 수는 있어도 잃지 않는 쪽을 고른다).
         if (base && storedById.size > 0 && (base.storedPrints.size > 0 || base.memPrints.size > 0)
-            && ![...storedById.keys()].some(id => base?.storedPrints.has(id) || base?.memPrints.has(id))) base = null;
+            && ![...storedById.keys()].some(id => base.storedPrints.has(id) || base.memPrints.has(id))) unrelated = true;
         const mineIds = new Set();
 
         for (const m of mine) {
@@ -119,8 +155,10 @@
             const known = sb !== undefined || mb !== undefined;
             if (!known) { out.logs.push(m); continue; } // 이 창이 새로 만든 것 — 또는 이 연도를 읽은 적이 없어 모른다(예전처럼 쓴다)
             const pm = raw(m);
-            const mineChanged = !same(m, pm, mb);
+            const mineChanged = explicit?.has(id) === true || !same(m, pm, mb);
             if (s === undefined) {
+                // 없다는 것이 삭제의 증거가 아니다 — 단 명시적으로 들인 접수는 아래에서 충돌로 알린다
+                if (unrelated && !explicit?.has(id)) { out.logs.push(m); continue; }
                 if (!mineChanged) { out.removedByOther.push(m); continue; } // 다른 창이 지웠고 이 창은 손대지 않았다
                 out.conflicts.push({ id, kind: 'deleted-by-other', mine: m, stored: null });
                 out.logs.push(m);
@@ -170,7 +208,7 @@
         return [...dup].sort((a, b) => a.localeCompare(b, 'ko', { numeric: true }));
     }
 
-    const YearBucketMerge = { print, content, same, snapshot, parseStored, merge, numberKey, overlappingNumbers };
+    const YearBucketMerge = { print, content, same, snapshot, parseStored, assignLegacyIds, merge, numberKey, overlappingNumbers };
     if (typeof window !== 'undefined') /** @type {any} */ (window).YearBucketMerge = YearBucketMerge;
     if (typeof module !== 'undefined' && module.exports) module.exports = YearBucketMerge;
 })();

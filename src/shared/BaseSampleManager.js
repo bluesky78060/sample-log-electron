@@ -28,8 +28,11 @@ class BaseSampleManager {
     static SNAPSHOT_ABORT_MESSAGES = {
         'year-changed': '기다리는 동안 연도가 바뀌었습니다. 다시 저장해 주세요.',
         'target-changed': '다른 곳에서 이 접수가 바뀌었습니다. 다시 저장해 주세요.',
-        'stale-window': '다른 창에서 이 접수를 먼저 저장했습니다. 이 창의 목록은 그 전 것이라 저장하지 않았습니다. 창을 다시 연 뒤 수정해 주세요.'
+        'stale-window': '다른 창에서 이 접수를 먼저 저장했습니다. 이 창의 목록은 그 전 것이라 저장하지 않았습니다. 창을 다시 연 뒤 수정해 주세요.',
+        'changed-since-open': '수정 화면을 연 뒤 이 접수가 바뀌었습니다(다른 창의 저장 등). 덮어쓰지 않도록 저장하지 않았습니다. 목록에서 다시 열어 고쳐 주세요.'
     };
+
+    static YEAR_LOADING_MESSAGE = '연도 목록을 아직 다 불러오지 못해 저장하지 않았습니다. 목록이 열린 뒤 다시 해 주세요.';
 
     /**
      * 분석결과 입력/저장 경로 전용 문구 (SAMPL-1-148)
@@ -321,8 +324,15 @@ class BaseSampleManager {
         this._lastBucketMerge = null;
         const year = String(this.selectedYear);
         const b = this._bucketBase;
-        const base = b && b.year === year && !b.unrelated ? b : null;
-        const result = window.YearBucketMerge.merge({ mine: this.sampleLogs, stored: this.readStoredBucket(year), base });
+        // 메모리는 다른 연도의 목록이다 — 연도를 바꾸고 아직 다 읽지 못했다. 쓰면 그 연도가 섞인다
+        if (b && b.year !== year) {
+            this._saveFailure = 'year-mismatch';
+            return false;
+        }
+        const explicit = this._explicitIds || null;
+        this._explicitIds = null; // 이번 병합 한 번에만 쓴다(다시 읽으면 markBucketSynced 도 지운다)
+        const result = window.YearBucketMerge.merge({ mine: this.sampleLogs, stored: this.readStoredBucket(year),
+            base: b, unrelated: !!b?.unrelated, explicit });
         if (result.conflicts.length > 0) {
             this._saveFailure = 'conflict';
             this._lastBucketMerge = result;
@@ -362,6 +372,7 @@ class BaseSampleManager {
         const storedLogs = stored || (this.readStoredBucket(year) || []).filter(l => l && mem.has(String(l.id)));
         const snap = window.YearBucketMerge.snapshot(this.sampleLogs, storedLogs);
         this._bucketBase = { year, ...snap, json: json ?? JSON.stringify(this.sampleLogs) };
+        this._explicitIds = null;
     }
 
     /** 저장소가 이 창이 알던 대장과 이어지지 않는다 — 다음 저장은 아무것도 빼지 않고 합친다(되돌리기용 json 은 남긴다) */
@@ -372,7 +383,7 @@ class BaseSampleManager {
     /** 저장 실패 뒤 — 메모리 목록을 마지막으로 저장소와 같았던 상태로 되돌린다(저장 안 된 변경이 화면에 남지 않게) */
     restoreLastSavedLogs() {
         const base = this._bucketBase;
-        if (!base || base.year !== String(this.selectedYear)) return;
+        if (!base) return; // 연도가 달라도 메모리는 base 의 연도 목록이다 — 그 목록으로 되돌린다
         try {
             this.sampleLogs = JSON.parse(base.json);
         } catch {
@@ -392,6 +403,10 @@ class BaseSampleManager {
         if (reason === 'conflict') {
             this.showToast(this.bucketConflictMessage(), 'error');
             this.reloadAfterConflict();
+            return;
+        }
+        if (reason === 'year-mismatch') {
+            this.showToast(BaseSampleManager.YEAR_LOADING_MESSAGE, 'warning');
             return;
         }
         this.showToast(reason === 'quota'
@@ -636,6 +651,8 @@ class BaseSampleManager {
             }
 
             this.log(` 최종 sampleLogs 설정:`, this.sampleLogs.length, '건');
+            // ID 없는 옛 접수 — 저장소를 읽는 쪽(parseStored)과 같은 ID 를 붙인다. 마이그레이션 전 내용으로 정해야 창마다 같다
+            window.YearBucketMerge.assignLegacyIds(this.sampleLogs);
             // 공통 마이그레이션 적용
             this.sampleLogs = this.migrateCompletedField(this.sampleLogs);
 
@@ -1275,12 +1292,15 @@ class BaseSampleManager {
     }
 
     /** JSON 가져오기의 setData — 고치던 기록이 바뀔 수 있으면 수정을 취소하고 알린다 */
-    applyImportedLogs(data) {
+    /** @param {Array} data 새 목록 @param {Array} [imported] 그중 파일에서 가져온 접수 — 다음 저장에서 「이 창이 넣은 것」으로 본다 */
+    applyImportedLogs(data, imported = []) {
         if (this.isEditing() && this.importTouchesEdit(data)) {
             this.cancelEditMode();
             this.showToast('가져오기로 고치던 기록이 바뀌어 수정을 취소했습니다.', 'info');
         }
-        this.sampleLogs = data;
+        this.sampleLogs = window.YearBucketMerge.assignLegacyIds(data); // 두 창이 같은 파일을 들여도 같은 ID
+        // 기준과 같은 백업이라도 「손대지 않은 접수」가 아니다 — 다른 창이 지웠으면 조용히 빼지 않고 충돌로 알린다
+        this._explicitIds = new Set((imported || []).filter(r => r && r.id).map(r => String(r.id)));
     }
 
     /**
@@ -1677,7 +1697,7 @@ class BaseSampleManager {
      */
     captureSaveSnapshot(mode, oldMembers = [], editId = null, groupId = null) {
         const memberPrints = {};
-        for (const m of oldMembers) memberPrints[String(m.id)] = JSON.stringify(m);
+        for (const m of oldMembers) memberPrints[String(m.id)] = window.YearBucketMerge.content(m);
         const memberIds = oldMembers.map(m => String(m.id)).sort();
         return {
             year: String(this.selectedYear), mode,
@@ -1699,7 +1719,8 @@ class BaseSampleManager {
             const list = JSON.parse(localStorage.getItem(this.getStorageKey(this.selectedYear)) || '[]');
             if (!Array.isArray(list)) return null;
             const byId = new Map(list.filter(Boolean).map(l => [String(l.id), l]));
-            const prints = Object.fromEntries([...ids].sort().map(id => [id, byId.has(id) ? JSON.stringify(byId.get(id)) : null]));
+            // 키 순서·동기화 꼬리표만 다른 사본(다른 창이 클라우드에서 다시 쓴 것)은 바뀐 것이 아니다
+            const prints = Object.fromEntries([...ids].sort().map(id => [id, byId.has(id) ? window.YearBucketMerge.content(byId.get(id)) : null]));
             const group = groupId ? list.filter(l => l && l.groupId === groupId).map(l => String(l.id)).sort() : [];
             return { prints, group };
         } catch {
@@ -1719,7 +1740,15 @@ class BaseSampleManager {
         if (snap.editId && !byId.has(snap.editId)) return { ok: false, reason: 'target-missing' };
         for (const id of snap.memberIds) {
             const cur = byId.get(id);
-            if (!cur || JSON.stringify(cur) !== snap.memberPrints[id]) return { ok: false, reason: 'target-changed' };
+            if (!cur || window.YearBucketMerge.content(cur) !== snap.memberPrints[id]) return { ok: false, reason: 'target-changed' };
+        }
+        // 폼을 연 뒤 대상이 바뀌었다(다른 창 수정을 병합해 들였거나 다시 읽음) — 폼의 옛 값으로 그 수정을 되돌리게 된다
+        const origin = this._editOrigin;
+        if (origin && origin.year === snap.year && this.isEditing()) {
+            for (const id of snap.memberIds) {
+                const p = origin.prints.get(id);
+                if (p !== undefined && window.YearBucketMerge.content(byId.get(id)) !== p) return { ok: false, reason: 'changed-since-open' };
+            }
         }
         // 1행 그룹도 대기 중 같은 groupId 멤버가 늘 수 있다 — 모드가 아니라 groupId로 집합을 본다
         if (snap.groupId) {
@@ -1771,7 +1800,7 @@ class BaseSampleManager {
                 try {
                     applyRecords(records);
                     ok = this.saveLogsLocal() === true;
-                    quota = !ok && this._saveFailure === 'quota'; // 그 밖의 false 는 다른 창과의 충돌이다
+                    quota = !ok && this._saveFailure === 'quota'; // 그 밖의 false 는 다른 창과의 충돌·연도 전환 중이다
                 } catch (e) {
                     this._saveFailure = 'error';
                     (window.logger?.error || console.error)('[FarmerFormLink] 시료 로컬 저장 실패', { error: e?.name });
@@ -1788,6 +1817,10 @@ class BaseSampleManager {
             else if (abortMessage) this.showToast(abortMessage, 'warning');
             else this.showToast(BaseSampleManager.SNAPSHOT_ABORT_MESSAGES[out.aborted]
                 || BaseSampleManager.SNAPSHOT_ABORT_MESSAGES['target-changed'], 'error');
+            return false;
+        }
+        if (!out.localSaved && this._saveFailure === 'year-mismatch') {
+            this.showToast(BaseSampleManager.YEAR_LOADING_MESSAGE, 'warning');
             return false;
         }
         if (!out.localSaved && this._saveFailure === 'conflict') {
@@ -2066,12 +2099,22 @@ class BaseSampleManager {
      * 편집 모드 UI 진입: navSubmitBtn '수정 완료' 표시 + 폼 뷰 전환
      */
     enterEditModeUI() {
+        this.rememberEditOrigin();
         const navSubmitBtn = this.navSubmitBtn || document.getElementById('navSubmitBtn');
         if (navSubmitBtn) {
             navSubmitBtn.title = '수정 완료';
             navSubmitBtn.classList.add('btn-edit-mode');
         }
         this.switchToEditFormView();
+    }
+
+    /** 수정 폼을 연 때의 대상 내용 — 제출 때 그 사이 바뀌었는지 본다(validateSnapshot) */
+    rememberEditOrigin() {
+        const ids = this.editingGroupIds?.length ? this.editingGroupIds.map(String) : (this.editingId ? [String(this.editingId)] : []);
+        const byId = new Map(this.sampleLogs.map(l => [String(l.id), l]));
+        const prints = new Map();
+        for (const id of ids) if (byId.has(id)) prints.set(id, window.YearBucketMerge.content(byId.get(id)));
+        this._editOrigin = { year: String(this.selectedYear), prints };
     }
 
     /**
@@ -2101,6 +2144,7 @@ class BaseSampleManager {
         // 편집 상태 해제
         this.editingId = null;
         this.editingGroupIds = [];
+        this._editOrigin = null;
 
         // navSubmitBtn 복원
         const navSubmitBtn = this.navSubmitBtn || document.getElementById('navSubmitBtn');

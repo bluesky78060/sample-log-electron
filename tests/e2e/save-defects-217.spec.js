@@ -233,3 +233,36 @@ test.describe('퇴비 통계 — 저장값과 예전 표기를 합쳐 센다 (SA
         expect((await stored(a, KEY)).map(l => l.sampleType)).toEqual(['가축분퇴비', '가축분뇨발효액', '가축분액비']);
     });
 });
+
+test('토양 — 주소 검증을 기다리는 사이 연도를 바꾸면 옛 연도 접수를 새 연도 클라우드·대장에 올리지 않는다', async ({ context }) => {
+    const PREV = String(Number(YEAR) - 1);
+    await context.route(CLOUD, (r) => r.abort());
+    await context.addInitScript(({ y, p }) => {
+        if (!localStorage.getItem('__seeded')) {
+            localStorage.setItem(`soilSampleLogs_${y}`, JSON.stringify([{ id: 's-1', receptionNumber: '1', name: '합성농가', date: `${y}-03-02`,
+                landClass1: '농가의뢰', parcels: [], lotAddress: '경북 봉화군 봉화읍 내성리 1', isComplete: false }]));
+            localStorage.setItem(`soilSampleLogs_${p}`, JSON.stringify([{ id: 's-9', receptionNumber: '9', name: '작년농가', date: `${p}-03-02`,
+                landClass1: '농가의뢰', parcels: [], isComplete: false }]));
+            localStorage.setItem('__seeded', '1');
+        }
+    }, { y: YEAR, p: PREV });
+    const a = await context.newPage();
+    await openWindow(a, TYPES[0]);
+    await a.evaluate(() => {
+        const m = /** @type {any} */ (window).soilManager;
+        const w = /** @type {any} */ (window);
+        w.__saves = [];
+        w.firestoreDb = { isEnabled: () => true, save: async (type, year, id) => { w.__saves.push([type, year, id]); return true; } };
+        m.validateParcelAddress = () => new Promise((r) => { w.__release = () => r(true); });
+        w.__validating = m.validateAndMarkLogs(m.sampleLogs.slice());
+    });
+    await a.evaluate(async (p) => {
+        const m = /** @type {any} */ (window).soilManager;
+        m.syncYearSelects(p);
+        await m.loadYearData(p);
+    }, PREV);
+    await a.evaluate(async () => { const w = /** @type {any} */ (window); w.__release(); await w.__validating; });
+    expect(await a.evaluate(() => /** @type {any} */ (window).__saves)).toEqual([]);
+    expect((await stored(a, `soilSampleLogs_${PREV}`)).map(r => r.id)).toEqual(['s-9']);
+    expect((await stored(a, `soilSampleLogs_${YEAR}`)).map(r => r.id)).toEqual(['s-1']);
+});

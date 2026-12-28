@@ -140,11 +140,56 @@ describe('merge', () => {
         expect(out.removedByOther).toEqual([])
     })
 
+    it('저장소와 이어지는지 모를 때(unrelated)도 이 창이 지운 접수는 다시 들이지 않는다', () => {
+        const base = M.snapshot([r('1'), r('2')])
+        const out = M.merge({ mine: [r('2')], stored: [r('1'), r('2')], base, unrelated: true })
+        expect(ids(out.logs)).toEqual(['2'])
+    })
+
+    it('unrelated 면 저장소에 없는 이 창의 접수를 「다른 창이 지운 것」으로 빼지 않는다', () => {
+        const base = M.snapshot([r('1'), r('2')])
+        const out = M.merge({ mine: [r('1'), r('2')], stored: [r('2')], base, unrelated: true })
+        expect(ids(out.logs)).toEqual(['1', '2'])
+        expect(out.removedByOther).toEqual([])
+    })
+
+    it('명시적으로 넣은 접수(explicit)는 기준과 같아도 다른 창의 삭제와 충돌로 알린다', () => {
+        const base = M.snapshot([r('1'), r('2')])
+        const out = M.merge({ mine: [r('1'), r('2')], stored: [r('2')], base, explicit: new Set(['1']) })
+        expect(out.conflicts.map(c => [c.id, c.kind])).toEqual([['1', 'deleted-by-other']])
+    })
+
     it('이 창의 레코드 객체는 그대로 둔다(토양이 밖에 넘긴 참조를 쓴다)', () => {
         const mine = [r('1')]
         const base = M.snapshot(mine)
         const out = M.merge({ mine, stored: [r('1'), r('2')], base })
         expect(out.logs[0]).toBe(mine[0])
+    })
+})
+
+describe('assignLegacyIds — ID 없는 옛 접수', () => {
+    it('같은 목록이면 창마다 같은 ID', () => {
+        const mk = () => [{ receptionNumber: '1', farmName: '옛' }, r('2')]
+        expect(M.assignLegacyIds(mk())[0].id).toBe(M.assignLegacyIds(mk())[0].id)
+    })
+    it('내용이 같은 두 건은 서로 다른 ID(하나로 합치지 않는다)', () => {
+        const out = M.assignLegacyIds([{ farmName: '옛' }, { farmName: '옛' }])
+        expect(out[0].id).not.toBe(out[1].id)
+    })
+    it('이미 ID 가 있으면 건드리지 않는다', () => expect(M.assignLegacyIds([r('7')])[0].id).toBe('7'))
+    it('같은 파일을 두 번 들여 이미 같은 ID 가 있으면 다른 ID 를 고른다', () => {
+        const first = M.assignLegacyIds([{ farmName: '옛' }])[0]
+        const out = M.assignLegacyIds([first, { farmName: '옛' }])
+        expect(out[1].id).not.toBe(first.id)
+    })
+    it('unrelated 여도 명시적으로 들인 접수가 저장소에 없으면 충돌', () => {
+        const base = M.snapshot([r('1'), r('2')])
+        const out = M.merge({ mine: [r('1'), r('2')], stored: [r('2')], base, unrelated: true, explicit: new Set(['1']) })
+        expect(out.conflicts.map(c => c.kind)).toEqual(['deleted-by-other'])
+    })
+    it('parseStored 도 같은 ID 를 붙인다', () => {
+        const text = JSON.stringify([{ farmName: '옛' }])
+        expect(M.parseStored(text)[0].id).toBe(M.assignLegacyIds(JSON.parse(text))[0].id)
     })
 })
 

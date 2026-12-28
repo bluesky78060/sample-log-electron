@@ -609,10 +609,10 @@ class SoilSampleManager extends window.BaseSampleManager {
      * 레코드를 Firestore에 개별 저장 (백그라운드, fire-and-forget)
      * @param {Array|Object} logs - 저장할 레코드 (배열 또는 단일 객체)
      */
-    firebaseSaveRecords(logs) {
+    firebaseSaveRecords(logs, forYear = this.selectedYear) {
         if (!window.firestoreDb?.isEnabled()) return;
         const arr = Array.isArray(logs) ? logs : [logs];
-        const year = parseInt(this.selectedYear, 10);
+        const year = parseInt(forYear, 10);
         const promises = arr
             .filter(log => log.id)
             .map(log => window.firestoreDb.save('soil', year, String(log.id), log));
@@ -2771,7 +2771,7 @@ class SoilSampleManager extends window.BaseSampleManager {
 
         const snap = this.captureSaveSnapshot('new');
         const yearStorageKey = this.getStorageKey(this.selectedYear);
-        const localLogs = SampleUtils.safeParseJSON(yearStorageKey, []);
+        const localLogs = window.YearBucketMerge.assignLegacyIds(SampleUtils.safeParseJSON(yearStorageKey, []));
 
         // ⚠️ **로컬만 보면 다른 자리의 접수를 놓친다** (SAMPL-1-167 = SAMPL-1-166 A안).
         //    담당자 데이터에서 다필지 접수 한 건 분량(328·329·330)이 통째로 두 번
@@ -3360,6 +3360,7 @@ class SoilSampleManager extends window.BaseSampleManager {
         this.updateParcelsData();
         this.refreshBundleUI();
 
+        this.rememberEditOrigin(); // 그룹 수정은 enterEditModeUI 를 거치지 않는다
         // 버튼 상태 변경
         if (this.navSubmitBtn) {
             this.navSubmitBtn.title = '수정 완료';
@@ -4671,7 +4672,7 @@ class SoilSampleManager extends window.BaseSampleManager {
         if (!window.isElectron || !this.FileAPI?.autoSavePath || this.sampleLogs.length > 0) return;
         const autoSaveData = await window.loadFromAutoSaveFile();
         if (autoSaveData && autoSaveData.length > 0) {
-            this.sampleLogs = this.restoreSavedLogs(autoSaveData);
+            this.sampleLogs = this.restoreSavedLogs(window.YearBucketMerge.assignLegacyIds(autoSaveData)); // 창마다 같은 ID
             // 다른 창이 그 사이 저장한 접수는 병합으로 살린다. 못 쓰면 빈 목록으로 되돌리고 알린다
             if (!this.saveLogs()) return;
             this.filterAndRenderLogs();
@@ -5432,7 +5433,7 @@ class SoilSampleManager extends window.BaseSampleManager {
         SampleUtils.setupJSONLoadHandler({
             inputElement: loadJsonInput,
             getData: () => this.sampleLogs,
-            setData: (data) => this.applyImportedLogs(this.restoreSavedLogs(data)),
+            setData: (data, imported) => this.applyImportedLogs(this.restoreSavedLogs(data), imported),
             saveData: () => {
                 if (!this.saveLogs()) return false;
                 this.firebaseBatchSync();
@@ -6017,7 +6018,7 @@ class SoilSampleManager extends window.BaseSampleManager {
         if (window.isElectron && this.FileAPI?.autoSavePath && !window.firebaseConfig?.isEnabled()) {
             const autoSaveData = await window.loadFromAutoSaveFile();
             if (autoSaveData && autoSaveData.length > 0 && this.sampleLogs.length === 0) {
-                this.sampleLogs = this.restoreSavedLogs(autoSaveData);
+                this.sampleLogs = this.restoreSavedLogs(window.YearBucketMerge.assignLegacyIds(autoSaveData)); // 창마다 같은 ID
                 if (!this.saveLogs()) return; // 다른 창의 저장분은 병합으로 살린다 — 못 쓰면 되돌리고 알린다
                 this.log('로컬 모드: 자동 저장 파일에서 데이터 로드됨:', autoSaveData.length, '건');
                 this.filterAndRenderLogs();
@@ -6101,6 +6102,7 @@ class SoilSampleManager extends window.BaseSampleManager {
     async validateAndMarkLogs(logs) {
         const BATCH_SIZE = 5;
         let changed = false;
+        const year = String(this.selectedYear); // 검증을 기다리는 사이 연도가 바뀔 수 있다
 
         for (let i = 0; i < logs.length; i += BATCH_SIZE) {
             const batch = logs.slice(i, i + BATCH_SIZE);
@@ -6139,6 +6141,8 @@ class SoilSampleManager extends window.BaseSampleManager {
             });
         }
 
+        // 그 사이 다른 연도를 열었다 — 지금 목록·연도에 쓰면 옛 연도 접수가 섞인다. 다음에 그 연도를 열 때 다시 검증한다
+        if (changed && (String(this.selectedYear) !== year || this._bucketBase?.year !== year)) return;
         if (changed) {
             // localStorage + Firebase 개별 저장 (addressVerified 영속화)
             let saved = false;
@@ -6147,8 +6151,9 @@ class SoilSampleManager extends window.BaseSampleManager {
                 if (!saved && this._saveFailure === 'conflict') this.reloadAfterConflict();
             } catch { /* 저장 실패 시 무시 */ }
             // 로컬에 못 썼으면(용량·다른 창과 충돌) 클라우드에도 보내지 않는다 — 다른 창의 수정을 클라우드에서 덮는다
-            const verifiedLogs = saved ? logs.filter(l => l.addressVerified !== undefined) : [];
-            if (verifiedLogs.length > 0) this.firebaseSaveRecords(verifiedLogs);
+            const checked = new Set(logs.map(l => String(l.id)));
+            const verifiedLogs = saved ? this.sampleLogs.filter(l => checked.has(String(l.id)) && l.addressVerified !== undefined) : [];
+            if (verifiedLogs.length > 0) this.firebaseSaveRecords(verifiedLogs, year);
             // 전체 재렌더링 대신 검증 결과 셀만 DOM에서 직접 업데이트
             logs.forEach(log => {
                 const invalidClass = log.addressVerified === false;
