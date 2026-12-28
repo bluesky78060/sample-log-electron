@@ -36,6 +36,7 @@ class CompostSampleManager extends window.BaseSampleManager {
 
         // Compost-specific state
         this.currentRegistrationData = null;
+        this.currentRegistrationPair = null; // 「액비도 함께 접수」 결과의 액비 레코드 (SAMPL-1-216)
         this.listViewStale = true;
         this.currentSearchFilter = {
             dateFrom: '',
@@ -49,6 +50,9 @@ class CompostSampleManager extends window.BaseSampleManager {
         this.isFullView = false;
         this.autoSaveFileHandle = null;
         this.pendingMailDateIds = [];
+        this.liquid = null;
+        /** 연도 → 이 창이 한 번이라도 가졌던 접수 ID(불러왔거나 만들었거나 지운 것) */
+        this.knownIdsByYear = new Map();
 
         // Compost-specific DOM refs (set in cacheElements)
         this.dateInput = null;
@@ -203,6 +207,8 @@ class CompostSampleManager extends window.BaseSampleManager {
             this.filterAndRenderLogs();
             this.listViewStale = false;
         }
+        // 목록에서 지우거나 가져온 뒤 돌아오면 둘째 번호·중복 안내가 낡았을 수 있다 (SAMPL-1-216)
+        if (viewName === 'form') this.updateLiquidAlso();
     }
 
     // ========================================
@@ -226,6 +232,41 @@ class CompostSampleManager extends window.BaseSampleManager {
 
     onYearChange(newYear) {
         this.updateListViewTitle();
+    }
+
+    // 연도별 데이터를 다시 읽으면 접수번호 칸이 바뀐다 — 「액비도 함께 접수」의 둘째 번호·중복 안내도 따라간다 (SAMPL-1-216)
+    async loadYearData(year) {
+        try {
+            return await super.loadYearData(year);
+        } finally {
+            this.rememberKnownIds();
+            this.updateLiquidAlso();
+        }
+    }
+
+    rememberKnownIds() {
+        const year = String(this.selectedYear);
+        let ids = this.knownIdsByYear.get(year);
+        if (!ids) this.knownIdsByYear.set(year, ids = new Set());
+        for (const l of this.sampleLogs) if (l && l.id != null) ids.add(String(l.id));
+        return ids;
+    }
+
+    // 클라우드 병합도 목록을 채우고 저장소에 쓴다 — 거기서 온 접수도 알던 것이어야 지운 뒤 되살아나지 않는다
+    async syncWithCloud(year, localLogs) {
+        try {
+            return await super.syncWithCloud(year, localLogs);
+        } finally {
+            if (String(year) === String(this.selectedYear)) this.rememberKnownIds();
+        }
+    }
+
+    // 지운 접수는 메모리에서 먼저 사라지고 저장은 나중(실패할 수도) — 지우기 전에 알던 ID 를 계속 쥐고 있어야 한다.
+    // 쓰기가 성공한 뒤에만 더한다: 실패해 되돌린 접수를 알던 것으로 치면 다음 저장에서 영영 못 들인다
+    saveLogsLocal() {
+        const ok = super.saveLogsLocal();
+        if (ok) this.rememberKnownIds();
+        return ok;
     }
 
     // onBeforeSave: BaseSampleManager.saveLogs에서 listViewStale 설정하므로 별도 오버라이드 불필요
@@ -583,6 +624,12 @@ class CompostSampleManager extends window.BaseSampleManager {
                 updatedAt: new Date().toISOString()
             };
 
+            // 「액비도 함께 접수」 — 켜져 있으면 퇴비+액비 2건을 한 번에 저장한다 (SAMPL-1-216)
+            if (this.isLiquidAlsoOn()) {
+                await this.submitCompostWithLiquid(data);
+                return;
+            }
+
             const snap = this.captureSaveSnapshot('new');
             const prepared = await this.linkFarmerRecordsInteractive([data]);
             if (!prepared) return;
@@ -652,6 +699,9 @@ class CompostSampleManager extends window.BaseSampleManager {
         document.getElementById('sampleCount').value = log.sampleCount || 1;
         document.getElementById('rawMaterials').value = log.rawMaterials || '';
         document.getElementById('purpose').value = log.purpose || '';
+
+        // 수정은 건별이다 — 「액비도 함께 접수」는 신규 접수에만 쓴다
+        this.updateLiquidAlso();
     }
 
     // ========================================
@@ -701,6 +751,9 @@ class CompostSampleManager extends window.BaseSampleManager {
         if (this.farmAreaUnitInput) {
             this.farmAreaUnitInput.value = 'm2';
         }
+
+        // 액비 함께 접수: form.reset()이 체크·값을 되돌렸으니 따라가기 상태도 처음으로
+        this.resetLiquidAlso();
     }
 
     // ========================================
@@ -802,6 +855,9 @@ class CompostSampleManager extends window.BaseSampleManager {
             this.receptionNumberInput.value = this.generateNextReceptionNumber();
         }
 
+        // -- 액비도 함께 접수 (SAMPL-1-216) --
+        this.setupLiquidAlso();
+
         // -- 네비게이션 접수/초기화 버튼 --
         if (this.navSubmitBtn) {
             this.navSubmitBtn.addEventListener('click', () => {
@@ -898,17 +954,24 @@ class CompostSampleManager extends window.BaseSampleManager {
                 }
             });
         }
+        const editLiquidResultBtn = document.getElementById('editLiquidResultBtn');
+        if (editLiquidResultBtn) {
+            editLiquidResultBtn.addEventListener('click', () => {
+                if (this.currentRegistrationPair) {
+                    const liquidToEdit = this.currentRegistrationPair;
+                    this.closeRegistrationResultModal();
+                    this.editSample(String(liquidToEdit.id));
+                }
+            });
+        }
         if (this.registrationResultModal) {
             this.registrationResultModal.querySelector('.modal-overlay').addEventListener('click', () => this.closeRegistrationResultModal());
         }
     }
 
-    showRegistrationResult(data) {
-        if (!this.registrationResultModal || !this.resultTableBody) return;
-
-        this.currentRegistrationData = data;
-
-        const rows = [
+    /** 결과 창에 보여 줄 줄 — 한 건·두 건이 같은 항목을 쓴다 */
+    registrationResultRows(data) {
+        return [
             { label: '접수번호', value: data.receptionNumber },
             { label: '접수일자', value: data.date },
             { label: '상호(농장명)', value: data.farmName },
@@ -923,6 +986,60 @@ class CompostSampleManager extends window.BaseSampleManager {
             { label: '통보방법', value: data.receptionMethod },
             { label: '비고', value: data.note }
         ];
+    }
+
+    /** 퇴비+액비 2건 결과 — 항목 | 가축분퇴비 | 가축분뇨발효액 (SAMPL-1-216) */
+    showRegistrationPairResult(compost, liquid) {
+        if (!this.registrationResultModal || !this.resultTableBody) return;
+
+        this.currentRegistrationData = compost;
+        this.currentRegistrationPair = liquid;
+
+        const left = this.registrationResultRows(compost);
+        const right = this.registrationResultRows(liquid);
+        const body = this.resultTableBody;
+        body.innerHTML = '';
+
+        const head = document.createElement('tr');
+        head.className = 'result-pair-head';
+        ['항목', `🌿 ${compost.sampleType}`, `💧 ${liquid.sampleType}`].forEach(text => {
+            const th = document.createElement('th');
+            th.textContent = text;
+            head.appendChild(th);
+        });
+        body.appendChild(head);
+
+        left.forEach((row, i) => {
+            const tr = document.createElement('tr');
+            const th = document.createElement('th');
+            th.textContent = row.label;
+            tr.appendChild(th);
+            [row.value, right[i].value].forEach((value, col) => {
+                const td = document.createElement('td');
+                td.textContent = value || '-';
+                // 퇴비와 액비가 서로 다른 칸은 눈에 띄게 — 액비만 따로 쓴 값을 한눈에 본다
+                if (col === 1 && String(row.value || '') !== String(value || '')) td.classList.add('result-pair-diff');
+                tr.appendChild(td);
+            });
+            body.appendChild(tr);
+        });
+
+        this.registrationResultModal.querySelector('.result-table')?.classList.add('result-table-pair');
+        document.getElementById('editLiquidResultBtn')?.classList.remove('hidden');
+        document.getElementById('editResultBtn')?.replaceChildren(document.createTextNode('퇴비 수정'));
+        this.registrationResultModal.classList.remove('hidden');
+    }
+
+    showRegistrationResult(data) {
+        if (!this.registrationResultModal || !this.resultTableBody) return;
+
+        this.currentRegistrationPair = null;
+        this.registrationResultModal.querySelector('.result-table')?.classList.remove('result-table-pair');
+        document.getElementById('editLiquidResultBtn')?.classList.add('hidden');
+        document.getElementById('editResultBtn')?.replaceChildren(document.createTextNode('수정'));
+        this.currentRegistrationData = data;
+
+        const rows = this.registrationResultRows(data);
 
         BaseSampleManager.buildResultTable(this.resultTableBody, rows);
         this.registrationResultModal.classList.remove('hidden');
@@ -933,6 +1050,7 @@ class CompostSampleManager extends window.BaseSampleManager {
             this.registrationResultModal.classList.add('hidden');
         }
         this.currentRegistrationData = null;
+        this.currentRegistrationPair = null;
     }
 
     // ========================================
@@ -1023,6 +1141,277 @@ class CompostSampleManager extends window.BaseSampleManager {
                 }
             }
         });
+    }
+
+    // ========================================
+    // 액비도 함께 접수 (SAMPL-1-216)
+    //  한 번 접수로 퇴비(N) + 액비(N+1) 2건. 끄면 이 블록은 아무것도 하지 않는다.
+    //  액비의 시료수·생산일·검사용 자료·용도·비고는 퇴비 칸을 따라가다가, 사용자가 고친 칸만 따로 쓴다.
+    // ========================================
+
+    setupLiquidAlso() {
+        const check = document.getElementById('liquidAlso');
+        if (!check) return; // 구버전 화면과의 호환 — 요소가 없으면 기능 전체가 꺼진다
+        const pair = window.CompostLiquidPair;
+        this.liquid = {
+            box: document.getElementById('liquidAlsoBox'),
+            check,
+            hint: document.getElementById('liquidAlsoHint'),
+            animalNotice: document.getElementById('liquidAnimalNotice'),
+            panel: document.getElementById('liquidPanel'),
+            numberInput: document.getElementById('liquidReceptionNumber'),
+            notice: document.getElementById('liquidNumberNotice'),
+            dirty: new Set(),
+            autoOff: false, // 시료종류 때문에 앱이 체크를 끈 상태 — 풀리면 되켠다
+            fields: pair.FOLLOW_FIELDS.map(key => ({
+                key,
+                src: document.getElementById(key), // 퇴비 칸 id 가 곧 따라가기 키다
+                dst: document.querySelector(`[data-liquid-follow="${key}"]`),
+                state: document.querySelector(`[data-liquid-state="${key}"]`)
+            }))
+        };
+        const L = this.liquid;
+
+        check.addEventListener('change', () => {
+            this.liquid.autoOff = false; // 사용자가 직접 바꿨다 — 막힘이 풀려도 되켜지 않는다
+            this.syncLiquidFollow();
+            this.updateLiquidAlso();
+        });
+
+        L.fields.forEach(f => {
+            const follow = () => {
+                if (!L.dirty.has(f.key)) { this.copyLiquidField(f); }
+                this.renderLiquidState(f);
+            };
+            f.src.addEventListener('input', follow);
+            f.src.addEventListener('change', follow);
+            f.dst.addEventListener('input', () => {
+                L.dirty.add(f.key);
+                this.renderLiquidState(f);
+            });
+            f.state.addEventListener('click', (e) => {
+                if (!e.target.closest('.liquid-follow-reset')) return;
+                L.dirty.delete(f.key);
+                this.copyLiquidField(f);
+                this.renderLiquidState(f);
+                f.dst.focus();
+            });
+        });
+
+        // 번호·시료종류·축종이 바뀌면 둘째 번호와 가능 여부를 다시 계산한다
+        this.receptionNumberInput?.addEventListener('input', () => this.updateLiquidAlso());
+        document.querySelectorAll('input[name="sampleType"]').forEach(r => r.addEventListener('change', () => this.updateLiquidAlso()));
+        this.animalTypeRadios.forEach(r => r.addEventListener('change', () => this.updateLiquidAlso()));
+        this.animalTypeOtherInput?.addEventListener('input', () => this.updateLiquidAlso());
+
+        this.resetLiquidAlso();
+    }
+
+    /** 퇴비 값을 액비 칸에 복사 — DateField 가 type 을 바꾼 칸도 .value 로 같게 동작한다 */
+    copyLiquidField(f) {
+        f.dst.value = f.src.value; // 같아 보여도 대입한다 — 쓰다 만 날짜는 .value 가 ''라 비교하면 되돌려지지 않는다
+    }
+
+    syncLiquidFollow() {
+        if (!this.liquid) return;
+        this.liquid.fields.forEach(f => {
+            if (!this.liquid.dirty.has(f.key)) this.copyLiquidField(f);
+            this.renderLiquidState(f);
+        });
+    }
+
+    /** 칸 아래 한 줄: 퇴비를 따라가는 중인지, 직접 쓴 값인지 */
+    renderLiquidState(f) {
+        const dirty = this.liquid.dirty.has(f.key);
+        f.state.replaceChildren();
+        f.state.classList.toggle('is-own', dirty);
+        if (!dirty) {
+            f.state.textContent = '퇴비 값을 따라갑니다';
+            return;
+        }
+        f.state.append('액비 값을 따로 입력함 ');
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'liquid-follow-reset';
+        btn.textContent = '퇴비와 같게';
+        f.state.appendChild(btn);
+    }
+
+    /** 지금 폼의 축종 — 「기타」면 직접 적은 글 */
+    currentAnimalType() {
+        const checked = Array.from(this.animalTypeRadios).find(r => r.checked);
+        if (!checked) return '';
+        return checked.value === '기타' ? (this.animalTypeOtherInput.value || '기타') : checked.value;
+    }
+
+    /** 이번 접수가 퇴비+액비 2건인가 — 수정 중이거나 사용할 수 없는 상태면 항상 false */
+    isLiquidAlsoOn() {
+        const L = this.liquid;
+        return !!(L && L.check.checked && !L.check.disabled && !this.editingId);
+    }
+
+    /** 체크의 사용 가능 여부·패널 표시·둘째 번호·안내 문구를 한 번에 맞춘다 */
+    updateLiquidAlso() {
+        const L = this.liquid;
+        if (!L) return;
+        const pair = window.CompostLiquidPair;
+
+        let blockedReason = '';
+        if (this.editingId) blockedReason = 'edit';
+        else if (this.getCheckedSampleType() === pair.LIQUID_TYPE) blockedReason = '시료종류가 가축분뇨발효액이면 퇴비를 함께 접수할 때만 쓸 수 있습니다. 시료종류를 가축분퇴비로 바꿔 주세요.';
+
+        L.box.classList.toggle('hidden', blockedReason === 'edit');
+        if (blockedReason === 'edit') {
+            L.check.checked = false;
+            L.autoOff = false;
+        } else if (blockedReason) {
+            if (L.check.checked) L.autoOff = true;
+            L.check.checked = false;
+        } else if (L.autoOff) {
+            L.check.checked = true; // 잘못 눌렀던 시료종류를 되돌렸다 — 켜 두었던 체크를 돌려준다
+            L.autoOff = false;
+        }
+        L.check.disabled = !!blockedReason;
+
+        const on = L.check.checked;
+        L.panel.classList.toggle('hidden', !on);
+        L.fields.forEach(f => { f.dst.disabled = !on; });
+
+        // 둘째 번호 + 중복 알림
+        L.notice.textContent = '';
+        L.notice.classList.remove('is-error');
+        L.numberInput.value = '';
+        let hint = blockedReason === 'edit' ? '' : blockedReason;
+        if (on) {
+            const raw = (this.receptionNumberInput.value || '').trim() || this.generateNextReceptionNumber();
+            const base = pair.baseNumber(raw);
+            if (base === null) {
+                L.notice.textContent = '접수번호가 숫자(예: 12)일 때만 액비를 함께 접수할 수 있습니다. 액비 번호는 퇴비 번호 + 1 입니다.';
+                L.notice.classList.add('is-error');
+                hint = '접수번호를 숫자로 고쳐 주세요.';
+            } else {
+                L.numberInput.value = String(base + 1);
+                const used = pair.usedNumbers(this.sampleLogs, base);
+                if (used.length) {
+                    L.notice.textContent = pair.conflictMessage(used, pair.nextFreePair(this.sampleLogs, base));
+                    L.notice.classList.add('is-error');
+                    hint = '접수번호가 겹칩니다. 아래 안내를 확인해 주세요.';
+                } else {
+                    hint = `퇴비 ${base}번 · 액비 ${base + 1}번으로 2건이 접수됩니다. 아래 「액비 접수 내용」에서 액비에 들어갈 값을 확인하세요.`;
+                }
+            }
+        }
+        L.hint.textContent = hint;
+        // 흙토람 액비처방용 축종 안내 — 막지 않는다. 액비를 받는 화면(액비 선택·함께 접수)에서만 보인다
+        const liquidInPlay = on || this.getCheckedSampleType() === pair.LIQUID_TYPE;
+        L.animalNotice.textContent = liquidInPlay && blockedReason !== 'edit' ? pair.liquidAnimalNotice(this.currentAnimalType()) : '';
+        // 빨간 안내는 켜 둔 체크가 꺼졌을 때만 — 평범한 퇴비 접수에는 오류처럼 보이지 않게
+        L.hint.classList.toggle('is-error', L.autoOff && !!blockedReason && blockedReason !== 'edit');
+        this.syncLiquidFollow();
+    }
+
+    /**
+     * 이 연도의 localStorage 대장 — 다른 창이 먼저 저장한 접수는 이 창의 메모리 목록에 없다.
+     * 못 읽으면 빈 배열(클라우드·다른 PC 의 동기화 전 접수는 여전히 볼 수 없다).
+     */
+    readStoredLogs() {
+        try {
+            const list = JSON.parse(localStorage.getItem(this.getStorageKey(this.selectedYear)) || '[]');
+            return Array.isArray(list) ? list.filter(Boolean) : [];
+        } catch {
+            return [];
+        }
+    }
+
+    getCheckedSampleType() {
+        return document.querySelector('input[name="sampleType"]:checked')?.value || '';
+    }
+
+    /** form.reset() 뒤 — 체크·따로 쓴 칸 표시를 처음 상태로 */
+    resetLiquidAlso() {
+        const L = this.liquid;
+        if (!L) return;
+        L.check.checked = false;
+        L.dirty.clear();
+        L.autoOff = false;
+        // reset 이벤트의 setTimeout(DateField)이 끝나기 전이라도 값이 틀리지 않게 직접 비운다
+        L.fields.forEach(f => { f.dst.value = ''; });
+        this.updateLiquidAlso();
+    }
+
+    /**
+     * 퇴비 data 와 폼의 액비 칸으로 2건을 만들어 한 번에 저장한다. 하나만 저장되는 일은 없다
+     * (commitFarmerSave 가 한 번의 동기 구간에서 두 건을 push 하고 한 번에 로컬 저장, 실패하면 둘 다 되돌린다).
+     * @param {Object} data 퇴비 레코드(아직 저장 전)
+     */
+    async submitCompostWithLiquid(data) {
+        const L = this.liquid;
+        const pair = window.CompostLiquidPair;
+
+        const raw = String(data.receptionNumber || '').trim() || this.generateNextReceptionNumber();
+        const base = pair.baseNumber(raw);
+        if (base === null) {
+            this.showToast('액비를 함께 접수하려면 접수번호가 숫자(예: 12)여야 합니다. 액비 번호는 퇴비 번호 + 1 입니다.', 'error');
+            this.receptionNumberInput?.focus();
+            return;
+        }
+        const known = () => [...this.sampleLogs, ...this.readStoredLogs()];
+        const firstKnown = known();
+        const used = pair.usedNumbers(firstKnown, base);
+        if (used.length) {
+            this.showToast(pair.conflictMessage(used, pair.nextFreePair(firstKnown, base)), 'error');
+            this.receptionNumberInput?.focus();
+            return;
+        }
+
+        const groupId = this.generateId();
+        const compost = { ...data, receptionNumber: String(base), groupId };
+        const val = (key) => L.fields.find(f => f.key === key).dst.value;
+        const liquid = pair.buildLiquidRecord(compost, {
+            id: this.generateId(),
+            receptionNumber: String(base + 1),
+            productionDate: val('productionDate'),
+            sampleCount: val('sampleCount') || '1',
+            rawMaterials: val('rawMaterials'),
+            purpose: val('purpose'),
+            note: val('note')
+        });
+
+        const snap = this.captureSaveSnapshot('new');
+        const prepared = await this.linkFarmerRecordsInteractive([compost, liquid]);
+        if (!prepared) return;
+        let linked = [compost, liquid];
+        // 후보 선택을 기다리는 동안 다른 접수가 N·N+1 을 가져갔을 수 있다 — 쓰기 직전에 다시 본다
+        const recheck = () => {
+            const now = known();
+            const nowUsed = pair.usedNumbers(now, base);
+            return nowUsed.length
+                ? { ok: false, reason: 'number-conflict', message: pair.conflictMessage(nowUsed, pair.nextFreePair(now, base)) }
+                : { ok: true };
+        };
+        // 다른 창이 그 사이 저장한 접수는 보존해 합친다 — saveLogsLocal 이 연도 대장 전체를 덮어쓰므로 그냥 push 하면 지워진다.
+        // 이 창이 이미 알던 ID(불러왔거나 지운 것)는 다른 창의 새 접수가 아니므로 다시 들이지 않는다
+        let adopted = [];
+        let overlap = [];
+        const saved = this.commitFarmerSave(prepared, snap, (records) => {
+            linked = records;
+            const known = this.rememberKnownIds();
+            const mine = new Set(this.sampleLogs.map(l => String(l.id)));
+            adopted = this.readStoredLogs().filter(l => !mine.has(String(l.id)) && !known.has(String(l.id)));
+            overlap = pair.overlappingNumbers(this.sampleLogs, adopted);
+            this.sampleLogs.push(...adopted, ...records);
+        }, [], recheck);
+        if (!saved) return;
+        if (adopted.length > 0) this.showToast(`다른 창에서 저장된 접수 ${adopted.length}건도 함께 반영했습니다.`, 'info');
+        if (overlap.length > 0) {
+            this.showToast(`다른 창에서 가져온 접수와 접수번호가 겹칩니다: ${overlap.join('·')}번. 목록에서 확인해 번호를 고쳐 주세요.`, 'warning');
+        }
+
+        this.showToast(`퇴비·액비 2건이 등록되었습니다. (접수번호 ${base}, ${base + 1})`, 'success');
+        this.showRegistrationPairResult(linked[0], linked[1]);
+
+        this.resetForm();
+        this.receptionNumberInput.value = this.generateNextReceptionNumber();
     }
 
     // ========================================
@@ -2681,6 +3070,7 @@ class CompostSampleManager extends window.BaseSampleManager {
             if (autoSaveData && autoSaveData.length > 0) {
                 this.sampleLogs = autoSaveData;
                 localStorage.setItem(this.getStorageKey(this.selectedYear), JSON.stringify(this.sampleLogs));
+                this.rememberKnownIds();
                 this.filterAndRenderLogs();
                 if (this.receptionNumberInput) {
                     this.receptionNumberInput.value = this.generateNextReceptionNumber();
