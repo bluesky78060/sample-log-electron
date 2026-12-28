@@ -252,6 +252,15 @@ class CompostSampleManager extends window.BaseSampleManager {
         return ids;
     }
 
+    // 클라우드 병합도 목록을 채우고 저장소에 쓴다 — 거기서 온 접수도 알던 것이어야 지운 뒤 되살아나지 않는다
+    async syncWithCloud(year, localLogs) {
+        try {
+            return await super.syncWithCloud(year, localLogs);
+        } finally {
+            if (String(year) === String(this.selectedYear)) this.rememberKnownIds();
+        }
+    }
+
     // 지운 접수는 메모리에서 먼저 사라지고 저장은 나중(실패할 수도) — 지우기 전에 알던 ID 를 계속 쥐고 있어야 한다.
     // 쓰기가 성공한 뒤에만 더한다: 실패해 되돌린 접수를 알던 것으로 치면 다음 저장에서 영영 못 들인다
     saveLogsLocal() {
@@ -3061,6 +3070,7 @@ class CompostSampleManager extends window.BaseSampleManager {
             if (autoSaveData && autoSaveData.length > 0) {
                 this.sampleLogs = autoSaveData;
                 localStorage.setItem(this.getStorageKey(this.selectedYear), JSON.stringify(this.sampleLogs));
+                this.rememberKnownIds();
                 this.filterAndRenderLogs();
                 if (this.receptionNumberInput) {
                     this.receptionNumberInput.value = this.generateNextReceptionNumber();

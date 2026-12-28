@@ -331,6 +331,62 @@ test.describe('액비도 함께 접수 (SAMPL-1-216)', () => {
         await expect(page.locator('[class*="toast"]').filter({ hasText: '다른 창에서 저장된 접수' })).toHaveCount(0);
     });
 
+    /** 지우기만 용량 초과로 실패하게 한 뒤 지우고, 쓰기를 되돌린다 — 메모리에선 사라지고 저장소엔 남는다 */
+    async function deleteWithFailedWrite(page, id) {
+        await page.evaluate(() => {
+            const orig = Storage.prototype.setItem;
+            Storage.prototype.setItem = function (k, v) {
+                if (String(k).startsWith('compostSampleLogs')) throw new DOMException('quota', 'QuotaExceededError');
+                return orig.call(this, k, v);
+            };
+            /** @type {any} */ (window).__restoreSetItem = () => { Storage.prototype.setItem = orig; };
+        });
+        await page.evaluate((x) => window.compostManager.deleteSample(x), id);
+        await page.evaluate(() => /** @type {any} */ (window).__restoreSetItem());
+    }
+
+    async function submitPairAt1(page) {
+        await fillFarm(page);
+        await page.check('#liquidAlso');
+        await page.fill('#receptionNumber', '1');
+        await page.click('#navSubmitBtn');
+        await expect(page.locator('#registrationResultModal')).toBeVisible();
+    }
+
+    test('자동 저장 파일에서 복구한 접수도 지운 뒤(쓰기 실패) 함께 접수에서 되살아나지 않는다', async ({ page }) => {
+        await open(page);
+        await page.evaluate((rec) => {
+            const w = /** @type {any} */ (window);
+            w.isElectron = true;
+            w.compostManager.FileAPI = { ...(w.compostManager.FileAPI || {}), autoSavePath: 'synthetic-autosave.json' };
+            w.loadFromAutoSaveFile = async () => [rec];
+        }, seedLog(8));
+        await page.evaluate(() => window.compostManager.loadAutoSaveOnInit());
+        expect((await stored(page)).map(r => r.receptionNumber)).toEqual(['8']);
+        await deleteWithFailedWrite(page, 'seed-8');
+        expect((await stored(page)).map(r => r.receptionNumber)).toEqual(['8']);
+        expect(await page.evaluate(() => window.compostManager.sampleLogs.length)).toBe(0);
+        await submitPairAt1(page);
+        expect((await stored(page)).map(r => r.receptionNumber).sort()).toEqual(['1', '2']);
+    });
+
+    test('클라우드 병합으로 들어온 접수도 지운 뒤(쓰기 실패) 함께 접수에서 되살아나지 않는다', async ({ page }) => {
+        await open(page);
+        await page.evaluate((rec) => {
+            const w = /** @type {any} */ (window);
+            const m = w.compostManager;
+            w.firebaseConfig = { ...(w.firebaseConfig || {}), isEnabled: () => true };
+            m.loadFromFirebase = async () => ({ data: [rec], fromCache: false });
+        }, seedLog(8));
+        await page.evaluate(() => window.compostManager.syncWithCloud(window.compostManager.selectedYear, []));
+        expect((await stored(page)).map(r => r.receptionNumber)).toEqual(['8']);
+        await page.evaluate(() => { /** @type {any} */ (window).firebaseConfig.isEnabled = () => false; });
+        await deleteWithFailedWrite(page, 'seed-8');
+        expect((await stored(page)).map(r => r.receptionNumber)).toEqual(['8']);
+        await submitPairAt1(page);
+        expect((await stored(page)).map(r => r.receptionNumber).sort()).toEqual(['1', '2']);
+    });
+
     test('병합으로 접수번호가 겹치게 되면 레코드는 그대로 두고 번호를 알린다', async ({ page }) => {
         await open(page, { seed: [seedLog(8)] });
         await fillFarm(page);
