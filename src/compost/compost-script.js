@@ -598,7 +598,7 @@ class CompostSampleManager extends window.BaseSampleManager {
 
             // 「액비도 함께 접수」 — 켜져 있으면 퇴비+액비 2건을 한 번에 저장한다 (SAMPL-1-216)
             if (this.isLiquidAlsoOn()) {
-                await this.submitCompostWithLiquid(data, animalType);
+                await this.submitCompostWithLiquid(data);
                 return;
             }
 
@@ -1129,11 +1129,12 @@ class CompostSampleManager extends window.BaseSampleManager {
             box: document.getElementById('liquidAlsoBox'),
             check,
             hint: document.getElementById('liquidAlsoHint'),
+            animalNotice: document.getElementById('liquidAnimalNotice'),
             panel: document.getElementById('liquidPanel'),
             numberInput: document.getElementById('liquidReceptionNumber'),
             notice: document.getElementById('liquidNumberNotice'),
             dirty: new Set(),
-            autoOff: false, // 막힘 때문에 앱이 체크를 끈 상태 — 막힘이 풀리면 되켠다
+            autoOff: false, // 시료종류 때문에 앱이 체크를 끈 상태 — 풀리면 되켠다
             fields: pair.FOLLOW_FIELDS.map(key => ({
                 key,
                 src: document.getElementById(key), // 퇴비 칸 id 가 곧 따라가기 키다
@@ -1230,7 +1231,6 @@ class CompostSampleManager extends window.BaseSampleManager {
         let blockedReason = '';
         if (this.editingId) blockedReason = 'edit';
         else if (this.getCheckedSampleType() === pair.LIQUID_TYPE) blockedReason = '시료종류가 가축분뇨발효액이면 퇴비를 함께 접수할 때만 쓸 수 있습니다. 시료종류를 가축분퇴비로 바꿔 주세요.';
-        else blockedReason = pair.liquidAnimalProblem(this.currentAnimalType());
 
         L.box.classList.toggle('hidden', blockedReason === 'edit');
         if (blockedReason === 'edit') {
@@ -1240,7 +1240,7 @@ class CompostSampleManager extends window.BaseSampleManager {
             if (L.check.checked) L.autoOff = true;
             L.check.checked = false;
         } else if (L.autoOff) {
-            L.check.checked = true; // 잘못 눌렀던 축종·시료종류를 되돌렸다 — 켜 두었던 체크를 돌려준다
+            L.check.checked = true; // 잘못 눌렀던 시료종류를 되돌렸다 — 켜 두었던 체크를 돌려준다
             L.autoOff = false;
         }
         L.check.disabled = !!blockedReason;
@@ -1274,6 +1274,9 @@ class CompostSampleManager extends window.BaseSampleManager {
             }
         }
         L.hint.textContent = hint;
+        // 흙토람 액비처방용 축종 안내 — 막지 않는다. 액비를 받는 화면(액비 선택·함께 접수)에서만 보인다
+        const liquidInPlay = on || this.getCheckedSampleType() === pair.LIQUID_TYPE;
+        L.animalNotice.textContent = liquidInPlay && blockedReason !== 'edit' ? pair.liquidAnimalNotice(this.currentAnimalType()) : '';
         // 빨간 안내는 켜 둔 체크가 꺼졌을 때만 — 평범한 퇴비 접수에는 오류처럼 보이지 않게
         L.hint.classList.toggle('is-error', L.autoOff && !!blockedReason && blockedReason !== 'edit');
         this.syncLiquidFollow();
@@ -1312,17 +1315,11 @@ class CompostSampleManager extends window.BaseSampleManager {
      * 퇴비 data 와 폼의 액비 칸으로 2건을 만들어 한 번에 저장한다. 하나만 저장되는 일은 없다
      * (commitFarmerSave 가 한 번의 동기 구간에서 두 건을 push 하고 한 번에 로컬 저장, 실패하면 둘 다 되돌린다).
      * @param {Object} data 퇴비 레코드(아직 저장 전)
-     * @param {string} animalType 저장될 축종
      */
-    async submitCompostWithLiquid(data, animalType) {
+    async submitCompostWithLiquid(data) {
         const L = this.liquid;
         const pair = window.CompostLiquidPair;
 
-        const animalProblem = pair.liquidAnimalProblem(animalType);
-        if (animalProblem) {
-            this.showToast(animalProblem, 'error');
-            return;
-        }
         const raw = String(data.receptionNumber || '').trim() || this.generateNextReceptionNumber();
         const base = pair.baseNumber(raw);
         if (base === null) {
@@ -1364,11 +1361,18 @@ class CompostSampleManager extends window.BaseSampleManager {
                 ? { ok: false, reason: 'number-conflict', message: pair.conflictMessage(nowUsed, pair.nextFreePair(now, base)) }
                 : { ok: true };
         };
+        // 다른 창이 그 사이 저장한 접수(이 창의 메모리에 없는 것)는 보존해 합친다 — saveLogsLocal 이 연도 대장 전체를 덮어쓰므로
+        // 그냥 push 하면 그 접수가 지워진다. 번호 재검사(recheck)도 같은 합집합을 본다
+        let adopted = 0;
         const saved = this.commitFarmerSave(prepared, snap, (records) => {
             linked = records;
-            this.sampleLogs.push(...records);
+            const mine = new Set(this.sampleLogs.map(l => String(l.id)));
+            const others = this.readStoredLogs().filter(l => !mine.has(String(l.id)));
+            adopted = others.length;
+            this.sampleLogs.push(...others, ...records);
         }, [], recheck);
         if (!saved) return;
+        if (adopted > 0) this.showToast(`다른 창에서 저장된 접수 ${adopted}건도 함께 반영했습니다.`, 'info');
 
         this.showToast(`퇴비·액비 2건이 등록되었습니다. (접수번호 ${base}, ${base + 1})`, 'success');
         this.showRegistrationPairResult(linked[0], linked[1]);

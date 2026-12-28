@@ -13,19 +13,20 @@
     const COMPOST_TYPE = '가축분퇴비';
     const LIQUID_TYPE = '가축분뇨발효액';
 
-    /** 액비로 받을 수 없는 축종 — 흙토람 양식 안내(「축종은 돼지, 소·젖소, 기타만」)와 액비 판정 기준(돼지만 구리·아연)이 닭·오리를 다루지 않는다 */
+    /** 흙토람 액비처방용 축종이 아닌 것 — 양식 안내(「축종은 돼지, 소·젖소, 기타만」)와 액비 판정 기준(돼지만 구리·아연)이 닭·오리를 다루지 않는다.
+     *  접수는 막지 않는다(기존에도 되던 접수) — 안내만 한다 */
     const POULTRY_LABEL = '닭·오리 등';
-    /** 「기타」로 직접 적어도 가금류이면 같은 이유로 막는다 — 흙토람 변환이 모르는 축종을 전부 「기타」로 보내서. 아는 이름까지만 막는다 */
+    /** 「기타」로 직접 적어도 가금류이면 같은 안내를 한다 — 흙토람 변환이 모르는 축종을 전부 「기타」로 보내서. 아는 이름까지만 잡는다 */
     const POULTRY_FREE_TEXT = /닭|오리|조류|가금|육계|산란계|종계|토종계|오골계|거위|타조|메추리|메추라기|칠면조|꿩|비둘기|기러기|에뮤/;
 
     /**
      * @param {unknown} animalType 저장될 축종(「기타」면 직접 입력한 글)
-     * @returns {string} 문제 설명. 없으면 ''
+     * @returns {string} 안내 한 줄. 해당 없으면 ''
      */
-    function liquidAnimalProblem(animalType) {
+    function liquidAnimalNotice(animalType) {
         const t = String(animalType ?? '').trim();
         if (t === POULTRY_LABEL || POULTRY_FREE_TEXT.test(t)) {
-            return '닭·오리 등(가금류)은 액비로 접수할 수 없습니다. 흙토람 양식은 액비의 축종을 돼지·소·기타로만 받습니다.';
+            return '닭·오리 등은 흙토람 양식의 액비처방용 축종(돼지·소·젖소·기타)에 없습니다. 접수는 그대로 되며, 흙토람에 낼 때 확인이 필요합니다.';
         }
         return '';
     }
@@ -107,7 +108,7 @@
 
     const CompostLiquidPair = {
         COMPOST_TYPE, LIQUID_TYPE, FOLLOW_FIELDS,
-        liquidAnimalProblem, baseNumber, usedNumbers, nextFreePair, conflictMessage, buildLiquidRecord,
+        liquidAnimalNotice, baseNumber, usedNumbers, nextFreePair, conflictMessage, buildLiquidRecord,
     };
 
     if (typeof window !== 'undefined') {

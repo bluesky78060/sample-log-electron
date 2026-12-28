@@ -1988,8 +1988,16 @@ div.animal-type-options label.checkbox-card.small div.checkbox-content {
     color: #57534e;
 }
 
-.liquid-also-hint:empty {
+.liquid-also-hint:empty,
+.liquid-animal-notice:empty {
     display: none;
+}
+
+.liquid-animal-notice {
+    margin: 0.35rem 0 0;
+    font-size: 0.78rem;
+    line-height: 1.4;
+    color: #92400e;
 }
 
 .liquid-also-hint.is-error,
@@ -2096,6 +2104,10 @@ div.animal-type-options label.checkbox-card.small div.checkbox-content {
 [data-theme="dark"] .liquid-panel h4 small,
 [data-theme="dark"] .liquid-panel-help {
     color: #d6d3d1;
+}
+
+[data-theme="dark"] .liquid-animal-notice {
+    color: #fcd34d;
 }
 
 [data-theme="dark"] .liquid-also-hint.is-error,

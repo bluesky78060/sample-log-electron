@@ -202,39 +202,47 @@ test.describe('액비도 함께 접수 (SAMPL-1-216)', () => {
         expect(await stored(page)).toHaveLength(0);
     });
 
-    test('닭·오리 등은 액비로 받을 수 없다 — 체크가 꺼지고 막힌다', async ({ page }) => {
+    const poultry = (page) => page.locator('.animal-type-options label.checkbox-card').filter({ hasText: '닭·오리' });
+    const NOTICE = '액비처방용 축종';
+
+    test('닭·오리 등도 함께 접수된다 — 흙토람 액비처방용 축종이 아니라는 안내만 뜨고 막지 않는다', async ({ page }) => {
         await open(page);
         await fillFarm(page, { animal: '소' });
         await page.check('#liquidAlso');
-        await page.locator('.animal-type-options label.checkbox-card').filter({ hasText: '닭·오리' }).click();
-        await expect(page.locator('#liquidAlso')).toBeDisabled();
-        await expect(page.locator('#liquidAlso')).not.toBeChecked();
-        await expect(page.locator('#liquidAlsoHint')).toContainText('닭·오리');
+        await expect(page.locator('#liquidAnimalNotice')).toHaveText('');
+        await poultry(page).click();
+        await expect(page.locator('#liquidAlso')).toBeEnabled();
+        await expect(page.locator('#liquidAlso')).toBeChecked();
+        await expect(page.locator('#liquidAnimalNotice')).toContainText(NOTICE);
+        await expect(page.locator('#liquidAnimalNotice')).toContainText('접수는 그대로 되며');
         await page.click('#navSubmitBtn');
+        await expect(page.locator('#registrationResultModal')).toBeVisible();
         const rows = await stored(page);
-        expect(rows).toHaveLength(1); // 퇴비만 — 액비는 만들어지지 않았다
-        expect(rows[0].sampleType).toBe('가축분퇴비');
+        expect(rows.map(r => r.sampleType).sort()).toEqual(['가축분뇨발효액', '가축분퇴비']);
+        expect(rows.every(r => r.animalType === '닭·오리 등')).toBe(true);
     });
 
-    test('화면 막이를 우회해도 저장 단계에서 가금류 액비는 막힌다 — 한 건도 저장되지 않는다', async ({ page }) => {
+    test('단건 액비 접수도 닭·오리 등을 막지 않는다 — 안내만', async ({ page }) => {
         await open(page);
         await fillFarm(page, { animal: '닭·오리' });
-        await page.evaluate(() => {
-            const c = /** @type {HTMLInputElement} */ (document.getElementById('liquidAlso'));
-            c.disabled = false; c.checked = true;
-        });
+        await page.locator('label.checkbox-card').filter({ hasText: '가축분뇨발효액' }).first().click();
+        await expect(page.locator('#liquidAnimalNotice')).toContainText(NOTICE);
         await page.click('#navSubmitBtn');
-        await expect(page.locator('[class*="toast"]').filter({ hasText: '닭·오리' }).first()).toBeVisible();
-        expect(await stored(page)).toHaveLength(0);
+        await expect(page.locator('#registrationResultModal')).toBeVisible();
+        const rows = await stored(page);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].sampleType).toBe('가축분뇨발효액');
     });
 
-    test('「기타」에 오리를 직접 적어도 액비로 받을 수 없다', async ({ page }) => {
+    test('「기타」에 오리를 직접 적어도 같은 안내가 뜨고, 염소는 뜨지 않는다', async ({ page }) => {
         await open(page);
         await fillFarm(page, { animal: '기타' });
+        await page.check('#liquidAlso');
         await page.fill('#animalTypeOther', '오리');
-        await expect(page.locator('#liquidAlso')).toBeDisabled();
-        await page.fill('#animalTypeOther', '염소');
         await expect(page.locator('#liquidAlso')).toBeEnabled();
+        await expect(page.locator('#liquidAnimalNotice')).toContainText(NOTICE);
+        await page.fill('#animalTypeOther', '염소');
+        await expect(page.locator('#liquidAnimalNotice')).toHaveText('');
     });
 
     test('시료종류가 가축분뇨발효액이면 체크를 쓸 수 없다', async ({ page }) => {
@@ -264,6 +272,38 @@ test.describe('액비도 함께 접수 (SAMPL-1-216)', () => {
         await expect(page.locator('#farmName')).toHaveValue('합성축산');
         await expect(page.locator('#liquidAlso')).toBeChecked();
         await expect(page.locator('#receptionNumber')).toHaveValue('1');
+    });
+
+    test('다른 창이 겹치지 않는 번호를 저장해 두었으면 함께 접수해도 그 접수가 사라지지 않는다', async ({ page }) => {
+        await open(page);
+        await fillFarm(page);
+        await page.check('#liquidAlso');
+        // 다른 창이 8번을 저장했다 — 이 창은 아직 모른다
+        await page.evaluate(({ k, rec }) => localStorage.setItem(k, JSON.stringify([rec])), { k: STORAGE_KEY, rec: seedLog(8) });
+        await page.click('#navSubmitBtn');
+        await expect(page.locator('#registrationResultModal')).toBeVisible();
+        const nums = (await stored(page)).map(r => r.receptionNumber).sort();
+        expect(nums).toEqual(['1', '2', '8']);
+        expect((await page.evaluate(() => window.compostManager.sampleLogs.map(l => l.receptionNumber))).sort()).toEqual(['1', '2', '8']);
+        await expect(page.locator('[class*="toast"]').filter({ hasText: '다른 창에서 저장된 접수 1건' }).first()).toBeVisible();
+    });
+
+    test('후보 선택을 기다리는 동안 다른 창이 겹치지 않는 번호를 저장해도 사라지지 않는다', async ({ page }) => {
+        await open(page);
+        await fillFarm(page);
+        await page.check('#liquidAlso');
+        await page.evaluate(({ k, rec }) => {
+            const m = window.compostManager;
+            const orig = m.linkFarmerRecordsInteractive.bind(m);
+            m.linkFarmerRecordsInteractive = async (...args) => {
+                const prepared = await orig(...args);
+                localStorage.setItem(k, JSON.stringify([rec]));
+                return prepared;
+            };
+        }, { k: STORAGE_KEY, rec: seedLog(8) });
+        await page.click('#navSubmitBtn');
+        await expect(page.locator('#registrationResultModal')).toBeVisible();
+        expect((await stored(page)).map(r => r.receptionNumber).sort()).toEqual(['1', '2', '8']);
     });
 
     test('다른 창이 먼저 저장한 번호(localStorage)와 겹치면 이 창의 메모리에 없어도 막는다', async ({ page }) => {
@@ -363,24 +403,24 @@ test.describe('액비도 함께 접수 (SAMPL-1-216)', () => {
         await expect(page.locator('#liquidProductionDate')).not.toHaveClass(/date-field-invalid/);
     });
 
-    test('축종을 잘못 눌렀다 되돌리면 켜 두었던 체크가 돌아온다', async ({ page }) => {
+    test('시료종류를 잘못 눌렀다 되돌리면 켜 두었던 체크가 돌아온다', async ({ page }) => {
         await open(page);
         await fillFarm(page, { animal: '돼지' });
         await page.check('#liquidAlso');
-        const animal = (t) => page.locator('.animal-type-options label.checkbox-card').filter({ hasText: t });
-        await animal('닭·오리').click();
+        const type = (t) => page.locator('label.checkbox-card').filter({ hasText: t }).first();
+        await type('가축분뇨발효액').click();
         await expect(page.locator('#liquidAlso')).not.toBeChecked();
         await expect(page.locator('#liquidAlsoHint')).toHaveClass(/is-error/);
-        await animal('돼지').click();
+        await type('가축분퇴비').click();
         await expect(page.locator('#liquidAlso')).toBeChecked();
         await expect(page.locator('#liquidPanel')).toBeVisible();
     });
 
-    test('체크를 쓰지 않은 닭·오리 퇴비 접수에는 오류색 안내가 뜨지 않는다', async ({ page }) => {
+    test('액비를 받지 않는 퇴비 접수에는 닭·오리여도 액비 안내가 뜨지 않는다', async ({ page }) => {
         await open(page);
-        await page.locator('.animal-type-options label.checkbox-card').filter({ hasText: '닭·오리' }).click();
-        await expect(page.locator('#liquidAlsoHint')).toContainText('닭·오리');
-        await expect(page.locator('#liquidAlsoHint')).not.toHaveClass(/is-error/);
+        await poultry(page).click();
+        await expect(page.locator('#liquidAnimalNotice')).toHaveText('');
+        await expect(page.locator('#liquidAlsoHint')).toHaveText('');
     });
 
     test('켜 둔 채 수정에 들어갔다 취소하면 체크·액비 칸이 처음 상태로 돌아간다', async ({ page }) => {
@@ -444,6 +484,8 @@ test.describe('액비도 함께 접수 (SAMPL-1-216)', () => {
         await open(page, { theme: 'dark' });
         await fillFarm(page);
         await page.check('#liquidAlso');
+        await page.locator('.animal-type-options label.checkbox-card').filter({ hasText: '닭·오리' }).click(); // 축종 안내까지 그린다
+        await expect(page.locator('#liquidAnimalNotice')).not.toHaveText('');
         await page.fill('#liquidPurpose', '액비 용도');
         await page.fill('#receptionNumber', 'x'); // 오류 안내까지 그린다
         expect(await auditDark(page, { scopeSelector: '#liquidAlsoBox', includeLightSurface: true }).then(f => f.map(formatFinding))).toEqual([]);

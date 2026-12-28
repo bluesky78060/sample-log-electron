@@ -9,12 +9,12 @@ beforeAll(async () => {
     P = /** @type {any} */ (window).CompostLiquidPair
 })
 
-describe('liquidAnimalProblem — 액비로 받을 수 없는 축종', () => {
-    it.each(['소', '돼지', '기타', '염소', '흑염소', '말', '사슴', '토끼', '양', '', undefined])('%s 는 받는다', (a) => {
-        expect(P.liquidAnimalProblem(a)).toBe('')
+describe('liquidAnimalNotice — 흙토람 액비처방용 축종이 아닌 것(안내만, 막지 않는다)', () => {
+    it.each(['소', '돼지', '기타', '염소', '흑염소', '말', '사슴', '토끼', '양', '', undefined])('%s 는 안내하지 않는다', (a) => {
+        expect(P.liquidAnimalNotice(a)).toBe('')
     })
-    it.each(['닭·오리 등', '닭', '오리', '메추리', '칠면조', '가금류', '육계', '산란계', '거위', '타조', '오골계', '메추라기'])('%s 는 막는다', (a) => {
-        expect(P.liquidAnimalProblem(a)).toContain('닭·오리')
+    it.each(['닭·오리 등', '닭', '오리', '메추리', '칠면조', '가금류', '육계', '산란계', '거위', '타조', '오골계', '메추라기'])('%s 는 안내한다', (a) => {
+        expect(P.liquidAnimalNotice(a)).toContain('액비처방용 축종')
     })
 })
 
