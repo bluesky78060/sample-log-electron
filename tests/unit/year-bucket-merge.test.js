@@ -189,13 +189,11 @@ describe('assignLegacyIds — ID 없는 옛 접수', () => {
         const out = M.merge({ mine: [r('1'), r('2')], stored: [r('2')], base, unrelated: true, explicit: new Set(['1']) })
         expect(out.conflicts.map(c => c.kind)).toEqual(['deleted-by-other'])
     })
-    it('parseStored 는 같은 문자열에 같은 ID 를 붙인다(쓰지 못한 동안 이 창 안에서 같은 접수로 본다)', () => {
-        const text = JSON.stringify([{ farmName: '옛' }, r('2'), { farmName: '옛2' }])
-        const a = M.parseStoredFilled(text)
-        expect(a.filled).toBe(2)
-        expect(M.parseStored(text).map(l => l.id)).toEqual(a.logs.map(l => l.id))
-        expect(M.parseStored(JSON.stringify([{ farmName: '옛' }]))[0].id).not.toBe(a.logs[0].id) // 다른 문자열이면 새로
-        expect(M.parseStoredFilled(JSON.stringify([r('2')])).filled).toBe(0)
+    it('hasMissingIds — 저장소 문자열에 ID 없는 접수가 있는가', () => {
+        expect(M.hasMissingIds(JSON.stringify([{ farmName: '옛' }, r('2')]))).toBe(true)
+        expect(M.hasMissingIds(JSON.stringify([r('2'), r(0)]))).toBe(false)
+        expect(M.hasMissingIds(null)).toBe(false)
+        expect(M.hasMissingIds('{oops')).toBe(false)
     })
     it('merge: 기준에 없는 같은 ID 를 두 창이 각각 다른 내용으로 넣었으면 덮지 않고 충돌', () => {
         const base = M.snapshot([r('1')])

@@ -2771,7 +2771,8 @@ class SoilSampleManager extends window.BaseSampleManager {
 
         const snap = this.captureSaveSnapshot('new');
         const yearStorageKey = this.getStorageKey(this.selectedYear);
-        const localLogs = this.persistStoredIds(yearStorageKey) ?? []; // ID 없는 옛 접수는 ID 를 붙여 곧바로 쓴다
+        const localText = localStorage.getItem(yearStorageKey);
+        const localLogs = window.YearBucketMerge.parseStored(localText) ?? [];
 
         // ⚠️ **로컬만 보면 다른 자리의 접수를 놓친다** (SAMPL-1-167 = SAMPL-1-166 A안).
         //    담당자 데이터에서 다필지 접수 한 건 분량(328·329·330)이 통째로 두 번
@@ -2800,7 +2801,7 @@ class SoilSampleManager extends window.BaseSampleManager {
             //    목록에 겹쳐 보인다 — 이 화면은 저장소의 거울이어야 한다.
             this.sampleLogs = localLogs;
             // 기준은 메모리에 넣은 그 목록이다 — 클라우드를 기다린 뒤 다시 읽으면 그 사이 다른 창의 수정이 기준에 섞여 덮인다
-            this.markBucketSynced({ stored: localLogs });
+            this.markBucketSynced({ stored: localLogs, text: localText });
             this.filterAndRenderLogs();
 
             // ⚠️ 반면 **재부여 번호는 합친 풀로** 계산해야 한다. 로컬만 보고 고르면

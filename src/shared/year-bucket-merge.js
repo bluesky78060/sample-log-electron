@@ -77,9 +77,6 @@
         return id == null ? '' : String(id).trim();
     }
 
-    // 접수끼리 묶는 필드 — 그룹 수정·하위필지 묶음이 이 값으로 함께 열린다
-    const RELATION_FIELDS = ['groupId', 'sampleBundleId'];
-
     /** @returns {string} */
     function newId() {
         const c = /** @type {any} */ (globalThis).crypto;
@@ -88,96 +85,35 @@
     }
 
     /**
-     * ID 없는 접수에 무작위 ID 를 붙이고(제자리), 같은 ID(idKey)에 내용이 다른 접수가 겹치면 뒤의 것도 새로 붙인다 —
-     * 클라우드에선 문서 하나라 한쪽이 덮인다. 내용 해시로 정하지 않는다: 같은 백업을 들인 다른 PC 사본끼리 같은 문서가 된다.
-     * 같은 컴퓨터의 창들이 같은 ID 를 보는 것은 붙인 뒤 곧바로 저장하는 호출자가 맡는다.
-     * @param {Array<any>} logs @param {string[] | undefined} [reuse] 빈 자리 순서대로 다시 쓸 ID @returns {string[]} 붙인 ID
+     * ID 없는 접수에 무작위 ID 를 붙인다(제자리, 메모리에서만). 내용 해시로 정하지 않는다 —
+     * 같은 백업을 들인 다른 PC 사본끼리 같은 문서가 된다. 창끼리 맞추는 것은 저장 쪽(missingIds 기준)이 맡는다.
+     * @param {Array<any>} logs @returns {Array<any>}
      */
-    function fillIds(logs, reuse) {
-        /** @type {Map<string, string>} */ const first = new Map();
-        /** @type {Array<any>} */ const split = [];
-        for (const l of logs) {
-            if (!l || typeof l !== 'object') continue;
-            const id = idKey(l.id);
-            if (id === '') continue;
-            const c = content(l);
-            if (!first.has(id)) first.set(id, c);
-            else if (first.get(id) !== c) { delete l.id; split.push(l); }
-        }
-        /** @type {string[]} */ const given = [];
-        const next = () => {
-            const again = reuse?.[given.length];
-            const id = again && !first.has(again) ? again : newId();
-            first.set(id, '');
-            given.push(id);
-            return id;
-        };
-        for (const l of logs) {
-            if (!l || typeof l !== 'object' || idKey(l.id) !== '') continue;
-            l.id = next();
-        }
-        // 갈라낸 사본이 원본 묶음에 남으면 원본 그룹 수정에 끼어 서로의 값을 덮는다 — 사본끼리의 묶음은 유지한다
-        for (const field of RELATION_FIELDS) {
-            /** @type {Map<string, string>} */ const renamed = new Map();
-            for (const l of split) {
-                const v = l[field];
-                if (v == null || String(v).trim() === '') continue;
-                if (!renamed.has(String(v))) renamed.set(String(v), next());
-                l[field] = renamed.get(String(v));
-            }
-        }
-        return given;
-    }
-
-    /** @param {Array<any>} logs @returns {Array<any>} */
     function assignLegacyIds(logs) {
-        fillIds(logs);
+        for (const l of logs) if (l && typeof l === 'object' && idKey(l.id) === '') l.id = newId();
         return logs;
     }
 
-    /** 53비트 문자열 해시(cyrb53) — idCache 키. 대장 문자열을 통째로 들고 있지 않으려고 @param {string} str */
-    function hash53(str) {
-        let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
-        for (let i = 0; i < str.length; i++) {
-            const ch = str.charCodeAt(i);
-            h1 = Math.imul(h1 ^ ch, 2654435761);
-            h2 = Math.imul(h2 ^ ch, 1597334677);
+    /** 저장소 문자열에 ID 없는 접수가 있는가 @param {string | null} text */
+    function hasMissingIds(text) {
+        if (!text) return false;
+        try {
+            const v = JSON.parse(text);
+            return Array.isArray(v) && v.some(l => l && typeof l === 'object' && idKey(l.id) === '');
+        } catch {
+            return false;
         }
-        h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-        h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-        return `${str.length}:${(4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36)}`;
     }
 
-    // 저장소 문자열 → 그때 붙인 ID. 곧바로 쓰지 못했을 때(용량 초과) 같은 문자열을 다시 읽어도 같은 ID 를 붙여
-    // 다음 저장의 병합이 같은 접수로 본다
-    /** @type {Map<string, string[]>} */ const idCache = new Map();
-
-    /**
-     * @param {string | null} text @returns {{ logs: Array<any>, filled: number } | null}
-     *   못 읽으면 null. ID 없는 접수엔 ID 를 붙인다(fillIds) — filled: 붙인 수(0 이 아니면 호출자가 곧바로 써야 창끼리 같다)
-     */
-    function parseStoredFilled(text) {
+    /** @param {string | null} text @returns {Array<any> | null} 못 읽으면 null. ID 없는 접수엔 메모리에서 ID 를 붙인다 */
+    function parseStored(text) {
         if (text === null || text === undefined || text === '') return null;
-        let v;
         try {
-            v = JSON.parse(text);
+            const v = JSON.parse(text);
+            return Array.isArray(v) ? assignLegacyIds(v) : null;
         } catch {
             return null;
         }
-        if (!Array.isArray(v)) return null;
-        const key = hash53(text);
-        const given = fillIds(v, idCache.get(key));
-        if (given.length) {
-            idCache.delete(key);
-            idCache.set(key, given);
-            if (idCache.size > 4) idCache.delete(/** @type {string} */ (idCache.keys().next().value));
-        }
-        return { logs: v, filled: given.length };
-    }
-
-    /** @param {string | null} text @returns {Array<any> | null} */
-    function parseStored(text) {
-        return parseStoredFilled(text)?.logs ?? null;
     }
 
     /**
@@ -276,9 +212,7 @@
         return [...dup].sort((a, b) => a.localeCompare(b, 'ko', { numeric: true }));
     }
 
-    // _forgetIds: 시험용 — 창마다 따로인 idCache 를 한 페이지에서 흉내 낸다
-    const _forgetIds = () => idCache.clear();
-    const YearBucketMerge = { print, content, same, snapshot, idKey, parseStored, parseStoredFilled, assignLegacyIds, _forgetIds, merge, numberKey, overlappingNumbers };
+    const YearBucketMerge = { print, content, same, snapshot, idKey, parseStored, hasMissingIds, assignLegacyIds, merge, numberKey, overlappingNumbers };
     if (typeof window !== 'undefined') /** @type {any} */ (window).YearBucketMerge = YearBucketMerge;
     if (typeof module !== 'undefined' && module.exports) module.exports = YearBucketMerge;
 })();

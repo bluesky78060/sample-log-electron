@@ -838,34 +838,46 @@ function mergeJSONData(currentData, loadedData, deduplicateById) {
 }
 
 /**
- * 「추가」 가져오기 목록 (SAMPL-1-217). 같은 ID(YearBucketMerge.idKey — 클라우드 문서 경로 기준)가 이미 있으면
- * 내용까지 같을 때만 이미 있는 접수로 보고 건너뛴다. 내용이 다르면 conflicts 로 돌려 호출자가 묻는다 —
- * ID 만 보고 버리면 다른 접수를 잃고, 둘 다 두면 클라우드 문서 하나에 덮인다.
+ * 「추가」 가져오기 목록 (SAMPL-1-217). 같은 ID(YearBucketMerge.idKey — 클라우드 문서 경로 기준)가 이미 있으면 들이지 않는다:
+ * 내용까지 같으면 이미 있는 접수이고, 내용이 다르면 skipped 로 돌려 알린다 — 사본을 만들면 원본과 함께 열리거나
+ * 클라우드 문서 하나에 덮인다. ID 없는 접수는 같은 내용이 이미 있으면(건수만큼) 들이지 않는다 — 같은 백업을 다시 추가해도 늘지 않게.
  * @param {Array} currentData @param {Array} loadedData @param {boolean} deduplicateById
- * @returns {{ next: Array, added: Array, conflicts: Array }}
+ * @returns {{ next: Array, added: Array, skipped: Array }}
  */
 function planJSONAppend(currentData, loadedData, deduplicateById) {
     const M = window.YearBucketMerge;
     if (!M) {
         const next = mergeJSONData(currentData, loadedData, deduplicateById);
-        return { next, added: loadedData.filter(l => next.includes(l)), conflicts: [] };
+        return { next, added: loadedData.filter(l => next.includes(l)), skipped: [] };
     }
     const known = new Map();
-    for (const item of currentData) if (item && M.idKey(item.id)) known.set(M.idKey(item.id), item);
-    const added = [], conflicts = [];
+    const unnamed = new Map(); // 내용 → 아직 짝짓지 않은 기존 접수 수
+    for (const item of currentData) {
+        if (!item) continue;
+        const id = M.idKey(item.id);
+        if (id) known.set(id, item);
+        const c = M.content(item);
+        unnamed.set(c, (unnamed.get(c) || 0) + 1);
+    }
+    const added = [], skipped = [];
     for (const item of loadedData) {
         const id = item ? M.idKey(item.id) : '';
-        const prev = id === '' ? undefined : known.get(id);
-        if (prev === undefined) {
-            if (id !== '') known.set(id, item);
-            added.push(item);
-        } else if (M.content(prev) === M.content(item)) {
+        if (id === '') {
+            const c = M.content(item);
+            const left = unnamed.get(c) || 0;
+            if (left > 0) unnamed.set(c, left - 1);
+            else added.push(item);
             continue;
-        } else {
-            conflicts.push(item);
+        }
+        const prev = known.get(id);
+        if (prev === undefined) {
+            known.set(id, item);
+            added.push(item);
+        } else if (M.content(prev) !== M.content(item)) {
+            skipped.push(item);
         }
     }
-    return { next: deduplicateById ? [...added, ...currentData] : [...currentData, ...added], added, conflicts };
+    return { next: deduplicateById ? [...added, ...currentData] : [...currentData, ...added], added, skipped };
 }
 
 /**
@@ -875,18 +887,15 @@ function planJSONAppend(currentData, loadedData, deduplicateById) {
 function applyLoadedJSON(loadedData, options) {
     const { getData, setData, saveData, renderData, showToast, deduplicateById = false } = options;
     const currentData = getData();
-    let count = loadedData.length, kept = 0;
+    let count = loadedData.length;
+    /** @type {Array} */ let skipped = [];
     // 둘째 인자: 그중 파일에서 들인 접수 — 저장 병합이 「이 창이 넣은 것」으로 본다
     if (currentData.length > 0 && confirm(`${loadedData.length}건의 데이터를 불러옵니다. 기존 데이터에 추가하시겠습니까?\n\n(취소 선택 시 기존 데이터를 대체합니다)`)) {
         const plan = planJSONAppend(currentData, loadedData, deduplicateById);
-        if (plan.conflicts.length && !confirm(`지금 목록에 있는 접수와 ID 는 같은데 내용이 다른 접수가 ${plan.conflicts.length}건 있습니다.\n\n확인: 지금 목록의 접수를 그대로 두고 나머지만 추가\n취소: 불러오지 않음`)) {
-            if (showToast) showToast('불러오지 않았습니다.', 'info');
-            return;
-        }
         window.YearBucketMerge?.assignLegacyIds(plan.next); // ID 없는 접수 — 곧이어 저장한다
         setData(plan.next, plan.added);
         count = plan.added.length;
-        kept = plan.conflicts.length;
+        skipped = plan.skipped;
     } else {
         window.YearBucketMerge?.assignLegacyIds(loadedData);
         setData(loadedData, loadedData);
@@ -896,7 +905,11 @@ function applyLoadedJSON(loadedData, options) {
     // false 면 저장하지 못해 목록이 되돌려졌다 — 안내는 저장 쪽이 띄웠다
     if (saved === false || !showToast) return;
     showToast(`${count}건의 데이터를 불러왔습니다.`, 'success');
-    if (kept) showToast(`ID 가 같고 내용이 다른 ${kept}건은 지금 목록의 접수를 그대로 두었습니다.`, 'warning');
+    if (skipped.length) {
+        const nums = [...new Set(skipped.map(l => l?.receptionNumber).filter(n => n != null && n !== '').map(String))];
+        const which = nums.length ? `(접수번호 ${nums.slice(0, 10).join('·')}${nums.length > 10 ? ' 외' : ''})` : '';
+        showToast(`${skipped.length}건은 같은 접수가 이미 있고 내용이 달라 불러오지 않았습니다${which}.`, 'warning');
+    }
 }
 
 /**
