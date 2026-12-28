@@ -1916,3 +1916,15 @@ div.animal-type-options label.checkbox-card.small div.checkbox-content {
 .compost-navbar ~ .main-content .lot-address-autocomplete-list {
     z-index: 1050;
 }
+
+@media screen {
+/* 앰버 안내 글이 .5 투명도라 갈색 바탕에서 3.7:1 이었다. 앞 규칙이 !important 라 같은 선택자로 덮는다 */
+[data-theme="dark"] .compost-navbar ~ .main-content input[type="text"]::placeholder,
+[data-theme="dark"] .compost-navbar ~ .main-content input[type="number"]::placeholder,
+[data-theme="dark"] .compost-navbar ~ .main-content input[type="tel"]::placeholder,
+[data-theme="dark"] .compost-navbar ~ .main-content input[type="email"]::placeholder,
+[data-theme="dark"] .compost-navbar ~ .main-content textarea::placeholder,
+[data-theme="dark"] .moisture-input::placeholder {
+    color: rgba(252, 211, 77, 0.75) !important;
+}
+}

@@ -1,7 +1,7 @@
 // SAMPL-1-214: 다크 모드 대비 전수 감사 — 화면·상태별로 글자/배경 대비를 재서 JSON 으로 낸다.
 //
 //   npm run build
-//   node scripts/audit-dark-mode.js [--only soil,water] [--light] [--out /tmp/a.json] [--shots /tmp/shots] [--no-crawl] [--port 8913]
+//   node scripts/audit-dark-mode.js [--only soil,water] [--min 4.5] [--light] [--out /tmp/a.json] [--shots /tmp/shots] [--no-crawl] [--port 8913]
 //
 // 각 화면을 열어 기본 상태를 재고, 마우스 올림·선택·완료·묶음·포커스 같은 행 상태를 만든 뒤,
 // 화면의 모든 버튼을 하나씩 눌러(매번 새로 로드) 열리는 모달·드롭다운·달력·토스트를 잰다.
@@ -15,7 +15,7 @@ const fs = require('fs');
 const path = require('path');
 const { auditDark: auditDarkRaw } = require('../tests/e2e/helpers/dark-audit');
 /** 다크에서는 글자 대비 + 밝은 면(흰 칸)을 함께 낸다 */
-const auditDark = (page, o = {}) => auditDarkRaw(page, { includeLightSurface: THEME === 'dark', ...o });
+const auditDark = (page, o = {}) => auditDarkRaw(page, { includeLightSurface: THEME === 'dark', minRatio: MIN, ...o });
 
 const args = process.argv.slice(2);
 const argOf = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
@@ -25,6 +25,7 @@ const OUT = argOf('--out', '/tmp/dark-audit.json');
 const SHOTS = argOf('--shots', '');
 const THEME = args.includes('--light') ? 'light' : 'dark';
 const ONLY = argOf('--only', '');
+const MIN = Number(argOf('--min', '3')); // 일반 글자 기준 대비. 채운 버튼은 4.5 로 본다
 const CRAWL = !args.includes('--no-crawl');
 const OWN_SERVER = !args.includes('--no-server');
 
@@ -207,6 +208,9 @@ async function auditType(browser, t) {
             const mgr = window[name];
             mgr.sampleLogs = JSON.parse(localStorage.getItem(mgr.getStorageKey(mgr.selectedYear)) || '[]');
             if (typeof mgr.switchView === 'function') mgr.switchView('list');
+            // 기본 필터가 「미완료」라 완료 접수는 그려지지 않는다 — 전체로 바꿔야 완료 행 상태를 잴 수 있다
+            const sel = document.getElementById('completedFilter');
+            if (sel) { sel.value = ''; sel.dispatchEvent(new Event('change', { bubbles: true })); }
             mgr.filterAndRenderLogs();
         }, t.mgr);
         await page.waitForSelector('.data-table tbody tr', { timeout: 8000 }).catch(() => {});
@@ -228,8 +232,17 @@ async function auditType(browser, t) {
     if (nRows > 1) {
         await hover(0); await shot(page, `${tag}-list-hover`);
         record(tag, 'list: 행 마우스 올림', await auditDark(page));
-        await hover(1); await shot(page, `${tag}-list-hover-done`);
-        record(tag, 'list: 완료 행 마우스 올림', await auditDark(page));
+        // 완료 행은 클래스로 직접 찾는다(순서로 짐작하지 않는다). 중금속 목록은 완료 행에 클래스를 달지 않는다.
+        const doneRow = page.locator('.data-table tbody tr.row-completed').first();
+        if (await doneRow.count()) {
+            await page.mouse.move(5, 5); await page.waitForTimeout(150);
+            record(tag, 'list: 완료 행', await auditDark(page));
+            await doneRow.locator('td:visible').nth(3).hover(); await page.waitForTimeout(250);
+            await shot(page, `${tag}-list-hover-done`);
+            record(tag, 'list: 완료 행 마우스 올림', await auditDark(page));
+        } else {
+            console.log(`  [${tag}] 완료 행(.row-completed) 없음 — 완료 행 상태는 재지 않았다`);
+        }
         if (nRows > 4) {
             await hover(3); await shot(page, `${tag}-list-hover-bundle`);
             record(tag, 'list: 묶음 행 마우스 올림', await auditDark(page));

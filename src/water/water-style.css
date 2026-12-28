@@ -2100,3 +2100,17 @@ textarea:focus {
 [data-theme="dark"] .data-table .col-name {
     border-right-color: #164e63;
 }
+
+@media screen {
+/* 검사 항목 개수 글자(#94a3b8)가 4.0:1 이었다 (SAMPL-1-214) */
+[data-theme="dark"] .water-navbar ~ .main-content .test-item-count {
+    color: #cbd5e1;
+}
+
+/* 안내 글 #64748b 가 어두운 입력칸에서 3.2:1 이었다 */
+[data-theme="dark"] .sampling-location-item .sampling-location-input::placeholder,
+[data-theme="dark"] .sampling-crop-input::placeholder,
+[data-theme="dark"] .sampling-note-input::placeholder {
+    color: #94a3b8;
+}
+}

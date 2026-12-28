@@ -1375,3 +1375,11 @@
     background: var(--primary-light, #dbeafe);
     color: var(--primary, #2563eb);
 }
+
+@media screen {
+/* 드롭존 아이콘이 어두운 바탕에서 2.7:1이었다 (SAMPL-1-214) */
+[data-theme="dark"] .importer-dropzone-icon {
+    color: #a78bfa;
+    opacity: 1;
+}
+}

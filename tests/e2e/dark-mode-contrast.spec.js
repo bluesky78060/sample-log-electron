@@ -379,3 +379,222 @@ test.describe('다크 모드 — 릴리스·라벨·첫 화면 (SAMPL-1-214)', (
         await expectClean(page, '.footer', '푸터');
     });
 });
+
+// ── 채운 버튼·배지·토스트는 4.5:1 (SAMPL-1-214 후속) ─────────────────────────────
+// 흰 글자를 받치는 채움이 #22c55e·#7C9082·#0ea5e9 처럼 밝아 2.1~4.2 였다. 페이지 CSS 가 더 높은
+// 명시도로 색을 박아 공통 다크 규칙이 졌던 자리이므로, 규칙이 아니라 그려진 값으로 잰다.
+const FILL_MIN = 4.5;
+
+/** 정지 상태와 hover 상태가 둘 다 4.5 이상이고, hover 때 배경이 실제로 바뀌는지(반응 유지) */
+async function expectFillAndHover(page, selector, what, { hover = true } = {}) {
+    const loc = page.locator(selector).first();
+    expect(await loc.count(), `${what}: ${selector} 이(가) 없다`).toBeGreaterThan(0);
+    await page.mouse.move(2, 2);
+    await loc.scrollIntoViewIfNeeded();
+    const bg = (el) => { const cs = getComputedStyle(el); return `${cs.backgroundColor}|${cs.backgroundImage}`; };
+    const rest = await loc.evaluate(bg);
+    await expectClean(page, selector, `${what} (정지)`, { minRatio: FILL_MIN, includeLightSurface: false });
+    if (!hover) return;
+    await loc.hover();
+    await page.waitForTimeout(120);
+    const over = await loc.evaluate(bg);
+    expect(over, `${what}: hover 해도 배경이 안 바뀐다(반응 소실)`).not.toBe(rest);
+    await expectClean(page, selector, `${what} (hover)`, { minRatio: FILL_MIN, includeLightSurface: false });
+}
+
+test.describe('다크 모드 — 채운 버튼·배지 4.5:1 (SAMPL-1-214)', () => {
+    for (const t of TYPES) {
+        test(`${t.id}: 접수 등록 버튼·활성 탭`, async ({ page }) => {
+            await open(page, t.path);
+            await page.waitForFunction((m) => typeof window[m] !== 'undefined', t.mgr);
+            await expectFillAndHover(page, '#navSubmitBtn', '접수 등록');
+            await expectClean(page, '.nav-btn.active', '활성 탭', { minRatio: FILL_MIN });
+        });
+
+        test(`${t.id}: 목록의 라벨 인쇄 버튼`, async ({ page }) => {
+            await open(page, t.path);
+            await showList(page, t);
+            await expectFillAndHover(page, '.btn-label-print', '라벨 인쇄');
+        });
+    }
+
+    for (const t of TYPES.filter((x) => x.id !== 'heavy-metal')) {
+        // ✔ 기호만 있는 글자라 예전 감사 도구가 이모지로 보고 건너뛰었다
+        test(`${t.id}: 완료된 접수의 ✔ 버튼`, async ({ page }) => {
+            await open(page, t.path);
+            await showList(page, t);
+            await expectFillAndHover(page, '.btn-complete.completed', '완료 ✔ 버튼');
+        });
+    }
+
+    test('soil: 주소 검색·필지 추가·평/㎡ 선택·필지 삭제', async ({ page }) => {
+        await open(page, '/soil/');
+        await page.waitForFunction(() => typeof window['soilManager'] !== 'undefined');
+        await expectFillAndHover(page, '#searchAddressBtn', '주소 검색');
+        await expectFillAndHover(page, '#addParcelBtn', '필지 추가');
+        await expectFillAndHover(page, '.btn-remove-parcel', '필지 삭제');
+        await expectClean(page, '.unit-btn.active', '면적 단위', { minRatio: FILL_MIN });
+    });
+
+    test('water: 주소 검색·위치 개수 배지·분석 버튼', async ({ page }) => {
+        await open(page, '/water/');
+        await page.waitForFunction(() => typeof window['waterManager'] !== 'undefined');
+        await expectFillAndHover(page, '#searchAddressBtn', '주소 검색');
+        await expectClean(page, '#locationCountBadge', '위치 개수', { minRatio: FILL_MIN });
+        await expectFillAndHover(page, '#waterAnalysisBtn', '수질분석 버튼');
+    });
+
+    test('heavy-metal: 주소 검색·전체 선택·선택된 항목·분석 버튼', async ({ page }) => {
+        await open(page, '/heavy-metal/');
+        await page.waitForFunction(() => typeof window['heavyMetalManager'] !== 'undefined');
+        await expectFillAndHover(page, '#searchAddressBtn', '주소 검색');
+        await expectFillAndHover(page, '#selectAllItemsBtn', '전체 선택');
+        await page.locator('#selectAllItemsBtn').click();
+        await expectClean(page, '.analysis-item input:checked + .item-box', '선택된 항목', { minRatio: FILL_MIN });
+        await expectFillAndHover(page, '#heavyMetalAnalysisViewBtn', '분석 버튼');
+    });
+
+    test('compost·pesticide: 분석결과 버튼', async ({ page }) => {
+        await open(page, '/compost/');
+        await page.waitForFunction(() => typeof window['compostManager'] !== 'undefined');
+        await expectFillAndHover(page, '#compostAnalysisViewBtn', '검정결과 버튼');
+        const p2 = await page.context().newPage();
+        await open(p2, '/pesticide/');
+        await p2.waitForFunction(() => typeof window['pesticideManager'] !== 'undefined');
+        await expectFillAndHover(p2, '#pesticideAnalysisBtn', '잔류농약 분석 버튼');
+    });
+
+    for (const [t, btn] of [[TYPES[0], '#viewToggleBtn'], [TYPES[2], '#toggleColumnsBtn'], [TYPES[4], '#viewToggleBtn']]) {
+        test(`${t.id}: 「기본 보기」 토글(켜진 상태)`, async ({ page }) => {
+            await open(page, t.path);
+            await showList(page, t);
+            await page.locator(btn).click();
+            await expectFillAndHover(page, btn, '보기 토글');
+        });
+    }
+
+    for (const [path, mgr, hover] of [['/water-analysis/', 0, true], ['/compost-analysis/', 0, true], ['/heavy-metal-analysis/', 0, true], ['/pesticide-analysis/', 0, true], ['/heuktoram/', 0, true]]) {
+        test(`${path}: 내보내기 버튼·건수 배지`, async ({ page }) => {
+            // 흙토람은 접수 데이터가 있어야 내보내기가 켜진다
+            await open(page, path, { seed: { [`soilSampleLogs_${YEAR}`]: JSON.stringify(fakeLogs(6)) } });
+            await page.waitForSelector('#exportBtn');
+            // 흙토람 네비바는 1280px 에서 가로로 넘쳐 버튼이 화면 밖이라 hover 할 수 없다
+            await page.setViewportSize({ width: 1600, height: 900 });
+            await expectFillAndHover(page, '#exportBtn', '내보내기', { hover });
+            await expectClean(page, '#recordCount', '건수 배지', { minRatio: FILL_MIN });
+        });
+    }
+
+    for (const t of TYPES) {
+        // 앰버·보라 안내 글이 .5 투명도라 3.7:1 이었다 (색 규칙이 !important 라 같은 선택자로 덮어야 한다)
+        test(`${t.id}: 입력칸 안내 글(placeholder) 4.5:1`, async ({ page }) => {
+            await open(page, t.path);
+            await page.waitForFunction((m) => typeof window[m] !== 'undefined', t.mgr);
+            await page.waitForTimeout(400);
+            const found = await auditDark(page, { scopeSelector: '.main-content', minRatio: FILL_MIN });
+            expect(found.filter((f) => f.kind === 'placeholder').map(formatFinding), '안내 글').toEqual([]);
+        });
+    }
+
+    test('settings: 저장·점검·동기화 등 기본 버튼', async ({ page }) => {
+        await open(page, '/settings/');
+        for (const id of ['#saveOrgNameBtn', '#mrlApiKeySave', '#mrlSyncBtn', '#receptionAuditBtn', '#exportAllBtn']) {
+            await expectFillAndHover(page, id, id);
+        }
+    });
+
+    test('home·label-print·release: 동기화·라벨·닫기 버튼', async ({ page }) => {
+        await open(page, '/');
+        await expectFillAndHover(page, '#syncBtn', '동기화');
+        const lp = await page.context().newPage();
+        await open(lp, '/label-print/', { seed: { labelPrintData: JSON.stringify(fakeLogs(3)) } });
+        await lp.waitForSelector('#labelDataTable table');
+        await expectClean(lp, '.upload-cta', '파일 선택', { minRatio: FILL_MIN });
+        await expectFillAndHover(lp, '#btnGenerateLabels', '라벨 생성');
+        const rl = await page.context().newPage();
+        await open(rl, '/release/');
+        await expectFillAndHover(rl, '.close-btn', '닫기');
+        await expectClean(rl, '.header .subtitle', '부제', { minRatio: FILL_MIN });
+    });
+
+    // 토스트는 유형별로 색이 달랐다(퇴비 호박색·중금속 보라·물 파랑이 흰 글자 3.2~4.4)
+    for (const t of TYPES) {
+        test(`${t.id}: 토스트 4종`, async ({ page }) => {
+            await open(page, t.path);
+            await page.waitForFunction((m) => typeof window[m] !== 'undefined', t.mgr);
+            for (const kind of ['success', 'warning', 'error', 'info']) {
+                await page.evaluate((k) => window['showToast']('확인 메시지', k, 60000), kind);
+                await page.waitForSelector(`.toast.${kind}`);
+                await expectClean(page, `.toast.${kind}`, `토스트 ${kind}`, { minRatio: FILL_MIN, includeLightSurface: false });
+            }
+        });
+    }
+
+    test('soil: 흙토람 가져오기 창의 단계 번호·파일 선택·가져오기 버튼', async ({ page }) => {
+        const t = TYPES[0];
+        await open(page, t.path);
+        await showList(page, t);
+        await page.locator('#soilImportBtn').click();
+        await page.waitForSelector('.sri-stepnum', { state: 'attached' });
+        await expectClean(page, '.sri-stepnum', '단계 번호', { minRatio: FILL_MIN });
+        await expectClean(page, '.sri-dz-btn', '파일 선택', { minRatio: FILL_MIN });
+        // 비활성(opacity .5)은 대비 규정 밖이다 — 바탕색이 흰 글자를 받치는지만 본다
+        const ratio = await page.locator('.sri-btn-import').evaluate((el) => {
+            const m = getComputedStyle(el).backgroundImage.match(/rgb\((\d+), (\d+), (\d+)\)/g) || [];
+            const lin = (v) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+            return Math.min(...m.map((x) => { const [r, g, b] = x.match(/\d+/g).map(Number); return 1.05 / (0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b) + 0.05); }));
+        });
+        expect(ratio, '.sri-btn-import 바탕 대비').toBeGreaterThanOrEqual(4.5);
+    });
+});
+
+// ── 감사 도구 자체의 함정 (리뷰 지적) ───────────────────────────────────────────────
+test.describe('감사 도구 — 놓치면 안 되는 것', () => {
+    test('범위 선택자에 걸린 요소를 전부 잰다(둘째 요소 결함도 잡는다)', async ({ page }) => {
+        await open(page, '/compost/');
+        await page.waitForFunction(() => typeof window['compostManager'] !== 'undefined');
+        await page.evaluate(() => {
+            const box = document.createElement('div');
+            box.id = '__multi';
+            box.style.cssText = 'position:fixed;left:10px;top:10px;z-index:99999;background:#1C1917;padding:8px';
+            box.innerHTML = '<p class="__m" style="color:#E7E5E4;margin:0">정상</p><p class="__m" style="color:#2a2523;margin:0">둘째는 안 보인다</p>';
+            document.body.appendChild(box);
+        });
+        const found = await auditDark(page, { scopeSelector: '.__m' });
+        expect(found.map((f) => f.text)).toEqual(['둘째는 안 보인다']);
+    });
+
+    test('입력칸 자체를 범위로 잡아도 글자·바탕을 잰다', async ({ page }) => {
+        await open(page, '/settings/');
+        await page.evaluate(() => {
+            const el = /** @type {HTMLInputElement} */ (document.getElementById('mrlApiKey'));
+            el.value = 'abcdef';
+            el.style.setProperty('color', getComputedStyle(el).backgroundColor, 'important');
+        });
+        const text = await auditDark(page, { scopeSelector: '#mrlApiKey' });
+        expect(text.some((f) => f.kind === 'input-value'), '글자색=배경색인데 통과').toBe(true);
+        await page.evaluate(() => {
+            const el = /** @type {HTMLInputElement} */ (document.getElementById('mrlApiKey'));
+            el.style.setProperty('background', '#ffffff', 'important');
+            el.style.setProperty('color', '#111111', 'important');
+            el.style.setProperty('min-width', '200px');
+            el.style.setProperty('min-height', '40px');
+        });
+        const surf = await auditDark(page, { scopeSelector: '#mrlApiKey', includeLightSurface: true });
+        expect(surf.some((f) => f.kind === 'light-surface'), '흰 입력칸인데 통과').toBe(true);
+    });
+
+    // ✔ ✖ ⚠ 는 글자꼴 기호라 color 를 따른다 — 이모지로 보고 건너뛰면 안 된다
+    test('✔ ✕ ⚠ 기호만 있는 글자도 잰다', async ({ page }) => {
+        await open(page, '/compost/');
+        await page.evaluate(() => {
+            const box = document.createElement('div');
+            box.id = '__glyph';
+            box.style.cssText = 'position:fixed;left:10px;top:10px;z-index:99999;background:#1C1917;padding:8px';
+            box.innerHTML = ['✔', '✓', '✕', '⚠'].map((g) => `<span style="color:#2a2523;font-size:20px">${g}</span>`).join('') + '<span style="color:#2a2523">✅</span>';
+            document.body.appendChild(box);
+        });
+        const found = await auditDark(page, { scopeSelector: '#__glyph' });
+        expect(found.map((f) => f.text).sort()).toEqual(['✓', '✔', '✕', '⚠'].sort());
+    });
+});

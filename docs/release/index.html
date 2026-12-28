@@ -536,6 +536,22 @@
         }
 
         @media screen {
+        [data-theme="dark"] .close-btn {
+            background: linear-gradient(135deg, #2563eb, #1d4ed8);
+        }
+
+        [data-theme="dark"] .close-btn:hover {
+            background: linear-gradient(135deg, #1d4ed8, #1e40af);
+        }
+
+        [data-theme="dark"] .header .subtitle {
+            color: #cbd5e1;
+        }
+
+        [data-theme="dark"] .container .version-card .badge-perf {
+            color: #c4b5fd;
+        }
+
         /* `.badge-improve`는 라이트 스타일이 없어 글자색이 기본 검정이었다 — 다크에서만 정한다 (SAMPL-1-214) */
         [data-theme="dark"] .badge-improve {
             background: rgba(52, 211, 153, 0.1);
@@ -551,7 +567,11 @@
         /* 날짜·「펼치기」가 어두운 카드 위에서 3 아래였다 */
         [data-theme="dark"] .container .version-card .version-date,
         [data-theme="dark"] .container .version-card .toggle-btn {
-            color: #94a3b8;
+            color: #cbd5e1;
+        }
+
+        [data-theme="dark"] .container .version-card .toggle-btn:hover {
+            color: #e2e8f0;
         }
         }
 

@@ -676,7 +676,7 @@
    뒤에 로드돼 이겼다. 아이콘이 #2D2D2D·#5A5A5A 그대로라 거의 안 보였다 (SAMPL-1-214) */
 [data-theme="dark"] .pesticide-navbar .util-btn,
 [data-theme="dark"] .pesticide-navbar .autosave-folder-btn {
-    color: rgba(255, 255, 255, 0.6);
+    color: rgba(255, 255, 255, 0.75);
 }
 
 [data-theme="dark"] .pesticide-navbar .util-btn:hover,
@@ -699,8 +699,13 @@
 
 [data-theme="dark"] .pesticide-navbar .nav-btn.active,
 [data-theme="dark"] .pesticide-navbar .action-btn-icon.submit {
-    background: #7C9082;
+    background: #5f7767;
     color: white;
+}
+
+/* 위 .action-btn-icon:hover(0,3,0)보다 뒤라 submit 의 hover 배경까지 덮이지 않게 따로 둔다 */
+[data-theme="dark"] .pesticide-navbar .action-btn-icon.submit:hover {
+    background: #56705f;
 }
 
 [data-theme="dark"] .pesticide-navbar .navbar-divider {
@@ -2264,5 +2269,16 @@
 [data-theme="dark"] .pesticide-navbar ~ .main-content .btn-edit:hover {
     background: rgba(139, 92, 246, 0.35);
     color: white;
+}
+}
+
+@media screen {
+/* 보라 안내 글이 .5 투명도라 3.7:1 이었다. 앞 규칙이 !important 라 같은 선택자로 덮는다 */
+[data-theme="dark"] .pesticide-navbar ~ .main-content input[type="text"]::placeholder,
+[data-theme="dark"] .pesticide-navbar ~ .main-content input[type="number"]::placeholder,
+[data-theme="dark"] .pesticide-navbar ~ .main-content input[type="tel"]::placeholder,
+[data-theme="dark"] .pesticide-navbar ~ .main-content input[type="email"]::placeholder,
+[data-theme="dark"] .pesticide-navbar ~ .main-content textarea::placeholder {
+    color: rgba(233, 213, 255, 0.75) !important;
 }
 }

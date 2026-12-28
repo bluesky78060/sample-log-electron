@@ -980,6 +980,10 @@
 @media screen{
 [data-theme="dark"] .sri-automap{background:rgba(34,197,94,.1);color:#86efac}
 [data-theme="dark"] .sri-automap:hover{background:#22c55e;color:#052e16}
+[data-theme="dark"] .sri-mt-sub,[data-theme="dark"] .sri-dz-sub{color:#A8A29E}
+[data-theme="dark"] .sri-stepnum{background:#15803d}
+[data-theme="dark"] .sri-dz-btn{background:linear-gradient(135deg,#2563eb,#1d4ed8)}
+[data-theme="dark"] .sri-btn-import{background:linear-gradient(135deg,#15803d,#166534)}
 }
 `;
         document.head.appendChild(style);

@@ -761,6 +761,23 @@
         /* 글자색 변수가 라이트 값 그대로여서 매핑 라벨(--text-strong)이 어두운 글자였다 (SAMPL-1-214).
            인쇄는 건드리지 않는다. */
         @media screen {
+        /* 흰 글자를 받치려면 #7C9082(3.4:1)보다 짙어야 한다 */
+        [data-theme="dark"] body .upload-cta,
+        [data-theme="dark"] body .btn.btn-pink,
+        [data-theme="dark"] body .label-grid-preview .label-cell.start {
+            background: #5f7767;
+            border-color: #5f7767;
+        }
+
+        [data-theme="dark"] body .btn.btn-pink:hover {
+            background: #56705f;
+        }
+
+        [data-theme="dark"] body .btn.btn-outline,
+        [data-theme="dark"] body .btn.btn-outline:hover {
+            color: #D6D3D1;
+        }
+
             [data-theme="dark"] {
                 --text-strong: #E7E5E4;
                 --text-body: #D6D3D1;

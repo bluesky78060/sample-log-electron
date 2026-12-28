@@ -424,6 +424,31 @@
         }
 
         @media screen {
+        /* 안내 글(#64748b)이 어두운 카드 위에서 3.2:1 이었다 */
+        [data-theme="dark"] .help-text,
+        [data-theme="dark"] #mrlCacheExpiry {
+            color: #A8A29E !important;
+        }
+
+        [data-theme="dark"] #currentAccessStatus {
+            color: #f87171 !important;
+        }
+
+        [data-theme="dark"] .toast.success { background: #15803d; border-color: #15803d; }
+        [data-theme="dark"] .toast.warning { background: #b45309; border-color: #b45309; }
+
+        /* 흰 글자를 받치려면 #7C9082(3.4:1)보다 짙어야 한다 */
+        [data-theme="dark"] .btn-primary,
+        [data-theme="dark"] .btn-success {
+            background: #5f7767;
+            color: #fff;
+        }
+
+        [data-theme="dark"] .btn-primary:hover,
+        [data-theme="dark"] .btn-success:hover {
+            background: #56705f;
+        }
+
         /* SAMPL-1-214: 위 패널 규칙에서 빠진 것들 — 모두 인라인 색이라 !important로만 덮인다 */
         [data-theme="dark"] #mrlCacheStatus,
         [data-theme="dark"] #receptionAuditResult > div {

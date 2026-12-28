@@ -19,11 +19,12 @@
  * @param {{ scopeSelector?: string, minRatio?: number }} [opts]
  */
 function auditInPage(opts) {
-    const scope = (opts && opts.scopeSelector) ? document.querySelector(opts.scopeSelector) : document.body;
+    // 범위 선택자에 걸리는 요소를 **전부** 잰다(첫 하나만 재면 둘째 배지·둘째 고정 칸의 결함이 통과한다)
+    const scopes = (opts && opts.scopeSelector) ? Array.from(document.querySelectorAll(opts.scopeSelector)) : [document.body];
     const minRatio = (opts && opts.minRatio) || 3;
     /** @type {any[]} */
     const findings = [];
-    if (!scope) return findings;
+    if (!scopes.length) return findings;
 
     // 전환·애니메이션 도중 값(반투명 페이드, 색이 바뀌는 중)을 재면 거짓 양성이 나온다.
     // 끝난 상태로 고정하고 잰다. 이 스타일은 감사 때만 들어가고 앱 코드에는 남지 않는다.
@@ -124,8 +125,10 @@ function auditInPage(opts) {
                     grad = /** @type {number[][]} */ (stops);
                     // 모든 정지점이 불투명이면 아래 층은 가려진다
                     if (grad.length && grad.every(s => s[3] >= 0.999)) opaque = true;
-                } else if (c[3] < 0.999 && node.tagName !== 'SELECT') {
-                    // 불투명 색 위의 url() 은 select 화살표 같은 장식으로 본다. 색이 없는 곳의 이미지만 「모름」.
+                } else if (c[3] < 0.999 && node.tagName !== 'SELECT'
+                    && !(cs.backgroundRepeat === 'no-repeat' && !/cover|contain|100%/.test(cs.backgroundSize))) {
+                    // 불투명 색 위의 url() 과 no-repeat 로 한 번만 박힌 작은 그림(화살표 아이콘)은 장식으로 본다.
+                    // 색이 없는 곳에 깔리거나 면을 덮는 이미지만 「모름」.
                     img = true;
                 }
             }
@@ -228,82 +231,85 @@ function auditInPage(opts) {
         }
     }
 
-    // 1) 글자 노드
-    const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
-    const seen = new Set();
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-        const t = (n.nodeValue || '').trim();
-        if (!t) continue;
-        const el = n.parentElement;
-        if (!el || seen.has(el)) continue;
-        if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'OPTION', 'TEXTAREA'].includes(el.tagName)) continue;
-        seen.add(el);
-        // 색 이모지는 글자색이 적용되지 않는다
-        if (/^[\s\p{Extended_Pictographic}\uFE0F]+$/u.test(t)) continue;
-        if (!isShown(el) || clippedAway(el)) continue;
-        const cs = getComputedStyle(el);
-        const fg = parseColor(cs.color);
-        if (!fg) continue;
-        // -webkit-text-fill-color 가 color 를 덮는다(그라디언트 글자 등)
-        const fill = parseColor(cs.webkitTextFillColor);
-        check(el, 'text', t, fill && fill[3] > 0 ? fill : fg, cs.color);
-    }
-    // 2) 입력칸의 값·placeholder
-    scope.querySelectorAll('input, textarea, select').forEach((el) => {
-        const inp = /** @type {HTMLInputElement} */ (el);
-        if (!isShown(el) || clippedAway(el)) return;
-        if (['checkbox', 'radio', 'hidden', 'file', 'range', 'color'].includes(inp.type)) return;
-        const cs = getComputedStyle(el);
-        const fg = parseColor(cs.color);
-        if (!fg) return;
-        let shown = '';
-        if (el.tagName === 'SELECT') {
-            const sel = /** @type {HTMLSelectElement} */ (el);
-            shown = sel.selectedOptions[0] ? (sel.selectedOptions[0].textContent || '').trim() : '';
-        } else {
-            shown = inp.value || '';
-        }
-        if (shown) check(el, 'input-value', shown, fg, cs.color);
-        if (inp.placeholder && !inp.value) {
-            const pc = parseColor(getComputedStyle(el, '::placeholder').color);
-            if (pc) check(el, 'placeholder', inp.placeholder, pc, getComputedStyle(el, '::placeholder').color);
-        }
-    });
-    // 3) 선택지(option) — 열린 목록 배경은 select 의 것이 아니라 option 의 것이다
-    scope.querySelectorAll('select').forEach((el) => {
-        if (!isShown(el) || clippedAway(el)) return;
-        Array.from(/** @type {HTMLSelectElement} */ (el).options).slice(0, 3).forEach((o) => {
-            const cs = getComputedStyle(o);
+    scopes.forEach((scope) => {
+        // 1) 글자 노드
+        const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+        const seen = new Set();
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+            const t = (n.nodeValue || '').trim();
+            if (!t) continue;
+            const el = n.parentElement;
+            if (!el || seen.has(el)) continue;
+            if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'OPTION', 'TEXTAREA'].includes(el.tagName)) continue;
+            seen.add(el);
+            // 색 이모지는 글자색이 적용되지 않는다. ✔ ✖ ⚠ ✓ ✕ 같은 글자꼴 기호는 color 를 따르므로 건너뛰면 안 된다
+            // (예전 정규식은 ✔·✖·⚠ 를 이모지로 보고 통째로 건너뛰었다). 건너뛰는 것은 색 이모지뿐이다:
+            // 이모지 표시가 기본인 것, VS16(FE0F)이 붙은 것, 글자꼴이 없어 이모지 폰트로 그려지는 astral 기호.
+            const COLOR_EMOJI = /\p{Emoji_Presentation}|\p{Emoji}\uFE0F|[\u{1F000}-\u{1FAFF}]|[\u200D\u20E3\uFE0F]/gu;
+            if (!t.replace(COLOR_EMOJI, '').trim()) continue;
+            if (!isShown(el) || clippedAway(el)) continue;
+            const cs = getComputedStyle(el);
             const fg = parseColor(cs.color);
-            const bg = parseColor(cs.backgroundColor);
-            if (!fg || !bg) return;
-            // option 배경이 투명이면 브라우저가 select 배경을 쓴다
-            const base = bg[3] > 0.99 ? bg : over(bg, backdropOf(el).colors[0]);
-            const r = ratio(over(fg, base), base);
-            if (r < minRatio) {
-                findings.push({ kind: 'option', el: describe(el), text: (o.textContent || '').trim().slice(0, 30),
-                    fg: cs.color, bg: cs.backgroundColor, ratio: Math.round(r * 100) / 100, size: parseFloat(cs.fontSize), weight: 400 });
+            if (!fg) continue;
+            // -webkit-text-fill-color 가 color 를 덮는다(그라디언트 글자 등)
+            const fill = parseColor(cs.webkitTextFillColor);
+            check(el, 'text', t, fill && fill[3] > 0 ? fill : fg, cs.color);
+        }
+        // 2) 입력칸의 값·placeholder
+        [scope, ...Array.from(scope.querySelectorAll('input, textarea, select'))].filter((e) => e.matches('input, textarea, select')).forEach((el) => {
+            const inp = /** @type {HTMLInputElement} */ (el);
+            if (!isShown(el) || clippedAway(el)) return;
+            if (['checkbox', 'radio', 'hidden', 'file', 'range', 'color'].includes(inp.type)) return;
+            const cs = getComputedStyle(el);
+            const fg = parseColor(cs.color);
+            if (!fg) return;
+            let shown = '';
+            if (el.tagName === 'SELECT') {
+                const sel = /** @type {HTMLSelectElement} */ (el);
+                shown = sel.selectedOptions[0] ? (sel.selectedOptions[0].textContent || '').trim() : '';
+            } else {
+                shown = inp.value || '';
+            }
+            if (shown) check(el, 'input-value', shown, fg, cs.color);
+            if (inp.placeholder && !inp.value) {
+                const pc = parseColor(getComputedStyle(el, '::placeholder').color);
+                if (pc) check(el, 'placeholder', inp.placeholder, pc, getComputedStyle(el, '::placeholder').color);
             }
         });
-    });
-    // 4) 흰 판 — 글자 대비가 통과해도 다크 화면에 흰 덩어리가 박힌 것은 따로 낸다(검토용)
-    // 범위 루트 자신도 본다 — `.modal-content`·`td.col-action` 같은 한 요소를 겨눠 쓸 때 그 바탕이 대상이다
-    [scope, ...Array.from(scope.querySelectorAll('*'))].forEach((el) => {
-        if (!isShown(el) || clippedAway(el)) return;
-        if (effectiveOpacity(el) < 0.05) return; // 호버 때만 뜨는 툴팁 등
-        const cs = getComputedStyle(el);
-        const c = parseColor(cs.backgroundColor);
-        if (!c || c[3] < 0.95) return;
-        const r = el.getBoundingClientRect();
-        if (r.width * r.height < 900) return;
-        if (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA') {
-            // 입력칸이 밝은 것은 흔한 설계 — 글자 대비만 본다
-            return;
-        }
-        if (lum(c) > 0.55) {
-            findings.push({ kind: 'light-surface', el: describe(el), text: '', fg: '', bg: cs.backgroundColor,
-                ratio: null, size: 0, weight: 0, rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)] });
-        }
+        // 3) 선택지(option) — 열린 목록 배경은 select 의 것이 아니라 option 의 것이다
+        [scope, ...Array.from(scope.querySelectorAll('select'))].filter((e) => e.tagName === 'SELECT').forEach((el) => {
+            if (!isShown(el) || clippedAway(el)) return;
+            Array.from(/** @type {HTMLSelectElement} */ (el).options).slice(0, 3).forEach((o) => {
+                const cs = getComputedStyle(o);
+                const fg = parseColor(cs.color);
+                const bg = parseColor(cs.backgroundColor);
+                if (!fg || !bg) return;
+                // option 배경이 투명이면 브라우저가 select 배경을 쓴다
+                const base = bg[3] > 0.99 ? bg : over(bg, backdropOf(el).colors[0]);
+                const r = ratio(over(fg, base), base);
+                if (r < minRatio) {
+                    findings.push({ kind: 'option', el: describe(el), text: (o.textContent || '').trim().slice(0, 30),
+                        fg: cs.color, bg: cs.backgroundColor, ratio: Math.round(r * 100) / 100, size: parseFloat(cs.fontSize), weight: 400 });
+                }
+            });
+        });
+        // 4) 흰 판 — 글자 대비가 통과해도 다크 화면에 흰 덩어리가 박힌 것은 따로 낸다(검토용)
+        // 범위 루트 자신도 본다 — `.modal-content`·`td.col-action` 같은 한 요소를 겨눠 쓸 때 그 바탕이 대상이다
+        [scope, ...Array.from(scope.querySelectorAll('*'))].forEach((el) => {
+            if (!isShown(el) || clippedAway(el)) return;
+            if (effectiveOpacity(el) < 0.05) return; // 호버 때만 뜨는 툴팁 등
+            const cs = getComputedStyle(el);
+            const c = parseColor(cs.backgroundColor);
+            if (!c || c[3] < 0.95) return;
+            const r = el.getBoundingClientRect();
+            if (r.width * r.height < 900) return;
+            // 뒤집힌 밝은 바탕이 설계인 곳: 호버 툴팁 라벨, 인쇄 미리보기 종이(출력색이라 바꾸지 않는다)
+            if (el.closest('.util-btn-label, .action-btn-label, .nav-btn-label, .label-preview, .label-sheet')) return;
+            if (lum(c) > 0.55) {
+                findings.push({ kind: 'light-surface', el: describe(el), text: '', fg: '', bg: cs.backgroundColor,
+                    ratio: null, size: 0, weight: 0, rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)] });
+            }
+        });
     });
     return findings;
 }
