@@ -306,6 +306,47 @@ test.describe('액비도 함께 접수 (SAMPL-1-216)', () => {
         expect((await stored(page)).map(r => r.receptionNumber).sort()).toEqual(['1', '2', '8']);
     });
 
+    test('이 창에서 지운 접수는 저장소 쓰기가 실패했어도 다음 함께 접수에서 되살아나지 않는다', async ({ page }) => {
+        await open(page, { seed: [seedLog(8)] });
+        // 지우기만 용량 초과로 실패 — 메모리에서는 사라지고 저장소에는 남는다
+        await page.evaluate(() => {
+            const orig = Storage.prototype.setItem;
+            Storage.prototype.setItem = function (k, v) {
+                if (String(k).startsWith('compostSampleLogs')) throw new DOMException('quota', 'QuotaExceededError');
+                return orig.call(this, k, v);
+            };
+            /** @type {any} */ (window).__restoreSetItem = () => { Storage.prototype.setItem = orig; };
+        });
+        await page.evaluate(() => window.compostManager.deleteSample('seed-8'));
+        expect((await stored(page)).map(r => r.receptionNumber)).toEqual(['8']);
+        expect(await page.evaluate(() => window.compostManager.sampleLogs.length)).toBe(0);
+        await page.evaluate(() => /** @type {any} */ (window).__restoreSetItem());
+
+        await fillFarm(page);
+        await page.check('#liquidAlso');
+        await page.fill('#receptionNumber', '1'); // 칸은 지우기 전 값(9)이 남아 있다
+        await page.click('#navSubmitBtn');
+        await expect(page.locator('#registrationResultModal')).toBeVisible();
+        expect((await stored(page)).map(r => r.receptionNumber).sort()).toEqual(['1', '2']);
+        await expect(page.locator('[class*="toast"]').filter({ hasText: '다른 창에서 저장된 접수' })).toHaveCount(0);
+    });
+
+    test('병합으로 접수번호가 겹치게 되면 레코드는 그대로 두고 번호를 알린다', async ({ page }) => {
+        await open(page, { seed: [seedLog(8)] });
+        await fillFarm(page);
+        await page.check('#liquidAlso');
+        // 다른 창이 같은 8번을 다른 ID 로 저장했다
+        await page.evaluate(({ k, recs }) => localStorage.setItem(k, JSON.stringify(recs)),
+            { k: STORAGE_KEY, recs: [seedLog(8), { ...seedLog(8), id: 'other-8', name: '다른창' }] });
+        await page.click('#navSubmitBtn');
+        await expect(page.locator('#registrationResultModal')).toBeVisible();
+        const rows = await stored(page);
+        expect(rows.map(r => r.id)).toEqual(expect.arrayContaining(['seed-8', 'other-8']));
+        expect(rows.filter(r => r.receptionNumber === '8')).toHaveLength(2);
+        expect(rows).toHaveLength(4);
+        await expect(page.locator('[class*="toast"]').filter({ hasText: '접수번호가 겹칩니다: 8번' }).first()).toBeVisible();
+    });
+
     test('다른 창이 먼저 저장한 번호(localStorage)와 겹치면 이 창의 메모리에 없어도 막는다', async ({ page }) => {
         await open(page);
         await fillFarm(page);

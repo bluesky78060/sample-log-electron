@@ -51,6 +51,8 @@ class CompostSampleManager extends window.BaseSampleManager {
         this.autoSaveFileHandle = null;
         this.pendingMailDateIds = [];
         this.liquid = null;
+        /** 연도 → 이 창이 한 번이라도 가졌던 접수 ID(불러왔거나 만들었거나 지운 것) */
+        this.knownIdsByYear = new Map();
 
         // Compost-specific DOM refs (set in cacheElements)
         this.dateInput = null;
@@ -237,8 +239,25 @@ class CompostSampleManager extends window.BaseSampleManager {
         try {
             return await super.loadYearData(year);
         } finally {
+            this.rememberKnownIds();
             this.updateLiquidAlso();
         }
+    }
+
+    rememberKnownIds() {
+        const year = String(this.selectedYear);
+        let ids = this.knownIdsByYear.get(year);
+        if (!ids) this.knownIdsByYear.set(year, ids = new Set());
+        for (const l of this.sampleLogs) if (l && l.id != null) ids.add(String(l.id));
+        return ids;
+    }
+
+    // 지운 접수는 메모리에서 먼저 사라지고 저장은 나중(실패할 수도) — 지우기 전에 알던 ID 를 계속 쥐고 있어야 한다.
+    // 쓰기가 성공한 뒤에만 더한다: 실패해 되돌린 접수를 알던 것으로 치면 다음 저장에서 영영 못 들인다
+    saveLogsLocal() {
+        const ok = super.saveLogsLocal();
+        if (ok) this.rememberKnownIds();
+        return ok;
     }
 
     // onBeforeSave: BaseSampleManager.saveLogs에서 listViewStale 설정하므로 별도 오버라이드 불필요
@@ -1361,18 +1380,23 @@ class CompostSampleManager extends window.BaseSampleManager {
                 ? { ok: false, reason: 'number-conflict', message: pair.conflictMessage(nowUsed, pair.nextFreePair(now, base)) }
                 : { ok: true };
         };
-        // 다른 창이 그 사이 저장한 접수(이 창의 메모리에 없는 것)는 보존해 합친다 — saveLogsLocal 이 연도 대장 전체를 덮어쓰므로
-        // 그냥 push 하면 그 접수가 지워진다. 번호 재검사(recheck)도 같은 합집합을 본다
-        let adopted = 0;
+        // 다른 창이 그 사이 저장한 접수는 보존해 합친다 — saveLogsLocal 이 연도 대장 전체를 덮어쓰므로 그냥 push 하면 지워진다.
+        // 이 창이 이미 알던 ID(불러왔거나 지운 것)는 다른 창의 새 접수가 아니므로 다시 들이지 않는다
+        let adopted = [];
+        let overlap = [];
         const saved = this.commitFarmerSave(prepared, snap, (records) => {
             linked = records;
+            const known = this.rememberKnownIds();
             const mine = new Set(this.sampleLogs.map(l => String(l.id)));
-            const others = this.readStoredLogs().filter(l => !mine.has(String(l.id)));
-            adopted = others.length;
-            this.sampleLogs.push(...others, ...records);
+            adopted = this.readStoredLogs().filter(l => !mine.has(String(l.id)) && !known.has(String(l.id)));
+            overlap = pair.overlappingNumbers(this.sampleLogs, adopted);
+            this.sampleLogs.push(...adopted, ...records);
         }, [], recheck);
         if (!saved) return;
-        if (adopted > 0) this.showToast(`다른 창에서 저장된 접수 ${adopted}건도 함께 반영했습니다.`, 'info');
+        if (adopted.length > 0) this.showToast(`다른 창에서 저장된 접수 ${adopted.length}건도 함께 반영했습니다.`, 'info');
+        if (overlap.length > 0) {
+            this.showToast(`다른 창에서 가져온 접수와 접수번호가 겹칩니다: ${overlap.join('·')}번. 목록에서 확인해 번호를 고쳐 주세요.`, 'warning');
+        }
 
         this.showToast(`퇴비·액비 2건이 등록되었습니다. (접수번호 ${base}, ${base + 1})`, 'success');
         this.showRegistrationPairResult(linked[0], linked[1]);
