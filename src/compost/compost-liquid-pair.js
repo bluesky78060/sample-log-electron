@@ -80,29 +80,6 @@
             + `(비어 있는 연속 번호: ${suggest}, ${suggest + 1})`;
     }
 
-    /** 접수번호 비교 키 — 012 와 12 는 같은 번호, 숫자가 아니면 공백만 뗀 문자열 */
-    function numberKey(log) {
-        const s = log ? String(log.receptionNumber ?? '').trim() : '';
-        return /^\d+$/.test(s) ? String(parseInt(s, 10)) : s;
-    }
-
-    /**
-     * 다른 창에서 들여온 접수(adopted) 중 이미 있는 접수(kept)나 서로와 번호가 겹치는 것의 번호.
-     * 레코드는 지우지 않고 알리기만 하려고 쓴다.
-     * @param {Array<{receptionNumber?: unknown}>} kept @param {Array<{receptionNumber?: unknown}>} adopted
-     * @returns {string[]}
-     */
-    function overlappingNumbers(kept, adopted) {
-        const seen = new Set((Array.isArray(kept) ? kept : []).map(numberKey).filter(Boolean));
-        const dup = new Set();
-        for (const l of Array.isArray(adopted) ? adopted : []) {
-            const k = numberKey(l);
-            if (!k) continue;
-            if (seen.has(k)) dup.add(k); else seen.add(k);
-        }
-        return [...dup].sort((a, b) => a.localeCompare(b, 'ko', { numeric: true }));
-    }
-
     /** 액비로 따로 쓸 수 있는 칸 — 나머지(농가·연락처·주소·면적·축종·통보방법·접수일자)는 퇴비 값을 그대로 쓴다 */
     const FOLLOW_FIELDS = ['productionDate', 'sampleCount', 'rawMaterials', 'purpose', 'note'];
 
@@ -129,9 +106,26 @@
         };
     }
 
+    /** 예전 화면·통계가 쓰던 표기 — 저장된 값은 그대로 두고 집계·표시에서만 지금 표기로 합친다 (SAMPL-1-217) */
+    const SAMPLE_TYPE_ALIASES = new Map([['가축분액비', LIQUID_TYPE]]);
+    const POULTRY_ALIASES = new Set(['닭/오리', '닭·오리', '닭', '오리']);
+
+    /** 시료종류 집계 키 @param {unknown} type @returns {string} 비었으면 '' */
+    function sampleTypeKey(type) {
+        const t = String(type ?? '').trim();
+        return SAMPLE_TYPE_ALIASES.get(t) || t;
+    }
+
+    /** 축종 집계 키 @param {unknown} type @returns {string} 비었으면 '' */
+    function animalTypeKey(type) {
+        const t = String(type ?? '').trim();
+        return POULTRY_ALIASES.has(t) ? POULTRY_LABEL : t;
+    }
+
     const CompostLiquidPair = {
-        COMPOST_TYPE, LIQUID_TYPE, FOLLOW_FIELDS,
-        liquidAnimalNotice, baseNumber, usedNumbers, nextFreePair, conflictMessage, overlappingNumbers, buildLiquidRecord,
+        COMPOST_TYPE, LIQUID_TYPE, POULTRY_LABEL, FOLLOW_FIELDS,
+        liquidAnimalNotice, baseNumber, usedNumbers, nextFreePair, conflictMessage, buildLiquidRecord,
+        sampleTypeKey, animalTypeKey,
     };
 
     if (typeof window !== 'undefined') {

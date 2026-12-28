@@ -843,7 +843,7 @@ function mergeJSONData(currentData, loadedData, deduplicateById) {
  * @param {HTMLInputElement} options.inputElement - 파일 input 요소
  * @param {Function} options.getData - 현재 데이터 getter
  * @param {Function} options.setData - 데이터 setter
- * @param {Function} options.saveData - 데이터 저장 함수
+ * @param {Function} options.saveData - 데이터 저장 함수 — false 를 돌려주면 저장 실패
  * @param {Function} options.renderData - 데이터 렌더링 함수
  * @param {Function} [options.showToast] - 토스트 메시지 함수
  * @param {boolean} [options.deduplicateById=false] - ID 기반 중복 제거 여부
@@ -869,9 +869,10 @@ function setupJSONLoadHandler(options) {
                 } else {
                     setData(loadedData);
                 }
-                saveData();
+                const saved = saveData();
                 renderData();
-                if (showToast) showToast(`${loadedData.length}건의 데이터를 불러왔습니다.`, 'success');
+                // false 면 저장하지 못해 목록이 되돌려졌다 — 안내는 저장 쪽이 띄웠다 (SAMPL-1-217)
+                if (saved !== false && showToast) showToast(`${loadedData.length}건의 데이터를 불러왔습니다.`, 'success');
             } else {
                 if (showToast) showToast('파일 형식이 올바르지 않습니다.', 'error');
             }
@@ -891,7 +892,7 @@ function setupJSONLoadHandler(options) {
  * @param {Object} options.FileAPI - 파일 API 인스턴스
  * @param {Function} options.getData - 현재 데이터 getter
  * @param {Function} options.setData - 데이터 setter
- * @param {Function} options.saveData - 데이터 저장 함수
+ * @param {Function} options.saveData - 데이터 저장 함수 — false 를 돌려주면 저장 실패
  * @param {Function} options.renderData - 데이터 렌더링 함수
  * @param {Function} [options.showToast] - 토스트 메시지 함수
  * @param {boolean} [options.deduplicateById=false] - ID 기반 중복 제거 여부
@@ -916,9 +917,10 @@ function setupElectronLoadHandler(options) {
                 } else {
                     setData(loadedData);
                 }
-                saveData();
+                const saved = saveData();
                 renderData();
-                if (showToast) showToast(`${loadedData.length}건의 데이터를 불러왔습니다.`, 'success');
+                // false 면 저장하지 못해 목록이 되돌려졌다 — 안내는 저장 쪽이 띄웠다 (SAMPL-1-217)
+                if (saved !== false && showToast) showToast(`${loadedData.length}건의 데이터를 불러왔습니다.`, 'success');
             } else {
                 if (showToast) showToast('파일 형식이 올바르지 않습니다.', 'error');
             }
