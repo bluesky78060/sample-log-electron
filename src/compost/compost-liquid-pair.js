@@ -16,7 +16,7 @@
     /** 액비로 받을 수 없는 축종 — 흙토람 양식 안내(「축종은 돼지, 소·젖소, 기타만」)와 액비 판정 기준(돼지만 구리·아연)이 닭·오리를 다루지 않는다 */
     const POULTRY_LABEL = '닭·오리 등';
     /** 「기타」로 직접 적어도 가금류이면 같은 이유로 막는다 — 흙토람 변환이 모르는 축종을 전부 「기타」로 보내서 */
-    const POULTRY_FREE_TEXT = /닭|오리|조류|메추리|칠면조|꿩/;
+    const POULTRY_FREE_TEXT = /닭|오리|조류|가금|육계|산란계|종계|토종계|거위|타조|메추리|칠면조|꿩/;
 
     /**
      * @param {unknown} animalType 저장될 축종(「기타」면 직접 입력한 글)
@@ -41,10 +41,14 @@
         return n >= 1 ? n : null;
     }
 
-    /** 레코드의 접수번호가 이 숫자와 같은가 — `012` 와 `12` 는 같은 번호로 본다 */
-    function sameNumber(receptionNumber, n) {
-        const s = String(receptionNumber ?? '').trim();
-        return /^\d+$/.test(s) && parseInt(s, 10) === n;
+    /** 정수 번호 집합 — 접수번호를 칠 때마다 대장 전체를 훑지 않게 한 번만 만든다 @param {Array<{receptionNumber?: unknown}>} logs */
+    function numberSet(logs) {
+        const set = new Set();
+        for (const l of Array.isArray(logs) ? logs : []) {
+            const s = l ? String(l.receptionNumber ?? '').trim() : '';
+            if (/^\d+$/.test(s)) set.add(parseInt(s, 10));
+        }
+        return set;
     }
 
     /**
@@ -54,8 +58,8 @@
      * @returns {number[]}
      */
     function usedNumbers(logs, base) {
-        const list = Array.isArray(logs) ? logs : [];
-        return [base, base + 1].filter(n => list.some(l => l && sameNumber(l.receptionNumber, n)));
+        const set = numberSet(logs);
+        return [base, base + 1].filter(n => set.has(n));
     }
 
     /**
@@ -63,8 +67,9 @@
      * @param {Array<{receptionNumber?: unknown}>} logs @param {number} base
      */
     function nextFreePair(logs, base) {
+        const set = numberSet(logs);
         let n = base;
-        while (usedNumbers(logs, n).length > 0 && n < base + 100000) n++;
+        while ((set.has(n) || set.has(n + 1)) && n < base + 100000) n++;
         return n;
     }
 

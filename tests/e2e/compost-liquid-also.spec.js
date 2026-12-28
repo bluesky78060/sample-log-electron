@@ -179,6 +179,7 @@ test.describe('액비도 함께 접수 (SAMPL-1-216)', () => {
         await page.fill('#receptionNumber', '12');
         await expect(page.locator('#liquidNumberNotice')).toContainText('12번은 이미 사용 중');
         await page.click('#navSubmitBtn');
+        await expect(page.locator('[class*="toast"]').filter({ hasText: '12번은 이미 사용 중' }).first()).toBeVisible();
         expect(await stored(page)).toHaveLength(2);
 
         // 비어 있는 연속 번호로 고치면 저장된다
@@ -197,6 +198,7 @@ test.describe('액비도 함께 접수 (SAMPL-1-216)', () => {
         await page.fill('#receptionNumber', '5-1');
         await expect(page.locator('#liquidNumberNotice')).toContainText('숫자');
         await page.click('#navSubmitBtn');
+        await expect(page.locator('[class*="toast"]').filter({ hasText: '숫자(예: 12)여야' }).first()).toBeVisible();
         expect(await stored(page)).toHaveLength(0);
     });
 
@@ -241,16 +243,89 @@ test.describe('액비도 함께 접수 (SAMPL-1-216)', () => {
         await expect(page.locator('#liquidAlso')).toBeDisabled();
     });
 
-    test('한 건만 저장되는 일은 없다 — 로컬 저장이 실패하면 두 건 다 저장되지 않는다', async ({ page }) => {
+    test('한 건만 저장되는 일은 없다 — 저장소 용량 초과로 쓰기가 실패하면 두 건 다 저장되지 않고 알린다', async ({ page }) => {
         await open(page);
         await fillFarm(page);
         await page.check('#liquidAlso');
-        await page.evaluate(() => { window.compostManager.saveLogsLocal = () => false; });
+        await page.evaluate(() => {
+            const orig = Storage.prototype.setItem;
+            Storage.prototype.setItem = function (k, v) {
+                if (String(k).startsWith('compostSampleLogs')) throw new DOMException('quota', 'QuotaExceededError');
+                return orig.call(this, k, v);
+            };
+        });
         await page.click('#navSubmitBtn');
-        await page.waitForTimeout(500);
+        await expect(page.locator('[class*="toast"]').filter({ hasText: '저장 공간이 부족' }).first()).toBeVisible();
         expect(await stored(page)).toHaveLength(0);
         expect(await page.evaluate(() => window.compostManager.sampleLogs.length)).toBe(0);
         await expect(page.locator('#registrationResultModal')).toBeHidden();
+    });
+
+    test('후보 선택을 기다리는 동안 N+1 을 다른 접수가 가져가면 쓰기 직전에 막는다', async ({ page }) => {
+        await open(page);
+        await fillFarm(page);
+        await page.check('#liquidAlso');
+        await page.evaluate(() => {
+            const m = window.compostManager;
+            const orig = m.linkFarmerRecordsInteractive.bind(m);
+            m.linkFarmerRecordsInteractive = async (...args) => {
+                const prepared = await orig(...args);
+                // 대기 중 다른 접수가 N+1(=2)을 가져갔다
+                m.sampleLogs.push({ id: 'racer', receptionNumber: '2', name: '끼어듦', sampleType: '가축분퇴비', animalType: '소' });
+                return prepared;
+            };
+        });
+        await page.click('#navSubmitBtn');
+        await expect(page.locator('[class*="toast"]').filter({ hasText: '2번은 이미 사용 중' }).first()).toBeVisible();
+        expect(await page.evaluate(() => window.compostManager.sampleLogs.map(l => l.id))).toEqual(['racer']);
+        expect(await stored(page)).toHaveLength(0);
+    });
+
+    test('생산일도 퇴비를 따라가고, 쓰다 만 날짜는 「퇴비와 같게」로 되돌아간다', async ({ page }) => {
+        await open(page);
+        await page.check('#liquidAlso');
+        await page.fill('#productionDate', '2026-05-01');
+        await expect(page.locator('#liquidProductionDate')).toHaveValue('2026-05-01');
+        await page.fill('#productionDate', '');
+        await page.fill('#liquidProductionDate', '2026');
+        await page.locator('[data-liquid-state="productionDate"] .liquid-follow-reset').click();
+        await expect(page.locator('#liquidProductionDate')).toHaveValue('');
+        await expect(page.locator('#liquidProductionDate')).not.toHaveClass(/date-field-invalid/);
+    });
+
+    test('축종을 잘못 눌렀다 되돌리면 켜 두었던 체크가 돌아온다', async ({ page }) => {
+        await open(page);
+        await fillFarm(page, { animal: '돼지' });
+        await page.check('#liquidAlso');
+        const animal = (t) => page.locator('.animal-type-options label.checkbox-card').filter({ hasText: t });
+        await animal('닭·오리').click();
+        await expect(page.locator('#liquidAlso')).not.toBeChecked();
+        await expect(page.locator('#liquidAlsoHint')).toHaveClass(/is-error/);
+        await animal('돼지').click();
+        await expect(page.locator('#liquidAlso')).toBeChecked();
+        await expect(page.locator('#liquidPanel')).toBeVisible();
+    });
+
+    test('체크를 쓰지 않은 닭·오리 퇴비 접수에는 오류색 안내가 뜨지 않는다', async ({ page }) => {
+        await open(page);
+        await page.locator('.animal-type-options label.checkbox-card').filter({ hasText: '닭·오리' }).click();
+        await expect(page.locator('#liquidAlsoHint')).toContainText('닭·오리');
+        await expect(page.locator('#liquidAlsoHint')).not.toHaveClass(/is-error/);
+    });
+
+    test('켜 둔 채 수정에 들어갔다 취소하면 체크·액비 칸이 처음 상태로 돌아간다', async ({ page }) => {
+        await open(page, { seed: [seedLog(3)] });
+        await page.check('#liquidAlso');
+        await page.fill('#liquidPurpose', '남으면 안 되는 값');
+        await page.evaluate(() => window.compostManager.editSample('seed-3'));
+        await expect(page.locator('#liquidAlsoBox')).toBeHidden();
+        await expect(page.locator('#liquidPanel')).toBeHidden();
+        await page.evaluate(() => window.compostManager.cancelEditMode());
+        await expect(page.locator('#liquidAlsoBox')).toBeVisible();
+        await expect(page.locator('#liquidAlso')).not.toBeChecked();
+        await expect(page.locator('#liquidPanel')).toBeHidden();
+        await page.check('#liquidAlso');
+        await expect(page.locator('#liquidPurpose')).toHaveValue('');
     });
 
     test('수정·삭제는 건별이다 — 수정 화면엔 체크가 없고, 한 건을 지워도 다른 건은 남는다', async ({ page }) => {
@@ -283,7 +358,7 @@ test.describe('액비도 함께 접수 (SAMPL-1-216)', () => {
         expect(rows[0].sampleType).toBe('가축분퇴비');
     });
 
-    test('groupId 는 목록·통계·엑셀 내보내기를 건드리지 않는다 — 두 건이 각각 한 행', async ({ page }) => {
+    test('groupId 가 있어도 목록에는 두 건이 각각 한 행으로 나온다', async ({ page }) => {
         await open(page);
         await fillFarm(page);
         await page.check('#liquidAlso');

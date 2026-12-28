@@ -13,7 +13,7 @@ describe('liquidAnimalProblem — 액비로 받을 수 없는 축종', () => {
     it.each(['소', '돼지', '기타', '염소', '', undefined])('%s 는 받는다', (a) => {
         expect(P.liquidAnimalProblem(a)).toBe('')
     })
-    it.each(['닭·오리 등', '닭', '오리', '메추리', '칠면조'])('%s 는 막는다', (a) => {
+    it.each(['닭·오리 등', '닭', '오리', '메추리', '칠면조', '가금류', '육계', '산란계', '거위', '타조'])('%s 는 막는다', (a) => {
         expect(P.liquidAnimalProblem(a)).toContain('닭·오리')
     })
 })
@@ -42,6 +42,15 @@ describe('usedNumbers — N·N+1 중 쓰인 번호', () => {
         expect(P.usedNumbers(logs, 9)).toEqual([])
     })
     it('배열이 아니면 빈 배열', () => expect(P.usedNumbers(undefined, 1)).toEqual([]))
+})
+
+describe('성능 — 큰 대장에서도 한 번 훑는다', () => {
+    it('1~5000번이 찬 대장에서 nextFreePair 가 즉시 끝난다', () => {
+        const logs = Array.from({ length: 5000 }, (_, i) => ({ receptionNumber: String(i + 1) }))
+        const t = performance.now()
+        expect(P.nextFreePair(logs, 1)).toBe(5001)
+        expect(performance.now() - t).toBeLessThan(200)
+    })
 })
 
 describe('nextFreePair — 비어 있는 연속 번호', () => {

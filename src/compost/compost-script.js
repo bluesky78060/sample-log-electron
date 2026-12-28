@@ -36,7 +36,7 @@ class CompostSampleManager extends window.BaseSampleManager {
 
         // Compost-specific state
         this.currentRegistrationData = null;
-        this.currentRegistrationPair = null;
+        this.currentRegistrationPair = null; // 「액비도 함께 접수」 결과의 액비 레코드 (SAMPL-1-216)
         this.listViewStale = true;
         this.currentSearchFilter = {
             dateFrom: '',
@@ -50,7 +50,6 @@ class CompostSampleManager extends window.BaseSampleManager {
         this.isFullView = false;
         this.autoSaveFileHandle = null;
         this.pendingMailDateIds = [];
-        this.currentRegistrationPair = null; // 「액비도 함께 접수」 결과의 액비 레코드 (SAMPL-1-216)
         this.liquid = null;
 
         // Compost-specific DOM refs (set in cacheElements)
@@ -206,6 +205,8 @@ class CompostSampleManager extends window.BaseSampleManager {
             this.filterAndRenderLogs();
             this.listViewStale = false;
         }
+        // 목록에서 지우거나 가져온 뒤 돌아오면 둘째 번호·중복 안내가 낡았을 수 있다 (SAMPL-1-216)
+        if (viewName === 'form') this.updateLiquidAlso();
     }
 
     // ========================================
@@ -1120,15 +1121,6 @@ class CompostSampleManager extends window.BaseSampleManager {
     //  액비의 시료수·생산일·검사용 자료·용도·비고는 퇴비 칸을 따라가다가, 사용자가 고친 칸만 따로 쓴다.
     // ========================================
 
-    /** 퇴비 칸 id → 액비 칸 data-liquid-follow 키 (CompostLiquidPair.FOLLOW_FIELDS 와 같은 다섯) */
-    static LIQUID_SOURCE_IDS = {
-        productionDate: 'productionDate',
-        sampleCount: 'sampleCount',
-        rawMaterials: 'rawMaterials',
-        purpose: 'purpose',
-        note: 'note'
-    };
-
     setupLiquidAlso() {
         const check = document.getElementById('liquidAlso');
         if (!check) return; // 구버전 화면과의 호환 — 요소가 없으면 기능 전체가 꺼진다
@@ -1141,9 +1133,10 @@ class CompostSampleManager extends window.BaseSampleManager {
             numberInput: document.getElementById('liquidReceptionNumber'),
             notice: document.getElementById('liquidNumberNotice'),
             dirty: new Set(),
+            autoOff: false, // 막힘 때문에 앱이 체크를 끈 상태 — 막힘이 풀리면 되켠다
             fields: pair.FOLLOW_FIELDS.map(key => ({
                 key,
-                src: document.getElementById(CompostSampleManager.LIQUID_SOURCE_IDS[key]),
+                src: document.getElementById(key), // 퇴비 칸 id 가 곧 따라가기 키다
                 dst: document.querySelector(`[data-liquid-follow="${key}"]`),
                 state: document.querySelector(`[data-liquid-state="${key}"]`)
             }))
@@ -1151,6 +1144,7 @@ class CompostSampleManager extends window.BaseSampleManager {
         const L = this.liquid;
 
         check.addEventListener('change', () => {
+            this.liquid.autoOff = false; // 사용자가 직접 바꿨다 — 막힘이 풀려도 되켜지 않는다
             this.syncLiquidFollow();
             this.updateLiquidAlso();
         });
@@ -1186,7 +1180,7 @@ class CompostSampleManager extends window.BaseSampleManager {
 
     /** 퇴비 값을 액비 칸에 복사 — DateField 가 type 을 바꾼 칸도 .value 로 같게 동작한다 */
     copyLiquidField(f) {
-        if (f.dst.value !== f.src.value) f.dst.value = f.src.value;
+        f.dst.value = f.src.value; // 같아 보여도 대입한다 — 쓰다 만 날짜는 .value 가 ''라 비교하면 되돌려지지 않는다
     }
 
     syncLiquidFollow() {
@@ -1239,7 +1233,16 @@ class CompostSampleManager extends window.BaseSampleManager {
         else blockedReason = pair.liquidAnimalProblem(this.currentAnimalType());
 
         L.box.classList.toggle('hidden', blockedReason === 'edit');
-        if (blockedReason) L.check.checked = false;
+        if (blockedReason === 'edit') {
+            L.check.checked = false;
+            L.autoOff = false;
+        } else if (blockedReason) {
+            if (L.check.checked) L.autoOff = true;
+            L.check.checked = false;
+        } else if (L.autoOff) {
+            L.check.checked = true; // 잘못 눌렀던 축종·시료종류를 되돌렸다 — 켜 두었던 체크를 돌려준다
+            L.autoOff = false;
+        }
         L.check.disabled = !!blockedReason;
 
         const on = L.check.checked;
@@ -1271,7 +1274,8 @@ class CompostSampleManager extends window.BaseSampleManager {
             }
         }
         L.hint.textContent = hint;
-        L.hint.classList.toggle('is-error', !!blockedReason && blockedReason !== 'edit');
+        // 빨간 안내는 켜 둔 체크가 꺼졌을 때만 — 평범한 퇴비 접수에는 오류처럼 보이지 않게
+        L.hint.classList.toggle('is-error', L.autoOff && !!blockedReason && blockedReason !== 'edit');
         this.syncLiquidFollow();
     }
 
@@ -1285,6 +1289,7 @@ class CompostSampleManager extends window.BaseSampleManager {
         if (!L) return;
         L.check.checked = false;
         L.dirty.clear();
+        L.autoOff = false;
         // reset 이벤트의 setTimeout(DateField)이 끝나기 전이라도 값이 틀리지 않게 직접 비운다
         L.fields.forEach(f => { f.dst.value = ''; });
         this.updateLiquidAlso();
