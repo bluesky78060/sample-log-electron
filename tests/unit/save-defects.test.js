@@ -351,7 +351,7 @@ describe('PR #76 리뷰 — 경계 사례', () => {
         const [next, imported] = setData.mock.calls[0]
         expect(next.map(l => l.receptionNumber)).toEqual(['5', '1'])
         expect(imported).toHaveLength(1) // 이미 있던 1 은 들이지 않았다
-        expect(imported[0].id).toMatch(/^legacy-/) // ID 없는 접수엔 창마다 같은 ID 를 붙여 넘긴다
+        expect(imported[0].id).toBeTruthy() // ID 없는 접수엔 ID 를 붙여 넘긴다(곧이어 저장한다)
     })
 
     it('뒤로 가기 캐시 복귀 뒤에도, 다른 창이 지운 접수가 든 백업 대체 가져오기는 충돌로 알린다', async () => {
@@ -368,18 +368,15 @@ describe('PR #76 리뷰 — 경계 사례', () => {
         expect(ids(stored())).toEqual(['2'])
     })
 
-    it('ID 없는 접수가 든 같은 파일을 두 창이 각각 들여 저장해도 한 건씩이다', async () => {
-        localStorage.setItem(KEY, '[]')
-        const file = () => [{ receptionNumber: '5', farmName: '파일' }]
+    it('두 창이 같은 ID 의 다른 판을 각각 들여 저장하면 뒤의 저장은 앞의 것을 덮지 않고 충돌로 알린다', async () => {
         const a = await openWindow()
         const b = await openWindow()
-        for (const w of [a, b]) {
-            const loaded = file()
-            window.YearBucketMerge.assignLegacyIds(loaded) // utils 의 불러오기 핸들러가 하는 일
-            w.applyImportedLogs(loaded, loaded)
-            expect(w.saveLogs()).toBe(true)
-        }
-        expect(stored().filter(l => l.farmName === '파일')).toHaveLength(1)
+        a.applyImportedLogs([...a.sampleLogs, rec('9', { farmName: '판 A' })], [rec('9')])
+        expect(a.saveLogs()).toBe(true)
+        b.applyImportedLogs([...b.sampleLogs, rec('9', { farmName: '판 B' })], [rec('9')])
+        expect(b.saveLogs()).toBe(false)
+        expect(b._saveFailure).toBe('conflict')
+        expect(stored().find(l => l.id === '9').farmName).toBe('판 A')
     })
 
     it('연도 전환 중이라 저장하지 못하면 메모리도 되돌린다(저장 안 된 접수가 목록에 남지 않는다)', async () => {
@@ -460,5 +457,255 @@ describe('메타데이터 차이 — 키 순서·syncedAt 만 다른 사본은 �
         const snap = a.captureSaveSnapshot('edit', [a.sampleLogs.find(l => l.id === '1')], '1')
         localStorage.setItem(KEY, JSON.stringify([rec('1', { farmName: '다른 창' }), rec('2')]))
         expect(a.validateSnapshot(snap).reason).toBe('stale-window')
+    })
+})
+
+describe('같은 ID·다른 내용 — 조용히 버리거나 한 문서에 덮지 않는다', () => {
+    /** 불러오기 핸들러로 파일을 들인다. confirms: 차례로 돌려줄 확인 답 */
+    async function importFile(m, loaded, { dedup, confirms = [true] }) {
+        const input = document.createElement('input')
+        const conf = window.confirm
+        const answers = [...confirms]
+        window.confirm = () => answers.shift() ?? false
+        const setData = vi.fn((data, imported) => m.applyImportedLogs(data, imported))
+        try {
+            window.SampleUtils.setupJSONLoadHandler({ inputElement: input, getData: () => m.sampleLogs, setData,
+                saveData: () => m.saveLogs(), renderData: () => {}, showToast: m.showToast, deduplicateById: dedup })
+            Object.defineProperty(input, 'files', { value: [{ text: async () => JSON.stringify(loaded) }] })
+            input.dispatchEvent(new Event('change'))
+            await vi.waitFor(() => expect(input.value).toBe(''))
+        } finally { window.confirm = conf }
+        return setData
+    }
+    const legacyLedger = () => [{ receptionNumber: '7', farmName: '같은농가' }]
+
+    for (const dedup of [true, false]) {
+        it(`독립된 두 대장의 ID 없는 같은 접수는 다른 ID 를 받는다 — B 에서 고친 것을 A 에 추가하면 둘 다 남는다 (중복 제거 ${dedup})`, async () => {
+            localStorage.setItem(KEY, JSON.stringify(legacyLedger()))
+            const a = await openWindow()
+            const b = window.YearBucketMerge.assignLegacyIds(legacyLedger()) // 다른 컴퓨터의 대장 B
+            expect(b[0].id).not.toBe(a.sampleLogs[0].id)
+            Object.assign(b[0], { receptionNumber: '8', farmName: '고친농가' })
+            await importFile(a, b, { dedup })
+            const s = stored()
+            expect(s.map(l => l.farmName).sort()).toEqual(['같은농가', '고친농가'])
+            expect(new Set(s.map(l => l.id)).size).toBe(2)
+            expect(s.find(l => l.farmName === '같은농가').id).toBe(a.sampleLogs.find(l => l.farmName === '같은농가').id)
+        })
+    }
+
+    it('같은 파일을 두 번 추가해도 늘지 않는다', async () => {
+        const a = await openWindow()
+        const file = [rec('9', { farmName: '파일' })]
+        await importFile(a, JSON.parse(JSON.stringify(file)), { dedup: false })
+        await importFile(a, JSON.parse(JSON.stringify(file)), { dedup: false })
+        expect(ids(stored()).sort()).toEqual(['1', '2', '9'])
+    })
+
+    it('클라우드 배치에 같은 ID 의 두 행을 넘기지 않는다', async () => {
+        localStorage.setItem(KEY, JSON.stringify([rec('5', { farmName: '같은농가' })]))
+        const batchSave = vi.fn(async () => true)
+        window.firestoreDb = { isEnabled: () => true, batchSave }
+        const a = await openWindow()
+        await importFile(a, [rec('5', { farmName: '고친농가' }), rec('6')], { dedup: false, confirms: [true, true] })
+        const docs = batchSave.mock.calls.at(-1)[2]
+        expect(docs.map(d => d.id).sort()).toEqual(['5', '6'])
+        expect(docs.find(d => d.id === '5').farmName).toBe('같은농가')
+    })
+
+    it('UUID 가 같은데 내용이 다르면 묻는다 — 취소하면 아무것도 바꾸지 않는다', async () => {
+        const a = await openWindow()
+        const setData = await importFile(a, [rec('1', { farmName: '파일의 1' }), rec('9')], { dedup: true, confirms: [true, false] })
+        expect(setData).not.toHaveBeenCalled()
+        expect(ids(stored())).toEqual(['1', '2'])
+        expect(stored()[0].farmName).toBe('농가1')
+        expect(a.toasts.some(([t, msg]) => t === 'info' && msg.includes('불러오지 않았습니다'))).toBe(true)
+    })
+
+    it('UUID 가 같은데 내용이 다른 것을 확인하면 지금 것을 두고 나머지만 추가하고, 몇 건을 뺐는지 알린다', async () => {
+        const a = await openWindow()
+        await importFile(a, [rec('1', { farmName: '파일의 1' }), rec('9')], { dedup: false, confirms: [true, true] })
+        expect(ids(stored()).sort()).toEqual(['1', '2', '9'])
+        expect(stored().find(l => l.id === '1').farmName).toBe('농가1')
+        expect(a.toasts.some(([t, msg]) => t === 'success' && msg.includes('1건'))).toBe(true)
+        expect(a.toasts.some(([, msg]) => msg.includes('내용이 다른 1건'))).toBe(true)
+    })
+
+    it('중복 제거를 하지 않는 시료도 내용까지 같은 접수는 한 번만 둔다', async () => {
+        const a = await openWindow()
+        const exported = JSON.parse(JSON.stringify(a.sampleLogs[0])) // 이 대장에서 내보낸 사본(읽기 마이그레이션 뒤)
+        await importFile(a, [{ ...exported, syncedAt: 5 }, rec('9')], { dedup: false })
+        expect(ids(stored()).sort()).toEqual(['1', '2', '9'])
+    })
+
+    it('클라우드 문서 경로처럼 앞뒤 공백을 뺀 ID 로 비교한다 — " 1" 은 1 과 같은 접수로 보고 묻는다', async () => {
+        const a = await openWindow()
+        const setData = await importFile(a, [rec(' 1', { farmName: '공백 ID' })], { dedup: false, confirms: [true, false] })
+        expect(setData).not.toHaveBeenCalled()
+        expect(ids(stored())).toEqual(['1', '2'])
+    })
+
+    it('ID 0 은 ID 없는 접수가 아니다 — 새 ID 로 바꾸지 않는다', () => {
+        const x = window.YearBucketMerge.assignLegacyIds([rec(0), { ...rec(0), id: '0', syncedAt: 1 }, { ...rec(0), id: ' 0', farmName: '다른 0' }])
+        expect(x.map(l => l.id).slice(0, 2)).toEqual([0, '0'])
+        expect(String(x[2].id).trim()).not.toBe('0')
+    })
+
+    it('겹친 ID 로 갈라낸 사본은 묶음(groupId·sampleBundleId)도 갈라내고, 함께 갈라낸 사본끼리는 같은 묶음이다', async () => {
+        const g = (id, extra) => rec(id, { groupId: 'g', sampleBundleId: 'b', ...extra })
+        localStorage.setItem(KEY, JSON.stringify([g('1'), g('2'), g('1', { farmName: '사본1' }), g('2', { farmName: '사본2' }), g('3', { groupId: 'h' })]))
+        const a = await openWindow()
+        const copies = a.sampleLogs.filter(l => String(l.farmName).startsWith('사본'))
+        expect(copies).toHaveLength(2)
+        expect(new Set(copies.map(l => l.groupId)).size).toBe(1)
+        expect(copies[0].groupId).not.toBe('g')
+        expect(copies[0].sampleBundleId).not.toBe('b')
+        expect(copies[0].sampleBundleId).toBe(copies[1].sampleBundleId)
+        expect(a.sampleLogs.filter(l => l.groupId === 'g').map(l => l.farmName)).toEqual(['농가1', '농가2'])
+        expect(a.sampleLogs.find(l => l.id === '3').groupId).toBe('h')
+        expect(stored().map(l => l.groupId)).toEqual(a.sampleLogs.map(l => l.groupId)) // 곧바로 썼다
+    })
+
+    it('ID 0 인 접수를 저장해도 새 ID 로 바꾸지 않는다 — 두 창이 같은 파일을 들여도 한 건', async () => {
+        localStorage.setItem(KEY, '[]')
+        const a = await openWindow()
+        const b = await openWindow()
+        for (const w of [a, b]) {
+            w.applyImportedLogs([rec(0)], [rec(0)])
+            expect(w.saveLogs()).toBe(true)
+        }
+        expect(stored().map(l => l.id)).toEqual([0])
+    })
+
+    it('이미 저장된 대장에 같은 ID·다른 내용이 둘 있으면 읽을 때 뒤의 것에 새 ID 를 주고 곧바로 쓴다(다른 창도 그 ID 를 읽는다)', async () => {
+        localStorage.setItem(KEY, JSON.stringify([rec('1'), rec('1', { farmName: '다른 1' }), rec('1', { syncedAt: 5 }), rec('2')]))
+        const a = await openWindow()
+        const x = a.sampleLogs.map(l => l.id)
+        expect(x[0]).toBe('1')
+        expect(x[1]).not.toBe('1')
+        expect(x[2]).toBe('1') // 꼬리표만 다른 사본은 같은 접수
+        expect(ids(stored())).toEqual(x)
+        const b = await openWindow()
+        expect(b.sampleLogs.map(l => l.id)).toEqual(x)
+    })
+})
+
+describe('ID 없는 옛 접수 — 읽는 자리에서 무작위 ID 를 붙여 곧바로 저장한다', () => {
+    const old = () => ({ receptionNumber: '1', farmName: '옛' })
+    /** 다음 n 번의 setItem 을 용량 초과로 실패시킨다 */
+    function failWrites(n) {
+        const set = localStorage.setItem
+        let left = n
+        localStorage.setItem = function (k, v) { if (left > 0) { left--; throw quota() } return set.call(this, k, v) }
+        return () => { localStorage.setItem = set }
+    }
+
+    beforeEach(() => {
+        window.YearBucketMerge._forgetIds()
+        localStorage.setItem(KEY, JSON.stringify([old(), rec('2')]))
+    })
+
+    it('먼저 연 창이 붙인 ID 가 저장되고, 둘째 창은 그 ID 를 읽는다', async () => {
+        const a = await openWindow()
+        expect(stored()[0].id).toBe(a.sampleLogs[0].id)
+        window.YearBucketMerge._forgetIds() // 다른 창은 이 창의 기억을 모른다
+        const b = await openWindow()
+        expect(b.sampleLogs[0].id).toBe(a.sampleLogs[0].id)
+    })
+
+    it('ID 를 쓰지 못한 창(용량 초과)도 다음 저장에서 그 접수를 한 건으로, 고친 내용 그대로 쓴다', async () => {
+        const restore = failWrites(1)
+        let a
+        try { a = await openWindow() } finally { restore() }
+        expect(stored()[0].id).toBeUndefined() // 아직 못 썼다
+        a.sampleLogs[0] = { ...a.sampleLogs[0], farmName: '옛(고침)' }
+        expect(a.saveLogs()).toBe(true)
+        const s = stored()
+        expect(s.filter(l => l.receptionNumber === '1')).toHaveLength(1)
+        expect(s[0]).toMatchObject({ id: a.sampleLogs[0].id, farmName: '옛(고침)' })
+    })
+
+    it('두 창 모두 ID 를 쓰지 못해 서로 다른 ID 를 붙였어도, 각자 저장한 뒤 그 접수는 한 건이다', async () => {
+        const restore = failWrites(2)
+        let a, b
+        try {
+            a = await openWindow()
+            window.YearBucketMerge._forgetIds()
+            b = await openWindow()
+            window.YearBucketMerge._forgetIds()
+        } finally { restore() }
+        expect(a.sampleLogs[0].id).not.toBe(b.sampleLogs[0].id)
+        b.sampleLogs.push(rec('8'))
+        expect(b.saveLogs()).toBe(true)
+        a.sampleLogs.push(rec('3'))
+        expect(a.saveLogs()).toBe(true)
+        const s = stored()
+        expect(s.filter(l => l.farmName === '옛')).toHaveLength(1)
+        expect(s.map(l => l.receptionNumber).sort()).toEqual(['1', '2', '3', '8'])
+    })
+
+    it('클라우드 모드로 읽을 때 — 올리는 로컬 전용 접수와 저장한 대장의 ID 가 같다', async () => {
+        const ts = { seconds: 1800000000, nanoseconds: 0 }
+        const batchSave = vi.fn(async () => true)
+        window.firebaseConfig = { isEnabled: () => true }
+        window.firestoreDb = { isEnabled: () => true, batchSave, delete: async () => true,
+            getAllWithMeta: async () => ({ documents: [{ ...rec('2'), syncedAt: ts }], fromCache: false }) }
+        let a
+        try { a = await openWindow() } finally { window.firebaseConfig = undefined; window.firestoreDb = undefined }
+        const up = batchSave.mock.calls.flatMap(c => c[2]).filter(d => d.farmName === '옛')
+        expect(up).toHaveLength(1)
+        expect(up[0].id).toBeTruthy()
+        expect(stored().find(l => l.farmName === '옛').id).toBe(up[0].id)
+        expect(a.sampleLogs.find(l => l.farmName === '옛').id).toBe(up[0].id)
+    })
+
+    it('두 창 모두 못 써서 갈라낸 사본의 ID·묶음이 창마다 달라도, 각자 저장한 뒤 사본은 한 건·한 묶음이고 두 창이 같은 값을 본다', async () => {
+        const g = (id, extra) => rec(id, { groupId: 'g', sampleBundleId: 'b', ...extra })
+        localStorage.setItem(KEY, JSON.stringify([g('1'), g('2'), g('1', { farmName: '사본1' }), g('2', { farmName: '사본2' })]))
+        const restore = failWrites(2)
+        let a, b
+        try {
+            a = await openWindow()
+            window.YearBucketMerge._forgetIds()
+            b = await openWindow()
+            window.YearBucketMerge._forgetIds()
+        } finally { restore() }
+        const copyGroup = (w) => w.sampleLogs.find(l => l.farmName === '사본1').groupId
+        expect(copyGroup(a)).not.toBe(copyGroup(b))
+        b.sampleLogs.push(rec('8'))
+        expect(b.saveLogs()).toBe(true)
+        a.sampleLogs.push(rec('3'))
+        expect(a.saveLogs()).toBe(true)
+        b.sampleLogs.push(rec('9'))
+        expect(b.saveLogs()).toBe(true)
+        const s = stored()
+        const copies = s.filter(l => String(l.farmName).startsWith('사본'))
+        expect(copies).toHaveLength(2)
+        expect(new Set(copies.map(l => l.groupId)).size).toBe(1)
+        expect(new Set(copies.map(l => l.sampleBundleId)).size).toBe(1)
+        expect(s.filter(l => l.groupId === 'g').map(l => l.farmName).sort()).toEqual(['농가1', '농가2'])
+        for (const w of [a, b]) expect(w.sampleLogs.filter(l => String(l.farmName).startsWith('사본')).map(l => [l.id, l.groupId]).sort())
+            .toEqual(copies.map(l => [l.id, l.groupId]).sort())
+    })
+
+    it('자동저장 복원 — 파일을 기다리는 사이 다른 창이 대장을 채웠으면 복원하지 않고 그 대장을 읽는다', async () => {
+        localStorage.setItem(KEY, '[]')
+        const a = await openWindow()
+        const b = await openWindow()
+        const file = () => [old(), { receptionNumber: '5', farmName: '파일' }]
+        expect(await b.restoreFromAutoSave(file())).toBe(true)
+        expect(await a.restoreFromAutoSave(file())).toBe(true)
+        expect(stored()).toHaveLength(2)
+        expect(ids(a.sampleLogs)).toEqual(ids(stored()))
+    })
+
+    it('자동저장 복원은 ID 를 붙여 곧바로 저장한다 — 저장하지 못하면 false, 목록도 비운다', async () => {
+        localStorage.setItem(KEY, '[]')
+        const a = await openWindow()
+        const restore = failWrites(1)
+        try { expect(await a.restoreFromAutoSave([old()])).toBe(false) } finally { restore() }
+        expect(a.sampleLogs).toEqual([])
+        expect(await a.restoreFromAutoSave([old()])).toBe(true)
+        expect(stored()[0].id).toBe(a.sampleLogs[0].id)
     })
 })

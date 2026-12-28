@@ -168,9 +168,11 @@ describe('merge', () => {
 })
 
 describe('assignLegacyIds — ID 없는 옛 접수', () => {
-    it('같은 목록이면 창마다 같은 ID', () => {
+    it('내용으로 정하지 않는다 — 같은 내용의 독립된 사본은 다른 ID(클라우드 같은 문서가 되지 않는다)', () => {
         const mk = () => [{ receptionNumber: '1', farmName: '옛' }, r('2')]
-        expect(M.assignLegacyIds(mk())[0].id).toBe(M.assignLegacyIds(mk())[0].id)
+        const id = M.assignLegacyIds(mk())[0].id
+        expect(id).toBeTruthy()
+        expect(M.assignLegacyIds(mk())[0].id).not.toBe(id)
     })
     it('내용이 같은 두 건은 서로 다른 ID(하나로 합치지 않는다)', () => {
         const out = M.assignLegacyIds([{ farmName: '옛' }, { farmName: '옛' }])
@@ -187,9 +189,27 @@ describe('assignLegacyIds — ID 없는 옛 접수', () => {
         const out = M.merge({ mine: [r('1'), r('2')], stored: [r('2')], base, unrelated: true, explicit: new Set(['1']) })
         expect(out.conflicts.map(c => c.kind)).toEqual(['deleted-by-other'])
     })
-    it('parseStored 도 같은 ID 를 붙인다', () => {
-        const text = JSON.stringify([{ farmName: '옛' }])
-        expect(M.parseStored(text)[0].id).toBe(M.assignLegacyIds(JSON.parse(text))[0].id)
+    it('parseStored 는 같은 문자열에 같은 ID 를 붙인다(쓰지 못한 동안 이 창 안에서 같은 접수로 본다)', () => {
+        const text = JSON.stringify([{ farmName: '옛' }, r('2'), { farmName: '옛2' }])
+        const a = M.parseStoredFilled(text)
+        expect(a.filled).toBe(2)
+        expect(M.parseStored(text).map(l => l.id)).toEqual(a.logs.map(l => l.id))
+        expect(M.parseStored(JSON.stringify([{ farmName: '옛' }]))[0].id).not.toBe(a.logs[0].id) // 다른 문자열이면 새로
+        expect(M.parseStoredFilled(JSON.stringify([r('2')])).filled).toBe(0)
+    })
+    it('merge: 기준에 없는 같은 ID 를 두 창이 각각 다른 내용으로 넣었으면 덮지 않고 충돌', () => {
+        const base = M.snapshot([r('1')])
+        const out = M.merge({ mine: [r('1'), r('9', { farmName: '이 창' })], stored: [r('1'), r('9', { farmName: '다른 창' })], base })
+        expect(out.conflicts.map(c => [c.id, c.kind])).toEqual([['9', 'both-changed']])
+        const same = M.merge({ mine: [r('1'), r('9', { syncedAt: 1 })], stored: [r('1'), r('9')], base })
+        expect(same.conflicts).toEqual([])
+    })
+    it('merge 는 클라우드 문서 경로처럼 앞뒤 공백을 뺀 ID 로 맞춘다', () => {
+        const base = M.snapshot([r('1')])
+        for (const [mineId, storedId] of [[' 9', '9'], ['9', ' 9']]) {
+            const out = M.merge({ mine: [r('1'), r(mineId, { farmName: '이 창' })], stored: [r('1'), r(storedId, { farmName: '다른 창' })], base })
+            expect(out.conflicts.map(c => c.id)).toEqual(['9'])
+        }
     })
 })
 

@@ -57,6 +57,7 @@ async function seedAndEdit(page, receptionNumber, groupId = 'g-1', others = []) 
         const all = [rec, ...extra];
         localStorage.setItem(mgr.getStorageKey(year), JSON.stringify(all));
         mgr.sampleLogs = all;
+        mgr.markBucketSynced({ year }); // 읽은 것과 같게 — 저장 병합 기준이 심은 대장을 안다 (SAMPL-1-217)
         // ⚠️ **앱의 실제 수정 열기 경로를 쓴다.** editingGroupIds만 손으로 세우면
         //    폼이 비어 있어 접수번호가 1로 읽히고(실측), 검사가 아니라 채번을
         //    시험하게 된다 — 무엇을 검증했는지 알 수 없어진다.
@@ -190,6 +191,7 @@ test.describe('그룹 수정의 접수번호 중복 검사 (SAMPL-1-168)', () =>
             };
             localStorage.setItem(mgr.getStorageKey(year), JSON.stringify([rec]));
             mgr.sampleLogs = [rec];
+            mgr.markBucketSynced({ year }); // 읽은 것과 같게 (SAMPL-1-217)
             mgr.populateFormForGroupEdit([rec]);
         });
 
@@ -251,6 +253,7 @@ test.describe('단일 수정의 접수번호 중복 검사 (SAMPL-1-168 · 독�
             const all = [rec, ...extra];
             localStorage.setItem(mgr.getStorageKey(year), JSON.stringify(all));
             mgr.sampleLogs = all;
+            mgr.markBucketSynced({ year }); // 읽은 것과 같게 (SAMPL-1-217)
             mgr.editSample('own-1');   // 앱의 실제 단일 수정 경로
         }, [receptionNumber, others]);
     }

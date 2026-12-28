@@ -838,6 +838,68 @@ function mergeJSONData(currentData, loadedData, deduplicateById) {
 }
 
 /**
+ * 「추가」 가져오기 목록 (SAMPL-1-217). 같은 ID(YearBucketMerge.idKey — 클라우드 문서 경로 기준)가 이미 있으면
+ * 내용까지 같을 때만 이미 있는 접수로 보고 건너뛴다. 내용이 다르면 conflicts 로 돌려 호출자가 묻는다 —
+ * ID 만 보고 버리면 다른 접수를 잃고, 둘 다 두면 클라우드 문서 하나에 덮인다.
+ * @param {Array} currentData @param {Array} loadedData @param {boolean} deduplicateById
+ * @returns {{ next: Array, added: Array, conflicts: Array }}
+ */
+function planJSONAppend(currentData, loadedData, deduplicateById) {
+    const M = window.YearBucketMerge;
+    if (!M) {
+        const next = mergeJSONData(currentData, loadedData, deduplicateById);
+        return { next, added: loadedData.filter(l => next.includes(l)), conflicts: [] };
+    }
+    const known = new Map();
+    for (const item of currentData) if (item && M.idKey(item.id)) known.set(M.idKey(item.id), item);
+    const added = [], conflicts = [];
+    for (const item of loadedData) {
+        const id = item ? M.idKey(item.id) : '';
+        const prev = id === '' ? undefined : known.get(id);
+        if (prev === undefined) {
+            if (id !== '') known.set(id, item);
+            added.push(item);
+        } else if (M.content(prev) === M.content(item)) {
+            continue;
+        } else {
+            conflicts.push(item);
+        }
+    }
+    return { next: deduplicateById ? [...added, ...currentData] : [...currentData, ...added], added, conflicts };
+}
+
+/**
+ * 파일에서 읽은 목록을 들이고 저장한다 — 두 불러오기 핸들러 공통
+ * @param {Array} loadedData @param {Object} options setupJSONLoadHandler 의 옵션
+ */
+function applyLoadedJSON(loadedData, options) {
+    const { getData, setData, saveData, renderData, showToast, deduplicateById = false } = options;
+    const currentData = getData();
+    let count = loadedData.length, kept = 0;
+    // 둘째 인자: 그중 파일에서 들인 접수 — 저장 병합이 「이 창이 넣은 것」으로 본다
+    if (currentData.length > 0 && confirm(`${loadedData.length}건의 데이터를 불러옵니다. 기존 데이터에 추가하시겠습니까?\n\n(취소 선택 시 기존 데이터를 대체합니다)`)) {
+        const plan = planJSONAppend(currentData, loadedData, deduplicateById);
+        if (plan.conflicts.length && !confirm(`지금 목록에 있는 접수와 ID 는 같은데 내용이 다른 접수가 ${plan.conflicts.length}건 있습니다.\n\n확인: 지금 목록의 접수를 그대로 두고 나머지만 추가\n취소: 불러오지 않음`)) {
+            if (showToast) showToast('불러오지 않았습니다.', 'info');
+            return;
+        }
+        window.YearBucketMerge?.assignLegacyIds(plan.next); // ID 없는 접수 — 곧이어 저장한다
+        setData(plan.next, plan.added);
+        count = plan.added.length;
+        kept = plan.conflicts.length;
+    } else {
+        window.YearBucketMerge?.assignLegacyIds(loadedData);
+        setData(loadedData, loadedData);
+    }
+    const saved = saveData();
+    renderData();
+    // false 면 저장하지 못해 목록이 되돌려졌다 — 안내는 저장 쪽이 띄웠다
+    if (saved === false || !showToast) return;
+    showToast(`${count}건의 데이터를 불러왔습니다.`, 'success');
+    if (kept) showToast(`ID 가 같고 내용이 다른 ${kept}건은 지금 목록의 접수를 그대로 두었습니다.`, 'warning');
+}
+
+/**
  * JSON 파일 불러오기 핸들러 설정 (파일 input 요소용)
  * @param {Object} options - 옵션
  * @param {HTMLInputElement} options.inputElement - 파일 input 요소
@@ -849,7 +911,7 @@ function mergeJSONData(currentData, loadedData, deduplicateById) {
  * @param {boolean} [options.deduplicateById=false] - ID 기반 중복 제거 여부
  */
 function setupJSONLoadHandler(options) {
-    const { inputElement, getData, setData, saveData, renderData, showToast, deduplicateById = false } = options;
+    const { inputElement, showToast } = options;
 
     if (!inputElement) return;
 
@@ -863,20 +925,7 @@ function setupJSONLoadHandler(options) {
             const loadedData = parsed.data || parsed;
 
             if (Array.isArray(loadedData)) {
-                const currentData = getData();
-                // 둘째 인자: 그중 파일에서 들인 접수 — 저장 병합이 「이 창이 넣은 것」으로 본다 (SAMPL-1-217)
-                if (currentData.length > 0 && confirm(`${loadedData.length}건의 데이터를 불러옵니다. 기존 데이터에 추가하시겠습니까?\n\n(취소 선택 시 기존 데이터를 대체합니다)`)) {
-                    const next = mergeJSONData(currentData, loadedData, deduplicateById);
-                    window.YearBucketMerge?.assignLegacyIds(next); // ID 없는 접수 — 두 창이 같은 파일을 들여도 같은 ID
-                    setData(next, loadedData.filter(l => next.includes(l)));
-                } else {
-                    window.YearBucketMerge?.assignLegacyIds(loadedData);
-                    setData(loadedData, loadedData);
-                }
-                const saved = saveData();
-                renderData();
-                // false 면 저장하지 못해 목록이 되돌려졌다 — 안내는 저장 쪽이 띄웠다 (SAMPL-1-217)
-                if (saved !== false && showToast) showToast(`${loadedData.length}건의 데이터를 불러왔습니다.`, 'success');
+                applyLoadedJSON(loadedData, options);
             } else {
                 if (showToast) showToast('파일 형식이 올바르지 않습니다.', 'error');
             }
@@ -902,7 +951,7 @@ function setupJSONLoadHandler(options) {
  * @param {boolean} [options.deduplicateById=false] - ID 기반 중복 제거 여부
  */
 function setupElectronLoadHandler(options) {
-    const { buttonElement, FileAPI, getData, setData, saveData, renderData, showToast, deduplicateById = false } = options;
+    const { buttonElement, FileAPI, showToast } = options;
 
     if (!buttonElement) return;
 
@@ -915,20 +964,7 @@ function setupElectronLoadHandler(options) {
             const loadedData = parsed.data || parsed;
 
             if (Array.isArray(loadedData)) {
-                const currentData = getData();
-                // 둘째 인자: 그중 파일에서 들인 접수 — 저장 병합이 「이 창이 넣은 것」으로 본다 (SAMPL-1-217)
-                if (currentData.length > 0 && confirm(`${loadedData.length}건의 데이터를 불러옵니다. 기존 데이터에 추가하시겠습니까?\n\n(취소 선택 시 기존 데이터를 대체합니다)`)) {
-                    const next = mergeJSONData(currentData, loadedData, deduplicateById);
-                    window.YearBucketMerge?.assignLegacyIds(next); // ID 없는 접수 — 두 창이 같은 파일을 들여도 같은 ID
-                    setData(next, loadedData.filter(l => next.includes(l)));
-                } else {
-                    window.YearBucketMerge?.assignLegacyIds(loadedData);
-                    setData(loadedData, loadedData);
-                }
-                const saved = saveData();
-                renderData();
-                // false 면 저장하지 못해 목록이 되돌려졌다 — 안내는 저장 쪽이 띄웠다 (SAMPL-1-217)
-                if (saved !== false && showToast) showToast(`${loadedData.length}건의 데이터를 불러왔습니다.`, 'success');
+                applyLoadedJSON(loadedData, options);
             } else {
                 if (showToast) showToast('파일 형식이 올바르지 않습니다.', 'error');
             }

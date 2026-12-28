@@ -295,12 +295,44 @@ class BaseSampleManager {
         const processed = this.onBeforeSave(this.sampleLogs);
         if (processed) this.sampleLogs = processed;
 
-        // ID 생성 (없는 경우)
+        // ID 생성 (없는 경우) — 0 도 ID 다(클라우드 문서 경로 기준 idKey)
         this.sampleLogs = this.sampleLogs.map(item => ({
             ...item,
-            id: item.id || this.generateId()
+            id: window.YearBucketMerge.idKey(item.id) ? item.id : this.generateId()
         }));
         return this.writeYearBucket();
+    }
+
+    /**
+     * 저장소 대장을 다시 읽어, ID 없는 접수에 ID 를 붙였으면 곧바로 쓴다 — 같은 컴퓨터의 다른 창은 저장된 ID 를 읽는다.
+     * 못 쓰면(용량 초과) 그 창 안에서만 같은 문자열에 같은 ID 를 붙인다(parseStoredFilled). 비었거나 못 읽으면 null
+     */
+    persistStoredIds(key) {
+        const text = localStorage.getItem(key);
+        const r = window.YearBucketMerge.parseStoredFilled(text);
+        if (!r) return null;
+        if (r.filled) {
+            try {
+                localStorage.setItem(key, JSON.stringify(r.logs));
+            } catch (e) {
+                (window.logger?.warn || console.warn)('ID 를 붙인 대장을 쓰지 못했습니다 — 다음 저장 때 씁니다:', e);
+            }
+        }
+        return r.logs;
+    }
+
+    /**
+     * 자동저장 파일에서 복원한다. 파일을 기다리는 사이 다른 창이 이 연도 대장을 채웠으면 복원하지 않고 그 대장을 읽는다 —
+     * 같은 접수를 새 무작위 ID 로 한 번 더 넣지 않게. 아니면 ID 를 붙여 곧바로 저장한다.
+     * @param {Array} data @param {(logs: Array) => Array} [prepare] 복원 전 이관 @returns {Promise<boolean>} 목록을 바꿨으면 true
+     */
+    async restoreFromAutoSave(data, prepare = (d) => d) {
+        if (this.readStoredBucket()?.length) {
+            await this.loadYearData(this.selectedYear);
+            return true;
+        }
+        this.sampleLogs = prepare(window.YearBucketMerge.assignLegacyIds(data));
+        return this.saveLogs(); // 못 쓰면 되돌리고 알린다
     }
 
     /** 지금 저장소에 있는 이 연도 대장 — 비었거나 못 읽으면 null */
@@ -615,7 +647,8 @@ class BaseSampleManager {
                             this._firebaseCache.set(year, { data: JSON.parse(JSON.stringify(firebaseLogs)), fromCache, timestamp: Date.now() });
                         }
 
-                        // 병합 결과를 localStorage에 저장
+                        // 병합 결과를 localStorage에 저장 — ID 없는 로컬 접수는 올리기 전에 ID 를 붙여 함께 쓴다(localOnly 와 같은 객체)
+                        window.YearBucketMerge.assignLegacyIds(merged.data);
                         localStorage.setItem(yearStorageKey, JSON.stringify(merged.data));
                         this.log(` Firebase 데이터를 localStorage에 캐싱 (로컬 전용 ${merged.localOnly.length}건 보존)`);
 
@@ -651,8 +684,9 @@ class BaseSampleManager {
             }
 
             this.log(` 최종 sampleLogs 설정:`, this.sampleLogs.length, '건');
-            // ID 없는 옛 접수 — 저장소를 읽는 쪽(parseStored)과 같은 ID 를 붙인다. 마이그레이션 전 내용으로 정해야 창마다 같다
-            window.YearBucketMerge.assignLegacyIds(this.sampleLogs);
+            // ID 없는 옛 접수 — 위에서 읽은 대장을 다시 읽어 ID 를 붙이고 곧바로 쓴다(그 사이 await 없음).
+            // 저장소가 비었거나 못 읽으면 메모리 목록에만 붙인다
+            this.sampleLogs = this.persistStoredIds(yearStorageKey) ?? window.YearBucketMerge.assignLegacyIds(this.sampleLogs);
             // 공통 마이그레이션 적용
             this.sampleLogs = this.migrateCompletedField(this.sampleLogs);
 
@@ -1298,9 +1332,9 @@ class BaseSampleManager {
             this.cancelEditMode();
             this.showToast('가져오기로 고치던 기록이 바뀌어 수정을 취소했습니다.', 'info');
         }
-        this.sampleLogs = window.YearBucketMerge.assignLegacyIds(data); // 두 창이 같은 파일을 들여도 같은 ID
+        this.sampleLogs = window.YearBucketMerge.assignLegacyIds(data); // 곧이어 저장해 다른 창과 ID 를 맞춘다
         // 기준과 같은 백업이라도 「손대지 않은 접수」가 아니다 — 다른 창이 지웠으면 조용히 빼지 않고 충돌로 알린다
-        this._explicitIds = new Set((imported || []).filter(r => r && r.id).map(r => String(r.id)));
+        this._explicitIds = new Set((imported || []).map(r => window.YearBucketMerge.idKey(r?.id)).filter(Boolean));
     }
 
     /**

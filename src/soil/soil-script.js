@@ -2771,7 +2771,7 @@ class SoilSampleManager extends window.BaseSampleManager {
 
         const snap = this.captureSaveSnapshot('new');
         const yearStorageKey = this.getStorageKey(this.selectedYear);
-        const localLogs = window.YearBucketMerge.assignLegacyIds(SampleUtils.safeParseJSON(yearStorageKey, []));
+        const localLogs = this.persistStoredIds(yearStorageKey) ?? []; // ID 없는 옛 접수는 ID 를 붙여 곧바로 쓴다
 
         // ⚠️ **로컬만 보면 다른 자리의 접수를 놓친다** (SAMPL-1-167 = SAMPL-1-166 A안).
         //    담당자 데이터에서 다필지 접수 한 건 분량(328·329·330)이 통째로 두 번
@@ -4672,9 +4672,7 @@ class SoilSampleManager extends window.BaseSampleManager {
         if (!window.isElectron || !this.FileAPI?.autoSavePath || this.sampleLogs.length > 0) return;
         const autoSaveData = await window.loadFromAutoSaveFile();
         if (autoSaveData && autoSaveData.length > 0) {
-            this.sampleLogs = this.restoreSavedLogs(window.YearBucketMerge.assignLegacyIds(autoSaveData)); // 창마다 같은 ID
-            // 다른 창이 그 사이 저장한 접수는 병합으로 살린다. 못 쓰면 빈 목록으로 되돌리고 알린다
-            if (!this.saveLogs()) return;
+            if (!(await this.restoreFromAutoSave(autoSaveData, (d) => this.restoreSavedLogs(d)))) return;
             this.filterAndRenderLogs();
             if (this.receptionNumberInput) {
                 this.receptionNumberInput.value = this.generateNextReceptionNumber();
@@ -6018,8 +6016,7 @@ class SoilSampleManager extends window.BaseSampleManager {
         if (window.isElectron && this.FileAPI?.autoSavePath && !window.firebaseConfig?.isEnabled()) {
             const autoSaveData = await window.loadFromAutoSaveFile();
             if (autoSaveData && autoSaveData.length > 0 && this.sampleLogs.length === 0) {
-                this.sampleLogs = this.restoreSavedLogs(window.YearBucketMerge.assignLegacyIds(autoSaveData)); // 창마다 같은 ID
-                if (!this.saveLogs()) return; // 다른 창의 저장분은 병합으로 살린다 — 못 쓰면 되돌리고 알린다
+                if (!(await this.restoreFromAutoSave(autoSaveData, (d) => this.restoreSavedLogs(d)))) return;
                 this.log('로컬 모드: 자동 저장 파일에서 데이터 로드됨:', autoSaveData.length, '건');
                 this.filterAndRenderLogs();
                 if (this.receptionNumberInput) {
