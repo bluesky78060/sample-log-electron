@@ -11,6 +11,7 @@
  */
 import firebase from 'firebase/compat/app';
 import 'firebase/compat/firestore';
+import './batch-chunks.js';
 
 /**
  * 디버그 모드 - 개발 환경에서만 활성화
@@ -308,10 +309,8 @@ async function batchSave(sampleType, year, documents) {
 
         // Firestore batch는 최대 500개로 제한됨
         const BATCH_SIZE = 450;
-        const chunks = [];
-        for (let i = 0; i < documents.length; i += BATCH_SIZE) {
-            chunks.push(documents.slice(i, i + BATCH_SIZE));
-        }
+        // 같은 groupId(한 번 접수로 만든 퇴비+액비 등)는 같은 청크로 — 경계에서 갈라져 반쪽만 커밋되지 않게 (SAMPL-1-216)
+        const chunks = window.BatchChunks.chunkByGroup(documents, BATCH_SIZE);
 
         logFirestore(`배치 저장 시작: ${collectionName} (${documents.length}건, ${chunks.length}개 청크)`);
 

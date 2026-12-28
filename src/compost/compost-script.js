@@ -1279,6 +1279,19 @@ class CompostSampleManager extends window.BaseSampleManager {
         this.syncLiquidFollow();
     }
 
+    /**
+     * 이 연도의 localStorage 대장 — 다른 창이 먼저 저장한 접수는 이 창의 메모리 목록에 없다.
+     * 못 읽으면 빈 배열(클라우드·다른 PC 의 동기화 전 접수는 여전히 볼 수 없다).
+     */
+    readStoredLogs() {
+        try {
+            const list = JSON.parse(localStorage.getItem(this.getStorageKey(this.selectedYear)) || '[]');
+            return Array.isArray(list) ? list.filter(Boolean) : [];
+        } catch {
+            return [];
+        }
+    }
+
     getCheckedSampleType() {
         return document.querySelector('input[name="sampleType"]:checked')?.value || '';
     }
@@ -1317,9 +1330,11 @@ class CompostSampleManager extends window.BaseSampleManager {
             this.receptionNumberInput?.focus();
             return;
         }
-        const used = pair.usedNumbers(this.sampleLogs, base);
+        const known = () => [...this.sampleLogs, ...this.readStoredLogs()];
+        const firstKnown = known();
+        const used = pair.usedNumbers(firstKnown, base);
         if (used.length) {
-            this.showToast(pair.conflictMessage(used, pair.nextFreePair(this.sampleLogs, base)), 'error');
+            this.showToast(pair.conflictMessage(used, pair.nextFreePair(firstKnown, base)), 'error');
             this.receptionNumberInput?.focus();
             return;
         }
@@ -1343,9 +1358,10 @@ class CompostSampleManager extends window.BaseSampleManager {
         let linked = [compost, liquid];
         // 후보 선택을 기다리는 동안 다른 접수가 N·N+1 을 가져갔을 수 있다 — 쓰기 직전에 다시 본다
         const recheck = () => {
-            const nowUsed = pair.usedNumbers(this.sampleLogs, base);
+            const now = known();
+            const nowUsed = pair.usedNumbers(now, base);
             return nowUsed.length
-                ? { ok: false, reason: 'number-conflict', message: pair.conflictMessage(nowUsed, pair.nextFreePair(this.sampleLogs, base)) }
+                ? { ok: false, reason: 'number-conflict', message: pair.conflictMessage(nowUsed, pair.nextFreePair(now, base)) }
                 : { ok: true };
         };
         const saved = this.commitFarmerSave(prepared, snap, (records) => {

@@ -259,6 +259,76 @@ test.describe('액비도 함께 접수 (SAMPL-1-216)', () => {
         expect(await stored(page)).toHaveLength(0);
         expect(await page.evaluate(() => window.compostManager.sampleLogs.length)).toBe(0);
         await expect(page.locator('#registrationResultModal')).toBeHidden();
+        // 실패하면 성공 안내 없이 입력이 그대로 남는다 — 다시 시도할 수 있게
+        await expect(page.locator('[class*="toast"]').filter({ hasText: '2건이 등록되었습니다' })).toHaveCount(0);
+        await expect(page.locator('#farmName')).toHaveValue('합성축산');
+        await expect(page.locator('#liquidAlso')).toBeChecked();
+        await expect(page.locator('#receptionNumber')).toHaveValue('1');
+    });
+
+    test('다른 창이 먼저 저장한 번호(localStorage)와 겹치면 이 창의 메모리에 없어도 막는다', async ({ page }) => {
+        await open(page);
+        await fillFarm(page);
+        await page.check('#liquidAlso');
+        // 다른 창이 1번을 저장했다 — 이 창은 아직 모른다
+        await page.evaluate(({ k, rec }) => localStorage.setItem(k, JSON.stringify([rec])), { k: STORAGE_KEY, rec: seedLog(1) });
+        await page.click('#navSubmitBtn');
+        await expect(page.locator('[class*="toast"]').filter({ hasText: '1번은 이미 사용 중' }).first()).toBeVisible();
+        expect(await page.evaluate(() => window.compostManager.sampleLogs.length)).toBe(0);
+        expect(await stored(page)).toHaveLength(1); // 다른 창의 것만 그대로
+    });
+
+    test('후보 선택을 기다리는 동안 다른 창이 N+1 을 저장해도 쓰기 직전에 막는다', async ({ page }) => {
+        await open(page);
+        await fillFarm(page);
+        await page.check('#liquidAlso');
+        await page.evaluate(({ k, rec }) => {
+            const m = window.compostManager;
+            const orig = m.linkFarmerRecordsInteractive.bind(m);
+            m.linkFarmerRecordsInteractive = async (...args) => {
+                const prepared = await orig(...args);
+                localStorage.setItem(k, JSON.stringify([rec])); // 대기 중 다른 창이 2번(N+1)을 저장
+                return prepared;
+            };
+        }, { k: STORAGE_KEY, rec: seedLog(2) });
+        await page.click('#navSubmitBtn');
+        await expect(page.locator('[class*="toast"]').filter({ hasText: '2번은 이미 사용 중' }).first()).toBeVisible();
+        expect(await page.evaluate(() => window.compostManager.sampleLogs.length)).toBe(0);
+    });
+
+    test('클라우드 배치 경계(450건)에서 퇴비와 액비가 갈라지지 않는다 — 기존 449건', async ({ page }) => {
+        const seed = Array.from({ length: 449 }, (_, i) => seedLog(i + 1));
+        await open(page, { seed });
+        await fillFarm(page);
+        await page.check('#liquidAlso');
+        await expect(page.locator('#liquidReceptionNumber')).toHaveValue('451');
+        // 클라우드를 흉내 낸다 — 실제 Firestore 로는 나가지 않는다
+        await page.evaluate(() => {
+            const w = /** @type {any} */ (window);
+            w.__batches = [];
+            w.firebaseConfig = {
+                isEnabled: () => true,
+                getDb: () => ({
+                    collection: () => ({ doc: (id) => ({ id }) }),
+                    batch: () => {
+                        const ids = [];
+                        return { set: (ref) => { ids.push(ref.id); }, commit: async () => { w.__batches.push(ids); } };
+                    }
+                })
+            };
+        });
+        await page.click('#navSubmitBtn');
+        await expect(page.locator('#registrationResultModal')).toBeVisible();
+        await page.waitForFunction(() => /** @type {any} */ (window).__batches.flat().length === 451);
+        const result = await page.evaluate(() => {
+            const w = /** @type {any} */ (window);
+            const logs = w.compostManager.sampleLogs;
+            const pair = logs.filter(l => l.groupId).map(l => l.id);
+            return { pair, batches: w.__batches.map(b => b.length), together: w.__batches.some(b => pair.every(id => b.includes(id))) };
+        });
+        expect(result.pair).toHaveLength(2);
+        expect(result.together).toBe(true);
+        expect(Math.max(...result.batches)).toBeLessThanOrEqual(450);
     });
 
     test('후보 선택을 기다리는 동안 N+1 을 다른 접수가 가져가면 쓰기 직전에 막는다', async ({ page }) => {

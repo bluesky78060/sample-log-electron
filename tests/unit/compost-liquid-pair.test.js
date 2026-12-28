@@ -10,10 +10,10 @@ beforeAll(async () => {
 })
 
 describe('liquidAnimalProblem — 액비로 받을 수 없는 축종', () => {
-    it.each(['소', '돼지', '기타', '염소', '', undefined])('%s 는 받는다', (a) => {
+    it.each(['소', '돼지', '기타', '염소', '흑염소', '말', '사슴', '토끼', '양', '', undefined])('%s 는 받는다', (a) => {
         expect(P.liquidAnimalProblem(a)).toBe('')
     })
-    it.each(['닭·오리 등', '닭', '오리', '메추리', '칠면조', '가금류', '육계', '산란계', '거위', '타조'])('%s 는 막는다', (a) => {
+    it.each(['닭·오리 등', '닭', '오리', '메추리', '칠면조', '가금류', '육계', '산란계', '거위', '타조', '오골계', '메추라기'])('%s 는 막는다', (a) => {
         expect(P.liquidAnimalProblem(a)).toContain('닭·오리')
     })
 })
@@ -35,6 +35,7 @@ describe('usedNumbers — N·N+1 중 쓰인 번호', () => {
     })
     it('N 이 쓰였다', () => expect(P.usedNumbers(logs, 7)).toEqual([7]))
     it('N+1 이 쓰였다', () => expect(P.usedNumbers(logs, 6)).toEqual([7]))
+    it('앞뒤 공백·0 접두사가 있어도 같은 번호', () => expect(P.usedNumbers([{ receptionNumber: ' 012 ' }, { receptionNumber: '0012' }], 12)).toEqual([12]))
     it('012 와 12 는 같은 번호', () => expect(P.usedNumbers(logs, 11)).toEqual([12]))
     it('둘 다 쓰였다', () => expect(P.usedNumbers([{ receptionNumber: '3' }, { receptionNumber: '4' }], 3)).toEqual([3, 4]))
     it('5-1·F9 같은 형식은 정수 번호와 겹치지 않는다', () => {
