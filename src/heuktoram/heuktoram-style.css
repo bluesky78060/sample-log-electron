@@ -1382,4 +1382,9 @@
     color: #a78bfa;
     opacity: 1;
 }
+
+/* 마우스를 올린 뒤로가기 아이콘(#a78bfa)이 4.5 경계(4.497)였다 */
+[data-theme="dark"] .heuktoram-page .back-btn:hover {
+    color: #c4b5fd;
+}
 }

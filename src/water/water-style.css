@@ -2110,7 +2110,8 @@ textarea:focus {
 /* 안내 글 #64748b 가 어두운 입력칸에서 3.2:1 이었다 */
 [data-theme="dark"] .sampling-location-item .sampling-location-input::placeholder,
 [data-theme="dark"] .sampling-crop-input::placeholder,
-[data-theme="dark"] .sampling-note-input::placeholder {
+[data-theme="dark"] .sampling-note-input::placeholder,
+[data-theme="dark"] .water-navbar ~ .main-content textarea::placeholder {
     color: #94a3b8;
 }
 }

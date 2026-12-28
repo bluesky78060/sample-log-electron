@@ -345,6 +345,49 @@ test.describe('다크 모드 — 설정 화면 (SAMPL-1-214)', () => {
         await page.locator('#receptionAuditBtn').click();
         await page.waitForSelector('#receptionAuditResult > div');
         await expectClean(page, '#receptionAuditResult', '점검 결과');
+        // 읽지 못함(빨강)과 문제 있음(노랑)이 한 회색 상자로 뭉개지지 않는다
+        const bgs = await page.locator('#receptionAuditResult > div').evaluateAll((els) => els.map((e) => getComputedStyle(e).backgroundColor.match(/\d+/g).map(Number)));
+        expect(bgs.length, '읽지 못함 + 문제 있음 두 상자').toBe(2);
+        const [warn, issue] = bgs;
+        expect(warn[0] - warn[2], '읽지 못함 상자는 붉다').toBeGreaterThan(20);
+        expect(issue[0] - issue[2], '문제 있음 상자는 노랗다').toBeGreaterThan(10);
+        expect(issue[1], '노랑은 초록 성분이 빨강보다 낮지 않다').toBeGreaterThan(warn[1]);
+    });
+
+    test('접수번호 점검 결과: 문제 0건은 초록 상자로 읽힌다', async ({ page }) => {
+        await open(page, '/settings/', { seed: { [`soilSampleLogs_${YEAR}`]: JSON.stringify(fakeLogs(3)) } });
+        await page.locator('#receptionAuditBtn').click();
+        await page.waitForSelector('#receptionAuditResult > div');
+        await expect(page.locator('#receptionAuditResult')).toContainText('문제 0건');
+        await expectClean(page, '#receptionAuditResult', '점검 결과(0건)');
+        const bg = await page.locator('#receptionAuditResult > div').first().evaluate((e) => getComputedStyle(e).backgroundColor.match(/\d+/g).map(Number));
+        expect(bg[1] - bg[0], '0건 상자는 초록 기운이 돈다').toBeGreaterThan(10);
+    });
+
+    // JS 가 상태마다 인라인 색을 넣는 칸을 한 가지 색으로 고정하면 허용도 거부색이 된다
+    test('허용/거부·연결·캐시 상태 색이 서로 구분되고 읽힌다', async ({ page }) => {
+        await open(page, '/settings/');
+        const cases = [
+            ['#currentAccessStatus', ['#16a34a', '#dc2626']],
+            ['#allowedGateway', ['#dc2626']],
+            ['#mrlConnStatus', ['#059669', '#d97706', '#dc2626', '#64748b']],
+            ['#mrlCacheExpiry', ['#059669', '#d97706', '#64748b']],
+        ];
+        for (const [sel, colors] of cases) {
+            const seen = new Set();
+            for (const c of colors) {
+                await page.evaluate(([q, col]) => {
+                    const el = /** @type {HTMLElement} */ (document.querySelector(q));
+                    el.textContent = '상태';
+                    el.style.color = col;
+                }, [sel, c]);
+                await page.locator(sel).scrollIntoViewIfNeeded();
+                expect(await page.locator(sel).isVisible(), `${sel} 가 보여야 잰 것이다`).toBe(true);
+                await expectClean(page, sel, `${sel} ${c}`, { minRatio: FILL_MIN });
+                seen.add(await page.locator(sel).evaluate((el) => getComputedStyle(el).color));
+            }
+            expect(seen.size, `${sel}: 상태 ${colors.length}가지 색이 서로 달라야 한다`).toBe(colors.length);
+        }
     });
 });
 
@@ -491,10 +534,38 @@ test.describe('다크 모드 — 채운 버튼·배지 4.5:1 (SAMPL-1-214)', () 
             await open(page, t.path);
             await page.waitForFunction((m) => typeof window[m] !== 'undefined', t.mgr);
             await page.waitForTimeout(400);
+            // 스크롤 영역 밖(접힌 아래쪽)의 칸은 감사가 재지 못한다 — 하나씩 화면 안으로 가져온 뒤 잰다
+            const n = await page.locator('.main-content input[placeholder], .main-content textarea[placeholder]').count();
+            expect(n, '안내 글이 있는 칸이 있어야 잰 것이다').toBeGreaterThan(3);
+            for (const el of await page.locator('.main-content input[placeholder], .main-content textarea[placeholder]').all()) {
+                if (await el.isVisible()) await el.scrollIntoViewIfNeeded();
+            }
             const found = await auditDark(page, { scopeSelector: '.main-content', minRatio: FILL_MIN });
             expect(found.filter((f) => f.kind === 'placeholder').map(formatFinding), '안내 글').toEqual([]);
         });
     }
+
+    for (const t of TYPES) {
+        // 한 쪽뿐이면 « ‹ › » 가 전부 비활성(opacity .5, 대비 규정 밖)이라 켜진 상태가 한 번도 재지지 않는다
+        test(`${t.id}: 쪽 이동 버튼이 켜진 상태에서 4.5:1`, async ({ page }) => {
+            await open(page, t.path);
+            // 쪽당 100건 → 250건이면 3쪽, 2쪽에서는 « ‹ › » 가 모두 켜진다
+            await showList(page, t, 250);
+            await page.locator('#nextPage').click();
+            await expect(page.locator('#firstPage')).toBeEnabled();
+            await expect(page.locator('#nextPage')).toBeEnabled();
+            await page.locator('#pagination').scrollIntoViewIfNeeded();
+            await expectClean(page, '#pagination', '쪽 이동', { minRatio: FILL_MIN });
+        });
+    }
+
+    test('/heuktoram/: 뒤로가기 버튼에 마우스를 올린 아이콘이 4.5:1', async ({ page }) => {
+        await open(page, '/heuktoram/');
+        await page.setViewportSize({ width: 1600, height: 900 });
+        await page.locator('#backBtn').hover();
+        await page.waitForTimeout(400);
+        await expectClean(page, '#backBtn', '뒤로가기(hover)', { minRatio: FILL_MIN });
+    });
 
     test('settings: 저장·점검·동기화 등 기본 버튼', async ({ page }) => {
         await open(page, '/settings/');
@@ -539,11 +610,15 @@ test.describe('다크 모드 — 채운 버튼·배지 4.5:1 (SAMPL-1-214)', () 
         await expectClean(page, '.sri-stepnum', '단계 번호', { minRatio: FILL_MIN });
         await expectClean(page, '.sri-dz-btn', '파일 선택', { minRatio: FILL_MIN });
         // 비활성(opacity .5)은 대비 규정 밖이다 — 바탕색이 흰 글자를 받치는지만 본다
-        const ratio = await page.locator('.sri-btn-import').evaluate((el) => {
+        const { stops, ratio } = await page.locator('.sri-btn-import').evaluate((el) => {
             const m = getComputedStyle(el).backgroundImage.match(/rgb\((\d+), (\d+), (\d+)\)/g) || [];
             const lin = (v) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
-            return Math.min(...m.map((x) => { const [r, g, b] = x.match(/\d+/g).map(Number); return 1.05 / (0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b) + 0.05); }));
+            const rs = m.map((x) => { const [r, g, b] = x.match(/\d+/g).map(Number); return 1.05 / (0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b) + 0.05); });
+            return { stops: rs.length, ratio: Math.min(...rs) };
         });
+        // 정지점이 없으면 Math.min() 이 Infinity 가 되어 어떤 바탕이든 통과한다
+        expect(stops, '.sri-btn-import 바탕의 색 정지점 수(그라데이션이 사라지면 0)').toBe(2);
+        expect(Number.isFinite(ratio), '대비 계산이 유한해야 한다').toBe(true);
         expect(ratio, '.sri-btn-import 바탕 대비').toBeGreaterThanOrEqual(4.5);
     });
 });
