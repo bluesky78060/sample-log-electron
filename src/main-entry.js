@@ -17,6 +17,7 @@ import './shared/network-access.js';
 import './shared/firebase-config.js';
 import './shared/firestore-db.js';
 import './shared/storage-manager.js';
+import './shared/sync-utils.js';
 import './shared/sanitize.js';
 import './shared/theme.js';
 import './shared/cache-manager.js';

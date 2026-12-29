@@ -18,17 +18,6 @@ describe('liquidAnimalNotice — 흙토람 액비처방용 축종이 아닌 것(
     })
 })
 
-describe('overlappingNumbers — 병합으로 들어온 접수와 번호가 겹치는 것', () => {
-    const kept = [{ receptionNumber: '8' }, { receptionNumber: ' 012 ' }, { receptionNumber: 'F9' }]
-    it('겹치지 않으면 빈 배열', () => expect(P.overlappingNumbers(kept, [{ receptionNumber: '3' }])).toEqual([]))
-    it('이미 있는 번호와 겹친다', () => expect(P.overlappingNumbers(kept, [{ receptionNumber: '8' }])).toEqual(['8']))
-    it('012 와 12 는 같은 번호', () => expect(P.overlappingNumbers(kept, [{ receptionNumber: '12' }])).toEqual(['12']))
-    it('숫자가 아닌 번호도 문자열로 견준다', () => expect(P.overlappingNumbers(kept, [{ receptionNumber: 'F9' }])).toEqual(['F9']))
-    it('들어온 것끼리 겹쳐도 알린다', () => expect(P.overlappingNumbers([], [{ receptionNumber: '5' }, { receptionNumber: '5' }])).toEqual(['5']))
-    it('번호 없는 접수·null 은 무시', () => expect(P.overlappingNumbers(kept, [{}, null, { receptionNumber: '' }])).toEqual([]))
-    it('여러 개는 번호순으로 한 번씩', () => expect(P.overlappingNumbers(kept, [{ receptionNumber: '12' }, { receptionNumber: '8' }, { receptionNumber: '8' }])).toEqual(['8', '12']))
-})
-
 describe('baseNumber — N+1 을 만들 수 있는 번호', () => {
     it('숫자만 받는다', () => {
         expect(P.baseNumber('12')).toBe(12)
@@ -102,5 +91,22 @@ describe('buildLiquidRecord — 액비 레코드', () => {
     it('원본 퇴비 객체를 바꾸지 않는다', () => {
         expect(compost.sampleType).toBe('가축분퇴비')
         expect(compost.farmerId).toBe('F-1')
+    })
+})
+
+describe('집계 키 — 저장값은 그대로, 예전 표기를 지금 표기로 합친다 (SAMPL-1-217)', () => {
+    it('예전 통계 키 「가축분액비」와 저장값 「가축분뇨발효액」은 같은 막대', () => {
+        expect(P.sampleTypeKey('가축분액비')).toBe('가축분뇨발효액')
+        expect(P.sampleTypeKey('가축분뇨발효액')).toBe('가축분뇨발효액')
+        expect(P.sampleTypeKey(' 가축분퇴비 ')).toBe('가축분퇴비')
+        expect(P.sampleTypeKey(undefined)).toBe('')
+    })
+    it.each(['닭·오리 등', '닭/오리', '닭·오리', '닭', '오리'])('축종 %s 는 「닭·오리 등」', (a) => {
+        expect(P.animalTypeKey(a)).toBe('닭·오리 등')
+    })
+    it('다른 축종은 그대로', () => {
+        expect(P.animalTypeKey('소')).toBe('소')
+        expect(P.animalTypeKey('메추리')).toBe('메추리')
+        expect(P.animalTypeKey('')).toBe('')
     })
 })

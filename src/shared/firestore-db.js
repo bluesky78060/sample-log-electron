@@ -384,11 +384,20 @@ async function migrateFromLocalStorage(sampleType, year, localStorageKey) {
             return { success: true, count: 0 };
         }
 
-        // ID가 없는 경우 생성
+        // ID가 없는 경우 생성 — 로컬에 먼저 써야 올린 문서와 로컬 접수가 같은 ID 다(SAMPL-1-217). 못 쓰면 올리지 않는다
+        const hasId = (v) => v != null && String(v).trim() !== '';
         const documentsWithId = samples.map(sample => ({
             ...sample,
-            id: sample.id || generateMigrationId()
+            id: hasId(sample.id) ? sample.id : generateMigrationId()
         }));
+        if (samples.some(sample => !hasId(sample?.id))) {
+            try {
+                localStorage.setItem(localStorageKey, JSON.stringify(documentsWithId));
+            } catch (writeError) {
+                (window.logger?.error || console.error)(`마이그레이션 전 ID 기록 실패 (${localStorageKey}):`, writeError);
+                return { success: false, count: 0, message: '로컬 저장 공간 부족' };
+            }
+        }
 
         await batchSave(sampleType, year, documentsWithId);
 

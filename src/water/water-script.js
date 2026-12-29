@@ -873,7 +873,7 @@ class WaterSampleManager extends window.BaseSampleManager {
         }
         log.isComplete = !log.isComplete;
         log.updatedAt = new Date().toISOString();
-        this.saveLogs();
+        if (!this.saveLogs()) return; // 목록은 되돌려 다시 그렸다
         this.filterAndRenderLogs();
     }
 
@@ -891,7 +891,7 @@ class WaterSampleManager extends window.BaseSampleManager {
             log.testResult = '';
         }
         log.updatedAt = new Date().toISOString();
-        this.saveLogs();
+        if (!this.saveLogs()) return; // 목록은 되돌려 다시 그렸다
         this.filterAndRenderLogs();
     }
 
@@ -1528,7 +1528,7 @@ class WaterSampleManager extends window.BaseSampleManager {
                 }
                 if (confirm(`선택한 ${selectedIds.length}건을 삭제하시겠습니까?`)) {
                     this.sampleLogs = this.sampleLogs.filter(log => !selectedIds.includes(String(log.id)));
-                    this.saveLogs();
+                    if (!this.saveLogs()) return; // 못 지웠다 — 클라우드에서도 지우지 않는다
                     this.filterAndRenderLogs();
                     if (selectAllCheckbox) selectAllCheckbox.checked = false;
                     this._cancelEditIfDeleted(selectedIds);
@@ -1577,7 +1577,7 @@ class WaterSampleManager extends window.BaseSampleManager {
                     return log;
                 });
 
-                this.saveLogs();
+                if (!this.saveLogs()) return; // 창은 열어 둔다 — 다시 누를 수 있게
                 this.filterAndRenderLogs();
                 if (selectAllCheckbox) selectAllCheckbox.checked = false;
 
@@ -1727,7 +1727,7 @@ class WaterSampleManager extends window.BaseSampleManager {
         SampleUtils.setupJSONLoadHandler({
             inputElement: document.getElementById('loadJsonInput'),
             getData: () => this.sampleLogs,
-            setData: (data) => this.applyImportedLogs(data),
+            setData: (data, imported) => this.applyImportedLogs(data, imported),
             saveData: () => this.saveLogs(),
             renderData: () => this.filterAndRenderLogs(),
             showToast: (msg, type) => this.showToast(msg, type)
@@ -1947,7 +1947,7 @@ class WaterSampleManager extends window.BaseSampleManager {
                     if (numA !== numB) return numA - numB;
                     return (a.receptionNumber || '').localeCompare(b.receptionNumber || '');
                 });
-                this.saveLogs();
+                if (!this.saveLogs()) return false;
                 this.filterAndRenderLogs();
             }
         });
@@ -2310,7 +2310,8 @@ class WaterSampleManager extends window.BaseSampleManager {
         const judgment = allResults[key].judgment;
         if (judgment) {
             log.testResult = judgment;
-            this.saveLogs();
+            // 결과는 위에서 따로 저장됐다. 접수의 판정만 못 썼으면 창을 닫지 않는다 — 다음 결과 동기화가 판정을 다시 맞춘다
+            if (!this.saveLogs()) return;
         }
 
         // 모달 닫기 + 목록 갱신

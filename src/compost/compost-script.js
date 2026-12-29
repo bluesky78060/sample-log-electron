@@ -51,8 +51,6 @@ class CompostSampleManager extends window.BaseSampleManager {
         this.autoSaveFileHandle = null;
         this.pendingMailDateIds = [];
         this.liquid = null;
-        /** 연도 → 이 창이 한 번이라도 가졌던 접수 ID(불러왔거나 만들었거나 지운 것) */
-        this.knownIdsByYear = new Map();
 
         // Compost-specific DOM refs (set in cacheElements)
         this.dateInput = null;
@@ -239,34 +237,8 @@ class CompostSampleManager extends window.BaseSampleManager {
         try {
             return await super.loadYearData(year);
         } finally {
-            this.rememberKnownIds();
             this.updateLiquidAlso();
         }
-    }
-
-    rememberKnownIds() {
-        const year = String(this.selectedYear);
-        let ids = this.knownIdsByYear.get(year);
-        if (!ids) this.knownIdsByYear.set(year, ids = new Set());
-        for (const l of this.sampleLogs) if (l && l.id != null) ids.add(String(l.id));
-        return ids;
-    }
-
-    // 클라우드 병합도 목록을 채우고 저장소에 쓴다 — 거기서 온 접수도 알던 것이어야 지운 뒤 되살아나지 않는다
-    async syncWithCloud(year, localLogs) {
-        try {
-            return await super.syncWithCloud(year, localLogs);
-        } finally {
-            if (String(year) === String(this.selectedYear)) this.rememberKnownIds();
-        }
-    }
-
-    // 지운 접수는 메모리에서 먼저 사라지고 저장은 나중(실패할 수도) — 지우기 전에 알던 ID 를 계속 쥐고 있어야 한다.
-    // 쓰기가 성공한 뒤에만 더한다: 실패해 되돌린 접수를 알던 것으로 치면 다음 저장에서 영영 못 들인다
-    saveLogsLocal() {
-        const ok = super.saveLogsLocal();
-        if (ok) this.rememberKnownIds();
-        return ok;
     }
 
     // onBeforeSave: BaseSampleManager.saveLogs에서 listViewStale 설정하므로 별도 오버라이드 불필요
@@ -1310,19 +1282,6 @@ class CompostSampleManager extends window.BaseSampleManager {
         this.syncLiquidFollow();
     }
 
-    /**
-     * 이 연도의 localStorage 대장 — 다른 창이 먼저 저장한 접수는 이 창의 메모리 목록에 없다.
-     * 못 읽으면 빈 배열(클라우드·다른 PC 의 동기화 전 접수는 여전히 볼 수 없다).
-     */
-    readStoredLogs() {
-        try {
-            const list = JSON.parse(localStorage.getItem(this.getStorageKey(this.selectedYear)) || '[]');
-            return Array.isArray(list) ? list.filter(Boolean) : [];
-        } catch {
-            return [];
-        }
-    }
-
     getCheckedSampleType() {
         return document.querySelector('input[name="sampleType"]:checked')?.value || '';
     }
@@ -1389,23 +1348,12 @@ class CompostSampleManager extends window.BaseSampleManager {
                 ? { ok: false, reason: 'number-conflict', message: pair.conflictMessage(nowUsed, pair.nextFreePair(now, base)) }
                 : { ok: true };
         };
-        // 다른 창이 그 사이 저장한 접수는 보존해 합친다 — saveLogsLocal 이 연도 대장 전체를 덮어쓰므로 그냥 push 하면 지워진다.
-        // 이 창이 이미 알던 ID(불러왔거나 지운 것)는 다른 창의 새 접수가 아니므로 다시 들이지 않는다
-        let adopted = [];
-        let overlap = [];
+        // 다른 창이 그 사이 저장한 접수는 저장 계층이 합치고 알린다(BaseSampleManager.writeYearBucket, SAMPL-1-217)
         const saved = this.commitFarmerSave(prepared, snap, (records) => {
             linked = records;
-            const known = this.rememberKnownIds();
-            const mine = new Set(this.sampleLogs.map(l => String(l.id)));
-            adopted = this.readStoredLogs().filter(l => !mine.has(String(l.id)) && !known.has(String(l.id)));
-            overlap = pair.overlappingNumbers(this.sampleLogs, adopted);
-            this.sampleLogs.push(...adopted, ...records);
+            this.sampleLogs.push(...records);
         }, [], recheck);
         if (!saved) return;
-        if (adopted.length > 0) this.showToast(`다른 창에서 저장된 접수 ${adopted.length}건도 함께 반영했습니다.`, 'info');
-        if (overlap.length > 0) {
-            this.showToast(`다른 창에서 가져온 접수와 접수번호가 겹칩니다: ${overlap.join('·')}번. 목록에서 확인해 번호를 고쳐 주세요.`, 'warning');
-        }
 
         this.showToast(`퇴비·액비 2건이 등록되었습니다. (접수번호 ${base}, ${base + 1})`, 'success');
         this.showRegistrationPairResult(linked[0], linked[1]);
@@ -1447,7 +1395,7 @@ class CompostSampleManager extends window.BaseSampleManager {
         }
         log.isComplete = !log.isComplete;
         log.updatedAt = new Date().toISOString();
-        this.saveLogs();
+        if (!this.saveLogs()) return; // 목록은 되돌려 다시 그렸다
         this.filterAndRenderLogs();
     }
 
@@ -1469,7 +1417,7 @@ class CompostSampleManager extends window.BaseSampleManager {
             log.testResult = '';
         }
         log.updatedAt = new Date().toISOString();
-        this.saveLogs();
+        if (!this.saveLogs()) return; // 목록은 되돌려 다시 그렸다
         this.filterAndRenderLogs();
     }
 
@@ -1491,7 +1439,7 @@ class CompostSampleManager extends window.BaseSampleManager {
         }
         logItem.maturity = value;
         logItem.updatedAt = new Date().toISOString();
-        this.saveLogs();
+        if (!this.saveLogs()) return; // 칸은 저장된 값으로 다시 그렸다
         this.log('부숙도 업데이트:', id, value);
     }
 
@@ -1503,7 +1451,7 @@ class CompostSampleManager extends window.BaseSampleManager {
         }
         logItem.moisture = value;
         logItem.updatedAt = new Date().toISOString();
-        this.saveLogs();
+        if (!this.saveLogs()) return; // 칸은 저장된 값으로 다시 그렸다
         this.log('함수율 업데이트:', id, value);
     }
 
@@ -1516,7 +1464,7 @@ class CompostSampleManager extends window.BaseSampleManager {
             '가축분퇴비': { class: 'compost', icon: '🌿' },
             '가축분뇨발효액': { class: 'liquid', icon: '💧' }
         };
-        const config = typeMap[type] || { class: 'other', icon: '📦' };
+        const config = typeMap[window.CompostLiquidPair.sampleTypeKey(type)] || { class: 'other', icon: '📦' };
         return `<span class="sample-type-badge ${config.class}">${config.icon} ${escapeHTML(type || '기타')}</span>`;
     }
 
@@ -1526,7 +1474,7 @@ class CompostSampleManager extends window.BaseSampleManager {
             '돼지': { class: 'pig', icon: '🐷' },
             '닭·오리 등': { class: 'chicken', icon: '🐔' }
         };
-        const config = typeMap[type] || { class: 'other', icon: '🐾' };
+        const config = typeMap[window.CompostLiquidPair.animalTypeKey(type)] || { class: 'other', icon: '🐾' };
         return `<span class="animal-type-badge ${config.class}">${config.icon} ${escapeHTML(type || '기타')}</span>`;
     }
 
@@ -1598,7 +1546,7 @@ class CompostSampleManager extends window.BaseSampleManager {
 
                 if (confirm(`선택한 ${selectedIds.length}건을 삭제하시겠습니까?`)) {
                     this.sampleLogs = this.sampleLogs.filter(log => !selectedIds.includes(String(log.id)));
-                    this.saveLogs();
+                    if (!this.saveLogs()) return; // 못 지웠다 — 클라우드에서도 지우지 않는다
                     this.filterAndRenderLogs();
                     this.selectAllCheckbox.checked = false;
                     this._cancelEditIfDeleted(selectedIds);
@@ -1694,7 +1642,7 @@ class CompostSampleManager extends window.BaseSampleManager {
                     return log;
                 });
 
-                this.saveLogs();
+                if (!this.saveLogs()) return; // 창은 열어 둔다 — 다시 누를 수 있게
                 this.filterAndRenderLogs();
                 this.selectAllCheckbox.checked = false;
 
@@ -1765,17 +1713,18 @@ class CompostSampleManager extends window.BaseSampleManager {
         if (completedRateEl) completedRateEl.textContent = `${completedRate}%`;
         if (pendingRateEl) pendingRateEl.textContent = `${pendingRate}%`;
 
-        // 시료종류별
+        // 시료종류별 — 저장값은 「가축분뇨발효액」, 예전 표기 「가축분액비」도 같은 막대로 센다 (SAMPL-1-217)
+        const pair = window.CompostLiquidPair;
         const compostClassMap = {
-            '가축분퇴비': { label: '🐄 가축분퇴비', class: 'compost-manure' },
-            '가축분액비': { label: '💧 가축분액비', class: 'compost-liquid' }
+            [pair.COMPOST_TYPE]: { label: `🐄 ${pair.COMPOST_TYPE}`, class: 'compost-manure' },
+            [pair.LIQUID_TYPE]: { label: `💧 ${pair.LIQUID_TYPE}`, class: 'compost-liquid' }
         };
         const bySampleType = {};
         Object.entries(compostClassMap).forEach(([key, val]) => {
             bySampleType[key] = { count: 0, ...val };
         });
         this.sampleLogs.forEach(l => {
-            const type = l.sampleType || '미지정';
+            const type = pair.sampleTypeKey(l.sampleType) || '미지정';
             if (!bySampleType[type]) {
                 bySampleType[type] = { count: 0, ...compostClassMap[type] || { label: type, class: 'compost-other' } };
             }
@@ -1787,15 +1736,14 @@ class CompostSampleManager extends window.BaseSampleManager {
         const animalClassMap = {
             '소': { label: '🐄 소', class: 'animal-cow' },
             '돼지': { label: '🐷 돼지', class: 'animal-pig' },
-            '닭/오리': { label: '🐔 닭/오리', class: 'animal-chicken' }
+            [pair.POULTRY_LABEL]: { label: `🐔 ${pair.POULTRY_LABEL}`, class: 'animal-chicken' }
         };
         const byAnimalType = {};
         Object.entries(animalClassMap).forEach(([key, val]) => {
             byAnimalType[key] = { count: 0, ...val };
         });
         this.sampleLogs.forEach(l => {
-            let type = l.animalType || '미지정';
-            if (type === '닭' || type === '오리') type = '닭/오리';
+            const type = pair.animalTypeKey(l.animalType) || '미지정';
             if (!byAnimalType[type]) {
                 byAnimalType[type] = { count: 0, ...animalClassMap[type] || { label: type, class: 'animal-other' } };
             }
@@ -2313,7 +2261,7 @@ class CompostSampleManager extends window.BaseSampleManager {
     setupJSONHandlers() {
         const jsonHandlerOptions = {
             getData: () => this.sampleLogs,
-            setData: (data) => this.applyImportedLogs(data),
+            setData: (data, imported) => this.applyImportedLogs(data, imported),
             saveData: () => this.saveLogs(),
             renderData: () => this.filterAndRenderLogs(),
             showToast: window.showToast
@@ -2559,7 +2507,7 @@ class CompostSampleManager extends window.BaseSampleManager {
                     if (numA !== numB) return numA - numB;
                     return (a.receptionNumber || '').localeCompare(b.receptionNumber || '');
                 });
-                this.saveLogs();
+                if (!this.saveLogs()) return false;
                 this.filterAndRenderLogs();
             }
         });
@@ -2943,7 +2891,8 @@ class CompostSampleManager extends window.BaseSampleManager {
         if (result.moisture) log.moisture = result.moisture;
         if (result.maturity) log.maturity = result.maturity;
         log.testResult = result.judgment || '';
-        this.saveLogs();
+        // 결과는 위에서 따로 저장됐다. 접수 쪽을 못 썼으면 창을 닫지 않는다 — 다음 결과 동기화가 다시 맞춘다
+        if (!this.saveLogs()) return;
 
         document.getElementById('compostAnalysisModal')?.classList.add('hidden');
         this._caLogId = null;
@@ -3068,9 +3017,7 @@ class CompostSampleManager extends window.BaseSampleManager {
         try {
             const autoSaveData = await window.loadFromAutoSaveFile();
             if (autoSaveData && autoSaveData.length > 0) {
-                this.sampleLogs = autoSaveData;
-                localStorage.setItem(this.getStorageKey(this.selectedYear), JSON.stringify(this.sampleLogs));
-                this.rememberKnownIds();
+                if (!(await this.restoreFromAutoSave(autoSaveData))) return;
                 this.filterAndRenderLogs();
                 if (this.receptionNumberInput) {
                     this.receptionNumberInput.value = this.generateNextReceptionNumber();

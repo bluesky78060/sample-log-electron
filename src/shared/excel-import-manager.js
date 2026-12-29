@@ -25,7 +25,7 @@ class ExcelImportManager {
      * @param {Function} config.buildRecord - (getVal, parseExcelDate, commonData, rowIdx) => object
      * @param {Function} [config.skipRowCheck] - (record, rowIdx) => string|null (경고 메시지 또는 null)
      * @param {Function} [config.renderPreviewCell] - (record, columnKey) => string (커스텀 셀 렌더링)
-     * @param {Function} config.onImportComplete - (records) => void
+     * @param {Function} config.onImportComplete - (records) => void | boolean — false 면 저장 실패
      * @param {Function} config.getCommonData - () => object
      * @param {Function} [config.validateStep1] - () => {valid:boolean, message?:string}
      * @param {Function} [config.autoNumberFilter] - (log) => boolean (접수번호 채번 시 필터)
@@ -702,8 +702,8 @@ class ExcelImportManager {
                 return;
             }
 
-            // 가져오기 완료 콜백
-            this.config.onImportComplete(this._parsedLogs);
+            // 가져오기 완료 콜백 — false 면 저장하지 못했다(안내는 저장 쪽이 띄웠다). 창과 미리보기를 그대로 둔다
+            if (this.config.onImportComplete(this._parsedLogs) === false) return;
 
             // 모달 닫기
             this._els.modal.classList.add('hidden');
