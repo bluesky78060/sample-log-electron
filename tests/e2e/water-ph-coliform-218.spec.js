@@ -369,6 +369,39 @@ test.describe('SAMPL-1-218 분석결과 입력 페이지', () => {
         await expect(cell(page, '1', 'totalColiform')).toBeVisible()
     })
 
+    test('열 필터를 건 채 일괄 적용(다시 그리기)해도 숨긴 열이 되살아나지 않는다', async ({ page }) => {
+        await openAnalysis(page)
+        await page.selectOption('#testItemFilter', 'pH')
+        await expect(cell(page, '5', 'ec')).toBeHidden()
+        // 행 선택 → 판정 일괄 적용 → render() 가 본문을 새로 그린다
+        await page.click('#selectAllBtn')
+        await page.selectOption('#bulkResult', 'pass')
+        await page.click('#applyBulkBtn')
+        await expect(cell(page, '5', 'judgment')).toHaveText('적합')   // 다시 그려졌다
+        for (const f of ['ec', 'totalColiform', 'nitrate', 'benzene']) {
+            await expect(cell(page, '5', f)).toBeHidden()
+            await expect(cell(page, '1', f)).toBeHidden()
+        }
+        await expect(cell(page, '5', 'pH')).toBeVisible()
+        await expect(page.locator('th[data-field="ec"]')).toBeHidden()
+        // 필터를 풀면 다시 보인다
+        await page.selectOption('#testItemFilter', 'all')
+        await expect(cell(page, '5', 'ec')).toBeVisible()
+    })
+
+    test('농업용수 필터(생활용수 전용 열 숨김)도 다시 그린 뒤 유지된다', async ({ page }) => {
+        await openAnalysis(page)
+        await page.selectOption('#testItemFilter', '농업용수')
+        await expect(cell(page, '2', 'benzene')).toBeHidden()
+        await page.click('#selectAllBtn')
+        await page.selectOption('#bulkResult', 'fail')
+        await page.click('#applyBulkBtn')
+        await expect(cell(page, '2', 'judgment')).toHaveText('부적합')
+        await expect(cell(page, '2', 'benzene')).toBeHidden()
+        await expect(cell(page, '1', 'xylene')).toBeHidden()
+        await expect(cell(page, '2', 'nitrate')).toBeVisible()
+    })
+
     test('엑셀 내보내기에 pH 시트가 pH 한 열로 들어간다', async ({ page }) => {
         await openAnalysis(page, { 'L-ph_0': { pH: '7.1' }, 'L-agri_0': { totalColiform: '120' }, 'L-agri-global_0': { totalColiform: '33' } })
         const [download] = await Promise.all([

@@ -379,6 +379,8 @@ class WaterAnalysisManager {
 
         this.tableBody.innerHTML = '';
         this.tableBody.appendChild(fragment);
+        // 본문을 새로 그리면 열 필터(pH·농업용수)·전체보기 상태가 새 셀에서 사라진다 — 다시 적용한다
+        this.applyColumnVisibility();
         this.validateAllRanges();
     }
 
