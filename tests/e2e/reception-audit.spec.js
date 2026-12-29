@@ -9,7 +9,7 @@
 //    말하는지 — 조용한 성공은 점검이 돌지 않은 것과 구별되지 않는다.
 //
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 async function openSettings(page) {
     page.on('dialog', (d) => d.dismiss().catch(() => {}));

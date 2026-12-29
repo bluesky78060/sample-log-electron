@@ -106,7 +106,7 @@ class WaterSampleManager extends window.BaseSampleManager {
 
         // 오늘 날짜 설정
         if (this.dateInput) {
-            this.dateInput.valueAsDate = new Date();
+            this.dateInput.value = window.BaseSampleManager.today();
         }
     }
 
@@ -1262,7 +1262,7 @@ class WaterSampleManager extends window.BaseSampleManager {
         const mailDateInput = document.getElementById('mailDateInput');
         const mailDateInfo = document.getElementById('mailDateInfo');
         const mailDateModal = document.getElementById('mailDateModal');
-        const today = new Date().toISOString().split('T')[0];
+        const today = window.BaseSampleManager.today();
         if (mailDateInput) mailDateInput.value = today;
         if (mailDateInfo) mailDateInfo.textContent = `선택한 ${selectedIds.length}건의 우편발송일자를 입력하세요.`;
         if (mailDateModal) mailDateModal.classList.remove('hidden');
@@ -1940,7 +1940,7 @@ class WaterSampleManager extends window.BaseSampleManager {
                 { key: 'note', label: '비고' }
             ],
             getCommonData: () => ({
-                date: document.getElementById('importDate').value || new Date().toISOString().slice(0, 10),
+                date: document.getElementById('importDate').value || window.BaseSampleManager.today(),
                 name: document.getElementById('importName').value.trim(),
                 phone: document.getElementById('importPhone').value.trim(),
                 address: document.getElementById('importAddress').value.trim(),

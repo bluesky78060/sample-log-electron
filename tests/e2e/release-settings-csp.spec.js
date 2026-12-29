@@ -3,7 +3,7 @@
 //  - 릴리스 화면: 인라인 <script> 는 Electron CSP(script-src 'self' file:)에 막혀 다크모드·접기 버튼이 죽는다
 //  - 설정 화면: DOMPurify 가 import 평가 뒤에 대입돼, 모듈 평가 중 sanitizeHTML 이 태그를 글자로 이스케이프한다
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 test('릴리스: CSP(script-src self)가 걸려도 다크모드·접기 버튼이 동작한다 (SAMPL-1-210)', async ({ page }) => {
     // 앱(src/index.js)과 같은 script-src. 인라인 스크립트는 여기서 차단된다.

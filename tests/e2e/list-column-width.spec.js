@@ -19,7 +19,7 @@
 //    2560px면 여유가 836px로 열 열 개분이다.
 //
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 /** 흡수 열 — 이 열만은 폭이 변해도 된다 (그러라고 만든 것이다) */
 const ABSORBER = 'col-lot-address';

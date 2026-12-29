@@ -4,10 +4,10 @@
 // 데이터 손실 위험(다른 시료에 결과가 들어감)이 있는 변경이라 진짜 화면 경로를 탄다:
 // 등록 버튼·수정 버튼·삭제 확인창·완료 버튼·엑셀 내보내기·접수대장 가져오기.
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect, thisYear } = require('./helpers/fixtures');
 
 const EXPECTED_VERSION = require('../../package.json').version;
-const YEAR = new Date().getFullYear();
+const YEAR = thisYear();
 
 /** @param {import('@playwright/test').Page} page @param {Array<Object>} [seed] */
 async function openSoil(page, seed) {

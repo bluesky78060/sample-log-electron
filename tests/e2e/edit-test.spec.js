@@ -1,5 +1,5 @@
 // @ts-check
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 test.describe('수정 기능 테스트', () => {
   test('토양 페이지에서 수정 시 입력이 가능한지 확인', async ({ page }) => {
@@ -16,7 +16,7 @@ test.describe('수정 기능 테스트', () => {
 
     // 데이터를 직접 추가하고 렌더링 함수 호출
     await page.evaluate(() => {
-      const year = new Date().getFullYear();
+      const year = new Date().getFullYear(); // 브라우저 안 — 시계는 context 가 건다
       const testData = [{
         id: 'test-1',
         receptionNumber: '1',

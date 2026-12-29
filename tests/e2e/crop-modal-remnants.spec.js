@@ -10,7 +10,7 @@
 //    옮겨갔지만 `.crop-list li` 규칙은 여전히 그 `li`에 적용된다.
 //
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 const EXPECTED_VERSION = require('../../package.json').version;
 

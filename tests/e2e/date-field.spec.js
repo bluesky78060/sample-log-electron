@@ -1,5 +1,5 @@
 // @ts-check
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 /**
  * 공용 날짜 입력 (SAMPL-1-194): 5폼 접수일자가 년-월-일 텍스트 입력 + 달력 버튼이고, 저장 값은 ISO 그대로다.
@@ -76,6 +76,8 @@ async function closeResultModal(page) {
 for (const t of TYPES) {
     test.describe(`${t.key} 접수일자 날짜칸`, () => {
         test.beforeEach(async ({ page }) => {
+            // 이 spec 은 2026 날짜를 저장 값으로 시험한다 — 올해가 아니면 뜨는 해 확인창(SAMPL-1-225)은 받아들인다
+            page.on('dialog', (d) => d.accept());
             await page.goto(t.path);
             await page.evaluate(() => localStorage.clear());
             await page.reload();

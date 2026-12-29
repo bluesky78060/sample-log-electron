@@ -4,7 +4,7 @@
 // `.form-group input { width: 100% }`가 체크박스·라디오에도 걸려 박스가 테두리 입력칸이 되고
 // 라벨이 오른쪽 끝으로 밀렸다. 박스의 실제 폭과, 라벨과 같은 줄에 있는지를 잰다.
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 test('설정의 체크박스·라디오는 입력칸처럼 늘어나지 않고 라벨과 한 줄에 놓인다', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });

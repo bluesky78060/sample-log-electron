@@ -3,10 +3,10 @@
 //
 // 합성 데이터만 쓴다. 클라우드로 나가는 길(firebase·firestore·juso 등)은 전부 abort 한다.
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect, thisYear } = require('./helpers/fixtures');
 const { auditDark, formatFinding } = require('./helpers/dark-audit');
 
-const YEAR = String(new Date().getFullYear());
+const YEAR = String(thisYear());
 const STORAGE_KEY = `compostSampleLogs_${YEAR}`;
 
 /** @param {import('@playwright/test').Page} page @param {{ theme?: string, seed?: any[] | null, now?: string | null }} [o] */

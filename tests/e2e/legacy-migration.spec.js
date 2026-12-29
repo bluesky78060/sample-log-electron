@@ -1,5 +1,5 @@
 // @ts-check
-const { test, expect } = require('@playwright/test');
+const { test, expect, thisYear } = require('./helpers/fixtures');
 
 /**
  * L1 리팩토링 안전망: migrateCompletedField 레거시 필드 마이그레이션 시드 테스트
@@ -34,7 +34,7 @@ test.describe('migrateCompletedField 레거시 필드 마이그레이션', () =>
         await page.goto('/water/');
         await page.evaluate(() => localStorage.clear());
 
-        const year = new Date().getFullYear();
+        const year = thisYear();
         await page.evaluate((y) => {
             localStorage.setItem(`waterSampleLogs_${y}`, JSON.stringify([
                 {
@@ -114,7 +114,7 @@ test.describe('migrateCompletedField 레거시 필드 마이그레이션', () =>
         await page.goto('/heavy-metal/');
         await page.evaluate(() => localStorage.clear());
 
-        const year = new Date().getFullYear();
+        const year = thisYear();
         await page.evaluate((y) => {
             localStorage.setItem(`heavyMetalSampleLogs_${y}`, JSON.stringify([
                 {

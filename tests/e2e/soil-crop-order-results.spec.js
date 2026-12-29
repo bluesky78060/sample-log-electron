@@ -2,9 +2,9 @@
 // SAMPL-1-202 재현: 흙토람 검정결과는 행 자리 키(`${id}_${필지}_c${작물}`·`_s${하위}_c${작물}`)에 저장된다.
 // 한 레코드 안의 작물 순서가 바뀌면 결과가 작물을 따라가지 않는가 — 화면 경로로만 확인한다.
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect, thisYear } = require('./helpers/fixtures');
 
-const YEAR = new Date().getFullYear();
+const YEAR = thisYear();
 const RESULTS_KEY = `soilTestResults_${YEAR}`;
 
 /** 작물 둘(고추·배추) + 하위 지번 하나(마늘·무)를 한 레코드에 담은 필지 — 하위필지가 있어 분할하지 않는 모양 */

@@ -1,5 +1,5 @@
 // @ts-check
-const { test, expect } = require('@playwright/test');
+const { test, expect, today } = require('./helpers/fixtures');
 
 /**
  * L1 리팩토링 안전망: 5개 시료 타입 공통 CRUD 스모크
@@ -103,8 +103,7 @@ const TYPES = [
         fillRequired: async (page) => {
             await page.fill('#samplingLocation', '봉화군 내성리');
             await page.fill('#cropName', '벼');
-            const today = new Date().toISOString().split('T')[0];
-            await page.fill('#samplingDate', today);
+            await page.fill('#samplingDate', today());
             // 분석항목: 체크박스가 CSS로 숨겨질 수 있으므로 label 클릭 방식 사용
             await page.locator('label.analysis-item').first().click();
             // 목적 라디오 — 첫 번째(일반재배) label 클릭

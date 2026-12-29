@@ -1,11 +1,11 @@
 // @ts-check
-const { test, expect } = require('@playwright/test')
+const { test, expect, thisYear } = require('./helpers/fixtures')
 
 /**
  * SAMPL-1-205: 수정 중 편집 내용이 어긋나는 경로 (soil 쪽 PR #13 에서 고친 3건의 electron 대응).
  * 합성 자료만 쓴다.
  */
-const YEAR = new Date().getFullYear()
+const YEAR = thisYear()
 
 const mk = (o) => Object.assign({
     date: `${YEAR}-03-01`, name: '합성농가', phoneNumber: '010-0000-0000',

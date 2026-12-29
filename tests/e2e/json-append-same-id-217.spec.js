@@ -3,10 +3,10 @@
 // JSON 「추가」에서 ID 가 같고 내용이 다른 접수는 사본을 만들지 않고 들이지 않으며, 건수·접수번호를 알린다.
 // ID 없는 접수는 PR 이전 그대로 추가한다(중복 제거 화면은 지금 목록에도 ID 없는 접수가 있으면 들이지 않는다).
 // 합성 데이터만 쓴다. 클라우드로 나가는 길은 전부 abort 한다. ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test')
+const { test, expect, thisYear } = require('./helpers/fixtures')
 const fs = require('fs')
 
-const YEAR = new Date().getFullYear()
+const YEAR = thisYear()
 const CLOUD = /firebaseio\.com|firestore\.googleapis|identitytoolkit|securetoken|juso\.go\.kr|foodsafetykorea|rda\.go\.kr|nongsaro|api\.ipify|vworld/
 
 const TYPES = [

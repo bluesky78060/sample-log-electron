@@ -4,7 +4,7 @@
 //
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
 // JUSO API 호출은 electronAPI.jusoSearch 스텁으로 대신한다 (실제 네트워크·키 불필요).
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 const PAGES = ['soil', 'compost', 'pesticide', 'water', 'heavy-metal'];
 

@@ -3,10 +3,10 @@
 //
 // 진짜 화면 경로를 탄다: 설정 체크박스·등록 버튼·목록 완료/삭제 버튼·등록결과 창·엑셀 내보내기.
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect, thisYear } = require('./helpers/fixtures');
 
 const EXPECTED_VERSION = require('../../package.json').version;
-const YEAR = new Date().getFullYear();
+const YEAR = thisYear();
 
 /** @param {import('@playwright/test').Page} page @param {{logs?: Array<Object>, sublots?: boolean}} [opt] */
 async function openSoil(page, opt = {}) {

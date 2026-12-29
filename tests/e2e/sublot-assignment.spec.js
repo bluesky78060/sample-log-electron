@@ -11,7 +11,7 @@
 // 이제 배정은 **실제 이동**이다. 화면·저장·내보내기가 같은 것을 말한다.
 //
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect, thisYear } = require('./helpers/fixtures');
 
 const EXPECTED_VERSION = require('../../package.json').version;
 
@@ -792,7 +792,7 @@ test.describe('그룹수정 × 하위필지 (SAMPL-1-161)', () => {
         await page.goto('/soil/');
         await page.evaluate(() => localStorage.clear());
 
-        const year = new Date().getFullYear();
+        const year = thisYear();
         await page.evaluate((y) => {
             const mk = (o) => Object.assign({
                 date: `${y}-03-01`, name: '그룹신원테스트', phoneNumber: '010-0000-3333',

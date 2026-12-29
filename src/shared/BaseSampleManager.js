@@ -140,8 +140,8 @@ class BaseSampleManager {
             // UI 초기화 (DOM 요소 캐싱)
             this.initUI();
 
-            // 데이터가 있는 연도 찾기
-            this.selectedYear = this.findYearWithData();
+            // 항상 올해로 연다 — 데이터가 있는 해를 고르면 새해 접수가 작년 대장에 들어간다 (SAMPL-1-225)
+            this.selectedYear = String(this.getCurrentYear());
             this.syncYearSelects(this.selectedYear);
             this.log('선택된 연도:', this.selectedYear);
 
@@ -193,6 +193,15 @@ class BaseSampleManager {
     // ========================================
 
     /**
+     * 이 기기 달력의 오늘 yyyy-mm-dd. toISOString·valueAsDate 는 UTC 라 KST 0~9시에 하루 전이 된다 (SAMPL-1-225)
+     * @param {Date} [now]
+     */
+    static today(now = new Date()) {
+        const p = (n) => String(n).padStart(2, '0');
+        return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+    }
+
+    /**
      * 현재 연도 반환
      */
     getCurrentYear() {
@@ -205,29 +214,6 @@ class BaseSampleManager {
      */
     getStorageKey(year) {
         return `${this.storageKey}_${year}`;
-    }
-
-    /**
-     * 데이터가 있는 연도 자동 감지
-     */
-    findYearWithData() {
-        const currentYear = this.getCurrentYear();
-        // 현재 연도부터 2020년까지 검색
-        for (let year = currentYear; year >= 2020; year--) {
-            const key = this.getStorageKey(year);
-            const data = localStorage.getItem(key);
-            if (data) {
-                try {
-                    const parsed = JSON.parse(data);
-                    if (Array.isArray(parsed) && parsed.length > 0) {
-                        return year.toString();
-                    }
-                } catch (e) {
-                    this.log('JSON 파싱 오류 (무시됨):', key, e.message);
-                }
-            }
-        }
-        return currentYear.toString();
     }
 
     /**
@@ -2041,6 +2027,7 @@ class BaseSampleManager {
         }
         // 날짜칸의 잘못된 글자는 FormData 로 그대로 나간다 — 제출 버튼이 native 검증을 거치지 않는 타입(heavy-metal)도 여기서 막는다 (SAMPL-1-194)
         if (window.DateField && !window.DateField.reportInvalid(this.form)) return;
+        if (!this.confirmReceptionYear()) return; // 취소하면 저장도 입력 변경도 없다
         this._submitting = true;
         this.setSubmitBusy(true);
         try {
@@ -2053,6 +2040,27 @@ class BaseSampleManager {
                 this.navSubmitBtn?.focus?.();
             }
         }
+    }
+
+    /**
+     * 접수일자의 해가 저장될 대장의 해나 오늘의 해와 다르면 묻는다. 새 접수와, 접수일자를 바꾼 수정에만 건다 (SAMPL-1-225)
+     * 5개 화면의 접수·수정 저장이 모두 runGuardedSubmit 을 지나므로 여기 한 곳에서 처리한다.
+     * @returns {boolean} 계속 저장할지
+     */
+    confirmReceptionYear() {
+        const date = this.dateInput?.value ?? document.getElementById('date')?.value ?? '';
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return true; // 비었거나 잘못된 날짜는 각 화면의 검증이 안내한다
+        if (this.isEditing() && this._editOrigin?.dates?.includes(date)) return true; // 날짜를 안 바꾼 수정
+        const year = date.slice(0, 4);
+        const ledger = String(this.selectedYear);
+        const thisYear = String(this.getCurrentYear());
+        if (year === ledger && year === thisYear) return true;
+        const lines = [];
+        if (year !== ledger) lines.push(`접수일자 ${date}의 해(${year}년)가 지금 열린 ${ledger}년 대장과 다릅니다.`);
+        else lines.push(`접수일자 ${date}가 올해(${thisYear}년)가 아닙니다.`);
+        lines.push(`이대로 저장하면 ${ledger}년 대장에 ${ledger}년 접수번호로 들어갑니다.`);
+        lines.push('그대로 저장하시겠습니까? 취소하면 입력한 내용은 그대로 남습니다.');
+        return confirm(lines.join('\n'));
     }
 
     /** 후보 화면이 닫히며 돌려줄 포커스 — 가드 중엔 버튼이 disabled라 해제 뒤로 미룬다 */
@@ -2295,7 +2303,8 @@ class BaseSampleManager {
         const byId = new Map(this.sampleLogs.map(l => [String(l.id), l]));
         const prints = new Map();
         for (const id of ids) if (byId.has(id)) prints.set(id, window.YearBucketMerge.content(byId.get(id)));
-        this._editOrigin = { year: String(this.selectedYear), prints };
+        const dates = [...byId.entries()].filter(([id]) => prints.has(id)).map(([, l]) => l.date);
+        this._editOrigin = { year: String(this.selectedYear), prints, dates };
     }
 
     /**
@@ -2337,7 +2346,7 @@ class BaseSampleManager {
         // 날짜: 보존값이 있으면 복원, 없으면 오늘
         if (dateEl) {
             if (savedDate) dateEl.value = savedDate;
-            else dateEl.valueAsDate = new Date();
+            else dateEl.value = BaseSampleManager.today();
         }
 
         // 접수번호 재생성

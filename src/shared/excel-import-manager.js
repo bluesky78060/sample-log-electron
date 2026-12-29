@@ -88,7 +88,7 @@ class ExcelImportManager {
         if (this.config.setDefaultDate !== false) {
             const importDateEl = document.getElementById('importDate');
             if (importDateEl) {
-                importDateEl.valueAsDate = new Date();
+                importDateEl.value = window.BaseSampleManager.today();
             }
         }
 

@@ -1,5 +1,5 @@
 // @ts-check
-const { test, expect } = require('@playwright/test')
+const { test, expect, thisYear } = require('./helpers/fixtures')
 
 /**
  * SAMPL-1-147 회귀 테스트: 목록 → [수정] 시 기본정보 저장 실패
@@ -11,7 +11,7 @@ const { test, expect } = require('@playwright/test')
  *  ④ 편집 시 레코드 재조립에서 폼 외부 필드 유실 (수질 mailDate / 중금속 mailDate+testResult)
  */
 
-const YEAR = new Date().getFullYear()
+const YEAR = thisYear()
 
 /**
  * 수질 레코드 1건.

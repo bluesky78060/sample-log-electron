@@ -2,10 +2,10 @@
 // SAMPL-1-219: ID 없는 옛 접수 2건 중 하나를 골라 조작하면 그 접수에만 적용된다.
 // 행의 dataset.id 가 모두 "undefined" 라 하나를 고르면 둘 다 지워지거나, 수정이 새 접수로 들어갔다.
 // 합성 데이터만 쓴다. 클라우드로 나가는 길은 전부 abort 한다. ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test')
+const { test, expect, thisYear, today } = require('./helpers/fixtures')
 const fs = require('fs')
 
-const YEAR = new Date().getFullYear()
+const YEAR = thisYear()
 const CLOUD = /firebaseio\.com|firestore\.googleapis|identitytoolkit|securetoken|juso\.go\.kr|foodsafetykorea|rda\.go\.kr|nongsaro|api\.ipify|vworld/
 
 const soilRecord = () => ({
@@ -37,7 +37,7 @@ const TYPES = [
         fill: async (page) => {
             await page.fill('#samplingLocation', '봉화군 내성리')
             await page.fill('#cropName', '벼')
-            await page.fill('#samplingDate', new Date().toISOString().split('T')[0])
+            await page.fill('#samplingDate', today())
             await page.locator('label.analysis-item').first().click()
             await page.locator('input[name="purpose"]').first().evaluate(el => /** @type {HTMLElement} */ (el).click())
             await page.click('.reception-method-btn[data-method="우편"]')

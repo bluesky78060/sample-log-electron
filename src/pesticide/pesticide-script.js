@@ -243,7 +243,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
     initViews() {
         // 오늘 날짜 설정
         if (this.dateInput) {
-            this.dateInput.valueAsDate = new Date();
+            this.dateInput.value = window.BaseSampleManager.today();
         }
 
         // 기존 데이터 마이그레이션 (년도 없는 기존 데이터를 현재 년도로 이동)
@@ -960,7 +960,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
         this.form.reset();
         // yearSelect 복원: form.reset()이 yearSelect를 첫 옵션(2025)으로 되돌리므로 복원
         { const _yearSelect = document.getElementById('yearSelect'); if (_yearSelect && this.selectedYear) _yearSelect.value = this.selectedYear; }
-        this.dateInput.valueAsDate = new Date();
+        this.dateInput.value = window.BaseSampleManager.today();
 
         // 주소 필드 초기화
         this.addressPostcode.value = '';
@@ -1709,7 +1709,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
         const mailDateInput = document.getElementById('mailDateInput');
         const mailDateInfo = document.getElementById('mailDateInfo');
         const mailDateModal = document.getElementById('mailDateModal');
-        const today = new Date().toISOString().split('T')[0];
+        const today = window.BaseSampleManager.today();
         if (mailDateInput) mailDateInput.value = today;
         if (mailDateInfo) mailDateInfo.textContent = `선택한 ${selectedIds.length}건의 우편발송일자를 입력하세요.`;
         if (mailDateModal) mailDateModal.classList.remove('hidden');
@@ -1851,7 +1851,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
         if (completedRateEl) completedRateEl.textContent = `${completedRate}%`;
         if (pendingRateEl) pendingRateEl.textContent = `${pendingRate}%`;
         const monthRange = document.getElementById('statsMonthRange');
-        if (monthRange) monthRange.textContent = `${new Date().getFullYear()}년 1월 ~ 12월`;
+        if (monthRange) monthRange.textContent = `${this.selectedYear}년 1월 ~ 12월`;
 
         this.renderBarChart('statsByCategory', stats.byCategory, 'category', true);
         this.renderBarChart('statsByPurpose', stats.byPurpose, 'purpose', false);
@@ -3016,7 +3016,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
                 { key: 'note', label: '비고' }
             ],
             getCommonData: () => ({
-                date: document.getElementById('importDate').value || new Date().toISOString().slice(0, 10),
+                date: document.getElementById('importDate').value || window.BaseSampleManager.today(),
                 name: document.getElementById('importName').value.trim(),
                 phone: document.getElementById('importPhone').value.trim(),
                 address: document.getElementById('importAddress').value.trim(),

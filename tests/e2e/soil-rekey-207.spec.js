@@ -1,9 +1,9 @@
 // @ts-check
 // SAMPL-1-207: PR #66 재리뷰 MAJOR 5건 재현 — 결과 이동이 두 창·대기 중 저장·저장 실패와 겹칠 때.
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저. 합성 자료만 쓴다.
-const { test, expect } = require('@playwright/test');
+const { test, expect, thisYear } = require('./helpers/fixtures');
 
-const YEAR = new Date().getFullYear();
+const YEAR = thisYear();
 const RESULTS_KEY = `soilTestResults_${YEAR}`;
 
 /** 한 필지에 작물 crops (하위 지번 없음) */

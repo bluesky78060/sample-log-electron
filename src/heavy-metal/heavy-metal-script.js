@@ -325,7 +325,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
         if (selectedItems.length === 0) { showToast('분석의뢰 항목을 1개 이상 선택해주세요.', 'error'); return; }
         if (!selectedPurpose) { showToast('목적(용도)을 선택해주세요.', 'error'); return; }
 
-        const today = new Date().toISOString().split('T')[0];
+        const today = window.BaseSampleManager.today();
 
         // 공통 입력 필드는 Base collectCommonFormData로 수집 (L1 Phase 3 P3-A)
         // date/name/phoneNumber는 heavy-metal 고유 동작(기본값 today, trim)을 보존하기 위해 오버라이드
@@ -433,7 +433,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
     onAfterFormReset() {
         // 채취일자도 오늘로
         const samplingDateInput = document.getElementById('samplingDate');
-        if (samplingDateInput) samplingDateInput.value = new Date().toISOString().split('T')[0];
+        if (samplingDateInput) samplingDateInput.value = window.BaseSampleManager.today();
 
         // 수령 방법 선택 초기화
         document.querySelectorAll('.reception-method-btn').forEach(btn => btn.classList.remove('active', 'selected'));
@@ -692,7 +692,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
         if (completedRateEl) completedRateEl.textContent = `${completedRate}%`;
         if (pendingRateEl) pendingRateEl.textContent = `${pendingRate}%`;
         const monthRange = document.getElementById('statsMonthRange');
-        if (monthRange) monthRange.textContent = `${new Date().getFullYear()}년 1월 ~ 12월`;
+        if (monthRange) monthRange.textContent = `${this.selectedYear}년 1월 ~ 12월`;
 
         // 분석항목별 통계
         const byAnalysisItem = {};
@@ -973,7 +973,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
     // ========================================
     openMailDateModal(indices) {
         this.pendingMailDateIndices = indices;
-        const today = new Date().toISOString().split('T')[0];
+        const today = window.BaseSampleManager.today();
         const mailDateInput = document.getElementById('mailDateInput');
         const mailDateInfo = document.getElementById('mailDateInfo');
         const mailDateModal = document.getElementById('mailDateModal');
@@ -1013,7 +1013,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
         const showToast = window.showToast;
 
         // 오늘 날짜 설정
-        const today = new Date().toISOString().split('T')[0];
+        const today = window.BaseSampleManager.today();
         const dateInput = document.getElementById('date');
         const samplingDateInput = document.getElementById('samplingDate');
         if (dateInput && !dateInput.value) dateInput.value = today;
@@ -1729,7 +1729,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
                 return undefined;
             },
             getCommonData: () => ({
-                date: document.getElementById('importDate').value || new Date().toISOString().slice(0, 10),
+                date: document.getElementById('importDate').value || window.BaseSampleManager.today(),
                 name: document.getElementById('importName').value.trim(),
                 phone: document.getElementById('importPhone').value.trim(),
                 address: document.getElementById('importAddress').value.trim(),

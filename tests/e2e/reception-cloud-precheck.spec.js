@@ -12,7 +12,7 @@
 //       다만 확인하지 못했다는 사실을 조용히 넘기지 않는다.
 //
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 async function openSoil(page) {
     page.on('dialog', (d) => d.dismiss().catch(() => {}));
@@ -67,7 +67,7 @@ async function fillForm(page, receptionNumber, lot = '문단리 224') {
         set('receptionMethod', '방문');
         set('name', '홍길동');
         set('phoneNumber', '010-1234-5678');
-        set('date', '2026-08-21');
+        set('date', `${new Date().getFullYear()}-08-21`); // 올해 — 해가 다르면 확인창이 뜬다(SAMPL-1-225)
         set('receptionNumber', rn);
         const purpose = /** @type {any} */ (document.getElementById('purpose'));
         if (purpose && purpose.options.length > 1) {
