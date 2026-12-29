@@ -1645,6 +1645,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                 unitButtons.forEach(b => b.classList.remove('active'));
                 btn.classList.add('active');
                 unitToggle.dataset.unit = newUnit;
+                this.updateFirstCrop(parcelId);
             });
         });
     }
