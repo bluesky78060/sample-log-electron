@@ -261,7 +261,7 @@ class CompostSampleManager extends window.BaseSampleManager {
 
     buildTableRow(logItem, index) {
         const row = document.createElement('tr');
-        row.dataset.id = logItem.id;
+        row.dataset.id = this.rowRef(logItem);
 
         const sampleTypeBadge = this.getSampleTypeBadge(logItem.sampleType);
         const animalTypeBadge = this.getAnimalTypeBadge(logItem.animalType);
@@ -299,7 +299,7 @@ class CompostSampleManager extends window.BaseSampleManager {
         const checkbox = document.createElement('input');
         checkbox.type = 'checkbox';
         checkbox.className = 'row-checkbox';
-        checkbox.dataset.id = logItem.id;
+        checkbox.dataset.id = this.rowRef(logItem);
         tdCheckbox.appendChild(checkbox);
         row.appendChild(tdCheckbox);
 
@@ -308,7 +308,7 @@ class CompostSampleManager extends window.BaseSampleManager {
         tdComplete.className = 'col-complete sticky-col';
         const btnComplete = document.createElement('button');
         btnComplete.className = `btn-complete ${logItem.isComplete ? 'completed' : ''}`;
-        btnComplete.dataset.id = logItem.id;
+        btnComplete.dataset.id = this.rowRef(logItem);
         btnComplete.title = logItem.isComplete ? '완료됨' : '완료 표시';
         btnComplete.textContent = logItem.isComplete ? '✅' : '⬜';
         tdComplete.appendChild(btnComplete);
@@ -319,7 +319,7 @@ class CompostSampleManager extends window.BaseSampleManager {
         tdResult.className = 'col-result sticky-col';
         const btnResult = document.createElement('button');
         btnResult.className = `btn-result ${logItem.testResult === 'pass' ? 'pass' : logItem.testResult === 'fail' ? 'fail' : ''}`;
-        btnResult.dataset.id = logItem.id;
+        btnResult.dataset.id = this.rowRef(logItem);
         btnResult.title = logItem.testResult === 'pass' ? '적합' : logItem.testResult === 'fail' ? '부적합' : '미판정 (클릭하여 변경)';
         btnResult.textContent = logItem.testResult === 'pass' ? '적합' : logItem.testResult === 'fail' ? '부적합' : '-';
         tdResult.appendChild(btnResult);
@@ -330,7 +330,7 @@ class CompostSampleManager extends window.BaseSampleManager {
         tdMaturity.className = 'col-maturity sticky-col';
         const selectMaturity = document.createElement('select');
         selectMaturity.className = 'maturity-select';
-        selectMaturity.dataset.id = logItem.id;
+        selectMaturity.dataset.id = this.rowRef(logItem);
         const maturityOptions = ['', '미부숙', '부숙초기', '부숙중기', '부숙완료', '완전부숙'];
         maturityOptions.forEach(opt => {
             const option = document.createElement('option');
@@ -348,7 +348,7 @@ class CompostSampleManager extends window.BaseSampleManager {
         const inputMoisture = document.createElement('input');
         inputMoisture.type = 'text';
         inputMoisture.className = 'moisture-input';
-        inputMoisture.dataset.id = logItem.id;
+        inputMoisture.dataset.id = this.rowRef(logItem);
         inputMoisture.value = logItem.moisture || '';
         inputMoisture.placeholder = '%';
         inputMoisture.maxLength = 10;
@@ -475,7 +475,7 @@ class CompostSampleManager extends window.BaseSampleManager {
         tdAnalysis.className = 'col-analysis';
         const btnAnalysis = document.createElement('button');
         btnAnalysis.className = 'btn-analysis-open';
-        btnAnalysis.dataset.id = logItem.id;
+        btnAnalysis.dataset.id = this.rowRef(logItem);
         btnAnalysis.title = '분석결과 입력/수정';
         const existingResult = this.loadCompostTestResult(logItem.id);
         if (existingResult && (existingResult.moisture || existingResult.maturity)) {
@@ -492,12 +492,12 @@ class CompostSampleManager extends window.BaseSampleManager {
         tdAction.className = 'col-action';
         const btnEdit = document.createElement('button');
         btnEdit.className = 'btn-edit';
-        btnEdit.dataset.id = logItem.id;
+        btnEdit.dataset.id = this.rowRef(logItem);
         btnEdit.title = '수정';
         btnEdit.textContent = '✏️';
         const btnDelete = document.createElement('button');
         btnDelete.className = 'btn-delete';
-        btnDelete.dataset.id = logItem.id;
+        btnDelete.dataset.id = this.rowRef(logItem);
         btnDelete.title = '삭제';
         btnDelete.textContent = '🗑️';
         tdAction.appendChild(btnEdit);
@@ -1387,7 +1387,7 @@ class CompostSampleManager extends window.BaseSampleManager {
     // ========================================
 
     toggleComplete(id) {
-        const log = this.sampleLogs.find(l => String(l.id) === String(id));
+        const log = this.findLog(id);
         if (!log) {
             // 배지를 눌렀는데 아무 일도 안 일어나는 조용한 실패 방지 (SAMPL-1-148)
             this.notifyEditTargetMissing('toggleComplete', { requestedId: id });
@@ -1404,7 +1404,7 @@ class CompostSampleManager extends window.BaseSampleManager {
     // ========================================
 
     toggleTestResult(id) {
-        const log = this.sampleLogs.find(l => String(l.id) === String(id));
+        const log = this.findLog(id);
         if (!log) {
             this.notifyEditTargetMissing('toggleTestResult', { requestedId: id });
             return;
@@ -1431,7 +1431,7 @@ class CompostSampleManager extends window.BaseSampleManager {
     // ========================================
 
     updateMaturity(id, value) {
-        const logItem = this.sampleLogs.find(l => String(l.id) === String(id));
+        const logItem = this.findLog(id);
         if (!logItem) {
             // 인라인 입력이 반영되지 않는 조용한 실패 방지 (SAMPL-1-148)
             this.notifyEditTargetMissing('updateMaturity', { requestedId: id });
@@ -1444,7 +1444,7 @@ class CompostSampleManager extends window.BaseSampleManager {
     }
 
     updateMoisture(id, value) {
-        const logItem = this.sampleLogs.find(l => String(l.id) === String(id));
+        const logItem = this.findLog(id);
         if (!logItem) {
             this.notifyEditTargetMissing('updateMoisture', { requestedId: id });
             return;
@@ -1545,7 +1545,7 @@ class CompostSampleManager extends window.BaseSampleManager {
                 }
 
                 if (confirm(`선택한 ${selectedIds.length}건을 삭제하시겠습니까?`)) {
-                    this.sampleLogs = this.sampleLogs.filter(log => !selectedIds.includes(String(log.id)));
+                    this.sampleLogs = this.sampleLogs.filter(log => !selectedIds.includes(this.rowRef(log)));
                     if (!this.saveLogs()) return; // 못 지웠다 — 클라우드에서도 지우지 않는다
                     this.filterAndRenderLogs();
                     this.selectAllCheckbox.checked = false;
@@ -1554,7 +1554,7 @@ class CompostSampleManager extends window.BaseSampleManager {
                     // Firebase에서도 삭제 (await로 완료 보장)
                     if (window.firestoreDb?.isEnabled()) {
                         try {
-                            await Promise.all(selectedIds.map(id =>
+                            await Promise.all(this.cloudIds(selectedIds).map(id =>
                                 window.firestoreDb.delete('compost', parseInt(this.selectedYear, 10), id)
                             ));
                             this.log('Firebase 일괄 삭제 완료:', selectedIds.length, '건');
@@ -1592,7 +1592,7 @@ class CompostSampleManager extends window.BaseSampleManager {
 
                 this.openLabelPrintWithData(this.sampleLogs);
             } else {
-                const selectedLogs = this.sampleLogs.filter(log => selectedIds.includes(String(log.id)));
+                const selectedLogs = this.sampleLogs.filter(log => selectedIds.includes(this.rowRef(log)));
                 this.openLabelPrintWithData(selectedLogs);
             }
         });
@@ -1635,13 +1635,18 @@ class CompostSampleManager extends window.BaseSampleManager {
 
                 let updatedCount = 0;
                 this.sampleLogs = this.sampleLogs.map(log => {
-                    if (this.pendingMailDateIds.includes(String(log.id))) {
+                    if (this.pendingMailDateIds.includes(this.rowRef(log))) {
                         updatedCount++;
                         return { ...log, mailDate: inputDate, updatedAt: new Date().toISOString() };
                     }
                     return log;
                 });
 
+                if (updatedCount === 0) { // 고른 접수가 다시 읽기 등으로 사라졌다 — 성공으로 닫지 않는다
+                    this.notifyEditTargetMissing('mailDate', { requestedIds: this.pendingMailDateIds }, window.BaseSampleManager.PICK_TARGET_MISSING_MESSAGE);
+                    closeModalFn();
+                    return;
+                }
                 if (!this.saveLogs()) return; // 창은 열어 둔다 — 다시 누를 수 있게
                 this.filterAndRenderLogs();
                 this.selectAllCheckbox.checked = false;
@@ -2170,7 +2175,7 @@ class CompostSampleManager extends window.BaseSampleManager {
             // 선택된 항목이 있으면 해당 항목만 내보내기
             const selectedIds = Array.from(document.querySelectorAll('.row-checkbox:checked')).map(cb => cb.dataset.id);
             const logsToExport = selectedIds.length > 0
-                ? this.sampleLogs.filter(log => selectedIds.includes(log.id))
+                ? this.sampleLogs.filter(log => selectedIds.includes(this.rowRef(log)))
                 : this.sampleLogs;
 
             if (selectedIds.length > 0) {
@@ -2522,7 +2527,8 @@ class CompostSampleManager extends window.BaseSampleManager {
         const compostAnalysisViewBtn = document.getElementById('compostAnalysisViewBtn');
         if (compostAnalysisViewBtn) compostAnalysisViewBtn.addEventListener('click', () => {
             localStorage.setItem('compostAnalysis_year', this.selectedYear);
-            const selectedIds = Array.from(document.querySelectorAll('.row-checkbox:checked')).map(cb => cb.dataset.id).filter(Boolean);
+            const selectedIds = this.idsForHandoff(Array.from(document.querySelectorAll('.row-checkbox:checked')).map(cb => cb.dataset.id).filter(Boolean));
+            if (!selectedIds) return;
             localStorage.setItem('compostAnalysis_selected_ids', JSON.stringify(selectedIds));
 
             const isElectron = window.electronAPI?.isElectron === true;
@@ -2602,7 +2608,9 @@ class CompostSampleManager extends window.BaseSampleManager {
     }
 
     openCompostAnalysisModal(logId) {
-        const log = this.sampleLogs.find(l => String(l.id) === String(logId));
+        logId = this.idForEdit(logId);
+        if (logId === null) return;
+        const log = this.findLog(logId);
         if (!log) {
             this.notifyEditTargetMissing('openCompostAnalysisModal', { requestedId: logId },
                 window.BaseSampleManager.ANALYSIS_TARGET_MISSING_MESSAGE);

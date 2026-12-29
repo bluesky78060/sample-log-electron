@@ -76,36 +76,37 @@
      * 선택된 항목은 본번이 비어도 무조건 포함하고, 그 외에는 선택 그룹과 일치할 때만 포함한다.
      * @param {Array<{id: *, receptionNumber?: string, landClass1?: string}>} logs
      * @param {Array<string|number>} selectedIds
-     * @returns {Set<string>} 대상 id 문자열 집합
+     * @param {(log: any) => string} [keyOf] 선택 값과 견줄 로그의 값 — 화면 행 값(rowRef)을 쓰면 ID 없는 접수도 가린다 (SAMPL-1-219)
+     * @returns {Set<string>} 대상 값(keyOf) 집합
      */
-    function computeBulkTargetIds(logs, selectedIds) {
+    function computeBulkTargetIds(logs, selectedIds, keyOf = (l) => String(l.id)) {
         const all = logs || [];
         const selectedSet = new Set((selectedIds || []).map(String));
         // 선택된 항목들의 그룹 키 목록 (본번 있는 것만)
         const selectedGroups = (selectedIds || [])
             .map(id => {
-                const log = all.find(l => String(l.id) === String(id));
+                const log = all.find(l => keyOf(l) === String(id));
                 return { ...parseReceptionGroup(log?.receptionNumber || ''), landClass: landClassOf(log?.landClass1) };
             })
             .filter(g => g.base);
         const selectedBundles = new Set((selectedIds || [])
-            .map(id => bundleOf(all.find(l => String(l.id) === String(id))))
+            .map(id => bundleOf(all.find(l => keyOf(l) === String(id))))
             .filter(Boolean));
 
         const targetIds = new Set();
         all.forEach(log => {
-            if (selectedSet.has(String(log.id))) {
-                targetIds.add(String(log.id));
+            if (selectedSet.has(keyOf(log))) {
+                targetIds.add(keyOf(log));
                 return;
             }
             if (selectedBundles.has(bundleOf(log))) {
-                targetIds.add(String(log.id));
+                targetIds.add(keyOf(log));
                 return;
             }
             const g = parseReceptionGroup(log.receptionNumber || '');
             const cls = landClassOf(log.landClass1);
             if (g.base && selectedGroups.some(s => s.base === g.base && s.isFill === g.isFill && s.landClass === cls)) {
-                targetIds.add(String(log.id));
+                targetIds.add(keyOf(log));
             }
         });
         return targetIds;

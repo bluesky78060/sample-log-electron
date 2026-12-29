@@ -116,7 +116,7 @@ class WaterSampleManager extends window.BaseSampleManager {
     buildTableRow(item, index) {
         const log = item;
         const row = document.createElement('tr');
-        row.dataset.id = log.id;
+        row.dataset.id = this.rowRef(log);
 
         // 주소에서 우편번호 분리
         const addressFull = [log.addressRoad || log.address, log.addressDetail].filter(Boolean).join(' ') || '';
@@ -165,7 +165,7 @@ class WaterSampleManager extends window.BaseSampleManager {
         const checkbox = document.createElement('input');
         checkbox.type = 'checkbox';
         checkbox.className = 'row-checkbox';
-        checkbox.dataset.id = log.id;
+        checkbox.dataset.id = this.rowRef(log);
         tdCheckbox.appendChild(checkbox);
         row.appendChild(tdCheckbox);
 
@@ -174,7 +174,7 @@ class WaterSampleManager extends window.BaseSampleManager {
         tdComplete.className = 'col-complete sticky-col';
         const btnComplete = document.createElement('button');
         btnComplete.className = `btn-complete ${log.isComplete ? 'completed' : ''}`;
-        btnComplete.dataset.id = log.id;
+        btnComplete.dataset.id = this.rowRef(log);
         btnComplete.title = log.isComplete ? '완료됨' : '완료 표시';
         btnComplete.textContent = log.isComplete ? '\u2705' : '\u2B1C';
         tdComplete.appendChild(btnComplete);
@@ -185,7 +185,7 @@ class WaterSampleManager extends window.BaseSampleManager {
         tdResult.className = 'col-result sticky-col';
         const btnResult = document.createElement('button');
         btnResult.className = `btn-result ${log.testResult === 'pass' ? 'pass' : log.testResult === 'fail' ? 'fail' : ''}`;
-        btnResult.dataset.id = log.id;
+        btnResult.dataset.id = this.rowRef(log);
         btnResult.title = log.testResult === 'pass' ? '적합' : log.testResult === 'fail' ? '부적합' : '미판정 (클릭하여 변경)';
         btnResult.textContent = log.testResult === 'pass' ? '적합' : log.testResult === 'fail' ? '부적합' : '-';
         tdResult.appendChild(btnResult);
@@ -297,7 +297,7 @@ class WaterSampleManager extends window.BaseSampleManager {
         tdAnalysis.className = 'col-analysis';
         const btnAnalysis = document.createElement('button');
         btnAnalysis.className = 'btn-analysis-open';
-        btnAnalysis.dataset.id = log.id;
+        btnAnalysis.dataset.id = this.rowRef(log);
         btnAnalysis.title = '분석결과 입력/수정';
         // 기존 결과가 있는지 확인
         const existingResult = this.loadTestResultForLog(log.id);
@@ -315,12 +315,12 @@ class WaterSampleManager extends window.BaseSampleManager {
         tdAction.className = 'col-action';
         const btnEdit = document.createElement('button');
         btnEdit.className = 'btn-edit';
-        btnEdit.dataset.id = log.id;
+        btnEdit.dataset.id = this.rowRef(log);
         btnEdit.title = '수정';
         btnEdit.textContent = '\u270F\uFE0F';
         const btnDelete = document.createElement('button');
         btnDelete.className = 'btn-delete';
-        btnDelete.dataset.id = log.id;
+        btnDelete.dataset.id = this.rowRef(log);
         btnDelete.title = '삭제';
         btnDelete.textContent = '\uD83D\uDDD1\uFE0F';
         tdAction.appendChild(btnEdit);
@@ -423,7 +423,9 @@ class WaterSampleManager extends window.BaseSampleManager {
     // 오버라이드: 샘플 수정 (그룹 멤버 조회는 Base getGroupMembers 사용)
     // ========================================
     editSample(id) {
-        const log = this.sampleLogs.find(l => String(l.id) === String(id));
+        id = this.idForEdit(id);
+        if (id === null) return;
+        const log = this.findLog(id);
         if (!log) {
             this.notifyEditTargetMissing('editSample', { requestedId: id });
             return;
@@ -905,7 +907,7 @@ class WaterSampleManager extends window.BaseSampleManager {
     // 완료/판정 토글
     // ========================================
     toggleComplete(id) {
-        const log = this.sampleLogs.find(l => String(l.id) === String(id));
+        const log = this.findLog(id);
         if (!log) {
             // 배지를 눌렀는데 아무 일도 안 일어나는 조용한 실패 방지 (SAMPL-1-148)
             this.notifyEditTargetMissing('toggleComplete', { requestedId: id });
@@ -918,7 +920,7 @@ class WaterSampleManager extends window.BaseSampleManager {
     }
 
     toggleTestResult(id) {
-        const log = this.sampleLogs.find(l => String(l.id) === String(id));
+        const log = this.findLog(id);
         if (!log) {
             this.notifyEditTargetMissing('toggleTestResult', { requestedId: id });
             return;
@@ -1553,7 +1555,7 @@ class WaterSampleManager extends window.BaseSampleManager {
                     if (!confirm(`선택된 항목이 없습니다.\n전체 ${this.sampleLogs.length}건을 라벨 인쇄하시겠습니까?`)) return;
                     this.openLabelPrintWithData(this.sampleLogs);
                 } else {
-                    const selectedLogs = this.sampleLogs.filter(log => selectedIds.includes(String(log.id)));
+                    const selectedLogs = this.sampleLogs.filter(log => selectedIds.includes(this.rowRef(log)));
                     this.openLabelPrintWithData(selectedLogs);
                 }
             });
@@ -1567,14 +1569,14 @@ class WaterSampleManager extends window.BaseSampleManager {
                     return;
                 }
                 if (confirm(`선택한 ${selectedIds.length}건을 삭제하시겠습니까?`)) {
-                    this.sampleLogs = this.sampleLogs.filter(log => !selectedIds.includes(String(log.id)));
+                    this.sampleLogs = this.sampleLogs.filter(log => !selectedIds.includes(this.rowRef(log)));
                     if (!this.saveLogs()) return; // 못 지웠다 — 클라우드에서도 지우지 않는다
                     this.filterAndRenderLogs();
                     if (selectAllCheckbox) selectAllCheckbox.checked = false;
                     this._cancelEditIfDeleted(selectedIds);
 
                     if (window.firestoreDb?.isEnabled()) {
-                        Promise.all(selectedIds.map(id =>
+                        Promise.all(this.cloudIds(selectedIds).map(id =>
                             window.firestoreDb.delete('water', parseInt(this.selectedYear, 10), id)
                         ))
                             .then(() => this.log('Firebase 일괄 삭제 완료:', selectedIds.length, '건'))
@@ -1610,13 +1612,18 @@ class WaterSampleManager extends window.BaseSampleManager {
 
                 let updatedCount = 0;
                 this.sampleLogs = this.sampleLogs.map(log => {
-                    if (this.pendingMailDateIds.includes(String(log.id))) {
+                    if (this.pendingMailDateIds.includes(this.rowRef(log))) {
                         updatedCount++;
                         return { ...log, mailDate: inputDate, updatedAt: new Date().toISOString() };
                     }
                     return log;
                 });
 
+                if (updatedCount === 0) { // 고른 접수가 다시 읽기 등으로 사라졌다 — 성공으로 닫지 않는다
+                    this.notifyEditTargetMissing('mailDate', { requestedIds: this.pendingMailDateIds }, window.BaseSampleManager.PICK_TARGET_MISSING_MESSAGE);
+                    this.closeMailDateModalFn();
+                    return;
+                }
                 if (!this.saveLogs()) return; // 창은 열어 둔다 — 다시 누를 수 있게
                 this.filterAndRenderLogs();
                 if (selectAllCheckbox) selectAllCheckbox.checked = false;
@@ -1784,7 +1791,7 @@ class WaterSampleManager extends window.BaseSampleManager {
 
                 const selectedIds = Array.from(document.querySelectorAll('.row-checkbox:checked')).map(cb => cb.dataset.id);
                 const logsToExport = selectedIds.length > 0
-                    ? this.sampleLogs.filter(log => selectedIds.includes(log.id))
+                    ? this.sampleLogs.filter(log => selectedIds.includes(this.rowRef(log)))
                     : this.sampleLogs;
 
                 if (selectedIds.length > 0) {
@@ -2002,7 +2009,8 @@ class WaterSampleManager extends window.BaseSampleManager {
         // 수질분석 결과 입력 버튼 (별도 창으로 열기)
         const waterAnalysisBtn = document.getElementById('waterAnalysisBtn');
         if (waterAnalysisBtn) waterAnalysisBtn.addEventListener('click', () => {
-            const selectedIds = Array.from(document.querySelectorAll('.row-checkbox:checked')).map(cb => cb.dataset.id).filter(Boolean);
+            const selectedIds = this.idsForHandoff(Array.from(document.querySelectorAll('.row-checkbox:checked')).map(cb => cb.dataset.id).filter(Boolean));
+            if (!selectedIds) return;
             localStorage.setItem('waterAnalysis_year', this.selectedYear);
             localStorage.setItem('waterAnalysis_selected_ids', JSON.stringify(selectedIds));
 
@@ -2078,7 +2086,9 @@ class WaterSampleManager extends window.BaseSampleManager {
     }
 
     openAnalysisModal(logId) {
-        const log = this.sampleLogs.find(l => String(l.id) === String(logId));
+        logId = this.idForEdit(logId);
+        if (logId === null) return;
+        const log = this.findLog(logId);
         if (!log) {
             this.notifyEditTargetMissing('openAnalysisModal', { requestedId: logId },
                 window.BaseSampleManager.ANALYSIS_TARGET_MISSING_MESSAGE);

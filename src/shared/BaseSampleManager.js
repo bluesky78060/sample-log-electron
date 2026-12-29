@@ -34,6 +34,11 @@ class BaseSampleManager {
 
     static YEAR_LOADING_MESSAGE = '연도 목록을 아직 다 불러오지 못해 저장하지 않았습니다. 목록이 열린 뒤 다시 해 주세요.';
 
+    /** rowRef 가 ID 없는 접수에 주는 값의 머리 */
+    static UNNAMED_REF = 'unnamed/';
+    static DELETE_TARGET_MISSING_MESSAGE = '지울 접수를 찾지 못했습니다. 목록을 다시 불러온 뒤 해 주세요.';
+    static PICK_TARGET_MISSING_MESSAGE = '고른 접수를 찾지 못했습니다. 목록에서 다시 골라 주세요.';
+
     /**
      * 분석결과 입력/저장 경로 전용 문구 (SAMPL-1-148)
      * "입력할"은 모달 열기(조회)와 저장 양쪽에서 성립한다.
@@ -316,11 +321,14 @@ class BaseSampleManager {
 
         // ID 생성 (없는 경우) — 0 도 ID 다(클라우드 문서 경로 기준 idKey)
         const unnamed = window.YearBucketMerge.hasUnnamed(this.sampleLogs);
+        const renamed = [];
         this.sampleLogs = this.sampleLogs.map(item => ({
             ...item,
-            id: window.YearBucketMerge.idKey(item.id) ? item.id : this.generateId()
+            id: window.YearBucketMerge.idKey(item.id) ? item.id : this.assignSavedId(item, renamed)
         }));
-        return this.writeYearBucket(unnamed);
+        const ok = this.writeYearBucket(unnamed);
+        if (ok) this.renameRowRefs(renamed);
+        return ok;
     }
 
     /**
@@ -555,14 +563,19 @@ class BaseSampleManager {
         this._firebaseCache.delete(this.selectedYear);  // PER-9: 캐시 무효화
 
         // 로컬 삭제 먼저 (UI 블로킹 방지)
-        this.sampleLogs = this.sampleLogs.filter(l => String(l.id) !== String(id));
+        const before = this.sampleLogs.length;
+        this.sampleLogs = this.sampleLogs.filter(l => this.rowRef(l) !== String(id));
+        if (this.sampleLogs.length === before) {
+            this.notifyEditTargetMissing('deleteSample', { requestedId: id }, BaseSampleManager.DELETE_TARGET_MISSING_MESSAGE);
+            return;
+        }
         if (!this.saveLogs()) return; // 못 지웠다 — 목록은 되돌려졌고 클라우드에서도 지우지 않는다
         this._cancelEditIfDeleted([id]);
         this.filterAndRenderLogs();
         this.showToast('삭제되었습니다.', 'success');
 
         // Firebase 삭제 (백그라운드 — 실패 시 다음 병합에서 항목이 부활할 수 있으므로 사용자에게 알림)
-        if (window.firestoreDb?.isEnabled()) {
+        if (window.firestoreDb?.isEnabled() && this.cloudIds([id]).length) {
             window.firestoreDb.delete(this.moduleKey, parseInt(this.selectedYear, 10), String(id))
                 .then(ok => {
                     if (ok) this.log('Firebase 삭제 완료:', id);
@@ -1463,6 +1476,112 @@ class BaseSampleManager {
     }
 
     /**
+     * 화면 행이 가리키는 접수 값(dataset.id) (SAMPL-1-219). ID 가 있으면 String(id), ID 없는 옛 접수는 이 창에서
+     * 그 객체에만 주는 값이다 — 객체에 붙이지 않으니 저장·내보내기로 나가지 않는다. 다시 읽거나 저장하면 객체가 바뀌어
+     * 값도 바뀌므로 목록을 다시 그린 뒤의 값만 쓴다. 창마다 무작위 머리를 붙여 가져온 파일의 ID 와도 겹치지 않게 한다.
+     * @param {any} log @returns {string}
+     */
+    rowRef(log) {
+        if (!log) return '';
+        if (window.YearBucketMerge.idKey(log.id)) return String(log.id);
+        this._unnamedRefs = this._unnamedRefs || new WeakMap();
+        let ref = this._unnamedRefs.get(log);
+        if (!ref) {
+            this._unnamedSeq = (this._unnamedSeq || 0) + 1;
+            this._unnamedSalt = this._unnamedSalt || this.generateId();
+            ref = `${BaseSampleManager.UNNAMED_REF}${this._unnamedSalt}/${this._unnamedSeq}`;
+            this._unnamedRefs.set(log, ref);
+        }
+        return ref;
+    }
+
+    /** rowRef 로 접수를 찾는다 @param {unknown} ref */
+    findLog(ref) {
+        return this.sampleLogs.find(l => this.rowRef(l) === String(ref));
+    }
+
+    /** rowRef 가 ID 없는 접수에 준 값인가 @param {unknown} ref */
+    isUnnamedRef(ref) {
+        return !!this._unnamedSalt && String(ref).startsWith(`${BaseSampleManager.UNNAMED_REF}${this._unnamedSalt}/`);
+    }
+
+    /** 클라우드에서 지울 ID 만 — ID 없는 옛 접수는 클라우드에 없다 @param {Array<unknown>} refs @returns {string[]} */
+    cloudIds(refs) {
+        return refs.filter(r => window.YearBucketMerge.idKey(r) && !this.isUnnamedRef(r)).map(String);
+    }
+
+    /** 저장이 ID 없는 접수에 ID 를 붙인다 — renameRowRefs 가 쓸 수 있게 적어 둔다 @param {any} item @param {Array<any>} renamed */
+    assignSavedId(item, renamed) {
+        const id = this.generateId();
+        renamed.push({ ref: this._unnamedRefs?.get(item), id, item });
+        return id;
+    }
+
+    /**
+     * 쓰기가 성공한 뒤, ID 를 받은 접수의 행 값을 그 ID 로 바꾼다 — 목록을 다시 그리지 않는 저장(완료·함수율 등) 뒤에도
+     * 다른 행을 고를 수 있게. 옛 객체(아직 안 그린 쪽까지 페이지 나눔이 들고 있다)도 새 ID 를 가리키게 하고, 값을
+     * 문자열로 든 곳(화면, 평탄화 행, 열린 우편발송일 창의 선택)은 바꿔 적는다 @param {Array<any>} renamed
+     */
+    renameRowRefs(renamed) {
+        if (renamed.length === 0) return;
+        this._unnamedRefs = this._unnamedRefs || new WeakMap();
+        const to = new Map();
+        for (const { ref, id, item } of renamed) {
+            this._unnamedRefs.set(item, id);
+            if (ref) to.set(ref, id);
+        }
+        if (to.size === 0) return;
+        this.tableBody?.querySelectorAll?.('[data-id]').forEach(el => {
+            const id = to.get(el.dataset.id);
+            if (id) el.dataset.id = id;
+        });
+        for (const r of this.currentFlatRows || []) {
+            const id = to.get(r._ref);
+            if (id) r._ref = id;
+        }
+        for (const k of ['pendingMailDateIds', 'pendingMailDateIndices']) {
+            if (Array.isArray(this[k])) this[k] = this[k].map(r => to.get(r) || r);
+        }
+    }
+
+    /**
+     * 수정 폼·분석결과처럼 접수를 ID 로 계속 가리킬 조작 전에 (SAMPL-1-219). ID 없는 옛 접수면 ID 를 붙여 곧바로
+     * 저장한다 — 이 창만의 값(rowRef)을 폼 상태·분석결과 키·다른 창으로 넘기지 않는다.
+     * @param {Array<unknown>} refs @returns {string[] | null} 그 접수들을 찾을 값(못 찾은 것은 그대로 — 호출자가 알린다).
+     *   저장하지 못했으면 null(저장이 되돌리고 알렸다)
+     */
+    idsForEdit(refs) {
+        const logs = refs.map(r => this.findLog(r));
+        if (!logs.some(l => l && !window.YearBucketMerge.idKey(l.id))) return refs.map(String);
+        if (!this.saveLogs()) return null; // 저장이 ID 를 붙이고, 그 객체의 rowRef 가 새 ID 가 된다(renameRowRefs)
+        this.filterAndRenderLogs?.();
+        return logs.map((l, i) => (l ? this.rowRef(l) : String(refs[i])));
+    }
+
+    /** idsForEdit 의 한 건 @param {unknown} ref @returns {string | null} */
+    idForEdit(ref) {
+        return this.idsForEdit([ref])?.[0] ?? null;
+    }
+
+    /**
+     * 분석결과·흙토람 창에 고른 접수를 넘기기 전에. 고르지 않았으면 그 창이 이 연도 전부를 보므로 ID 없는 접수 전부에
+     * ID 를 붙여 저장한다(그 창은 ID 로 결과를 적는다). 찾지 못한 이 창의 값은 넘기지 않는다 @returns {string[] | null}
+     */
+    idsForHandoff(picked) {
+        const refs = picked.length ? picked
+            : this.sampleLogs.filter(l => l && !window.YearBucketMerge.idKey(l.id)).map(l => this.rowRef(l));
+        const ids = this.idsForEdit(refs);
+        if (ids === null) return null;
+        if (!picked.length) return [];
+        const found = ids.filter(r => !this.isUnnamedRef(r));
+        if (found.length === 0) { // 다 사라졌다 — 빈 선택(이 연도 전부)으로 넘기지 않는다
+            this.notifyEditTargetMissing('handoff', { requestedIds: picked }, BaseSampleManager.PICK_TARGET_MISSING_MESSAGE);
+            return null;
+        }
+        return found;
+    }
+
+    /**
      * 디버그 로그
      */
     log(...args) {
@@ -2065,7 +2184,9 @@ class BaseSampleManager {
      * @param {string} id
      */
     editSample(id) {
-        const log = this.sampleLogs.find(l => String(l.id) === String(id));
+        id = this.idForEdit(id);
+        if (id === null) return;
+        const log = this.findLog(id);
         if (!log) {
             this.notifyEditTargetMissing('editSample', { requestedId: id });
             return;

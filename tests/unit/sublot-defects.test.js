@@ -28,7 +28,7 @@ beforeAll(async () => {
 
     // 생성자는 DOM 초기화를 하므로 프로토타입만 쓴다
     const g = /** @type {any} */ (globalThis)
-    g.BaseSampleManager = g.BaseSampleManager || class {}
+    g.BaseSampleManager = g.BaseSampleManager || class { rowRef(/** @type {any} */ l) { return String(l.id) } } // 목록 평탄화가 행 값(SAMPL-1-219)을 쓴다
     const soilSrc = read('src/soil/soil-script.js').replace(/^import .*$/gm, '')
     const Soil = new Function(`${soilSrc}\nreturn SoilSampleManager;`)()   // eslint-disable-line no-new-func
     soil = Object.create(Soil.prototype)

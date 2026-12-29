@@ -87,7 +87,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
     // ========================================
     buildTableRow(item, index) {
         const tr = document.createElement('tr');
-        tr.dataset.id = item.id;
+        tr.dataset.id = this.rowRef(item);
 
         const analysisItemsStr = item.analysisItems ? item.analysisItems.join(', ') : '';
         const isAllItems = item.analysisItems && item.analysisItems.length === this.ANALYSIS_ITEMS.length;
@@ -136,7 +136,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
         const checkbox = document.createElement('input');
         checkbox.type = 'checkbox';
         checkbox.className = 'row-checkbox';
-        checkbox.dataset.id = item.id;
+        checkbox.dataset.id = this.rowRef(item);
         tdCheckbox.appendChild(checkbox);
         tr.appendChild(tdCheckbox);
 
@@ -145,7 +145,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
         tdComplete.className = 'sticky-col col-complete';
         const btnComplete = document.createElement('button');
         btnComplete.className = item.isComplete ? 'btn-complete completed' : 'btn-complete';
-        btnComplete.dataset.id = item.id;
+        btnComplete.dataset.id = this.rowRef(item);
         btnComplete.title = item.isComplete ? '완료됨' : '미완료';
         btnComplete.textContent = item.isComplete ? '✓' : '○';
         tdComplete.appendChild(btnComplete);
@@ -158,7 +158,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
         btnResult.className = 'btn-result' +
             (item.testResult === 'pass' ? ' pass' :
              item.testResult === 'fail' ? ' fail' : '');
-        btnResult.dataset.id = item.id;
+        btnResult.dataset.id = this.rowRef(item);
         btnResult.title = item.testResult === 'pass' ? '적합' :
                          item.testResult === 'fail' ? '부적합' : '미판정 (클릭하여 변경)';
         btnResult.textContent = item.testResult === 'pass' ? '적합' :
@@ -259,7 +259,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
         tdAnalysis.className = 'col-analysis';
         const btnAnalysis = document.createElement('button');
         btnAnalysis.className = 'btn-analysis-open';
-        btnAnalysis.dataset.id = item.id;
+        btnAnalysis.dataset.id = this.rowRef(item);
         btnAnalysis.title = '분석결과 입력/수정';
         const existingResult = this.loadHeavyMetalTestResult(item.id);
         if (existingResult && Object.keys(existingResult).some(k => !['id','testDate','judgment','updatedAt','_resultKey'].includes(k) && existingResult[k])) {
@@ -279,13 +279,13 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
 
         const btnEdit = document.createElement('button');
         btnEdit.className = 'btn-edit';
-        btnEdit.dataset.id = item.id;
+        btnEdit.dataset.id = this.rowRef(item);
         btnEdit.title = '수정';
         btnEdit.textContent = '✏️';
 
         const btnDelete = document.createElement('button');
         btnDelete.className = 'btn-delete';
-        btnDelete.dataset.id = item.id;
+        btnDelete.dataset.id = this.rowRef(item);
         btnDelete.title = '삭제';
         btnDelete.textContent = '🗑️';
 
@@ -544,7 +544,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
     // 완료 토글
     // ========================================
     toggleComplete(id) {
-        const log = this.sampleLogs.find(l => String(l.id) === String(id));
+        const log = this.findLog(id);
         if (!log) {
             // 배지를 눌렀는데 아무 일도 안 일어나는 조용한 실패 방지 (SAMPL-1-148)
             this.notifyEditTargetMissing('toggleComplete', { requestedId: id });
@@ -561,7 +561,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
     // 판정 토글 (미판정 -> 적합 -> 부적합 -> 미판정)
     // ========================================
     toggleResult(id) {
-        const log = this.sampleLogs.find(l => String(l.id) === String(id));
+        const log = this.findLog(id);
         if (!log) {
             this.notifyEditTargetMissing('toggleResult', { requestedId: id });
             return;
@@ -1208,7 +1208,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
                 if (confirm(`${checked.length}건의 데이터를 삭제하시겠습니까?`)) {
                     const selectedIds = Array.from(checked).map(cb => cb.dataset.id).filter(id => id);
 
-                    this.sampleLogs = this.sampleLogs.filter(l => !selectedIds.includes(String(l.id)));
+                    this.sampleLogs = this.sampleLogs.filter(l => !selectedIds.includes(this.rowRef(l)));
                     this.listViewStale = true;
                     if (!this.saveLogs()) return; // 못 지웠다 — 클라우드에서도 지우지 않는다
                     this.filterAndRenderLogs();
@@ -1217,7 +1217,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
 
                     // Firebase에서도 삭제
                     if (selectedIds.length > 0 && window.firestoreDb?.isEnabled()) {
-                        Promise.all(selectedIds.map(id =>
+                        Promise.all(this.cloudIds(selectedIds).map(id =>
                             window.firestoreDb.delete('heavyMetal', parseInt(this.selectedYear, 10), id)
                         ))
                             .then(() => this.log('Firebase 일괄 삭제 완료:', selectedIds.length, '건'))
@@ -1252,13 +1252,20 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
                     return;
                 }
 
+                let updatedCount = 0;
                 this.pendingMailDateIndices.forEach(id => {
-                    const log = this.sampleLogs.find(l => String(l.id) === String(id));
+                    const log = this.findLog(id);
                     if (log) {
+                        updatedCount++;
                         log.mailDate = inputDate;
                         log.updatedAt = new Date().toISOString();
                     }
                 });
+                if (updatedCount === 0) { // 고른 접수가 다시 읽기 등으로 사라졌다 — 성공으로 닫지 않는다
+                    this.notifyEditTargetMissing('mailDate', { requestedIds: this.pendingMailDateIndices }, window.BaseSampleManager.PICK_TARGET_MISSING_MESSAGE);
+                    this.closeMailDateModalFn();
+                    return;
+                }
 
                 this.listViewStale = true;
                 if (!this.saveLogs()) return; // 창은 열어 둔다 — 다시 누를 수 있게
@@ -1327,7 +1334,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
 
                 const selectedData = Array.from(checked).map(cb => {
                     const id = cb.dataset.id;
-                    return this.sampleLogs.find(l => String(l.id) === String(id));
+                    return this.findLog(id);
                 }).filter(Boolean);
 
                 // Base openLabelPrintWithData로 통일 — label-print이 배열만 수용하므로
@@ -1583,7 +1590,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
 
         const selectedIds = Array.from(document.querySelectorAll('.row-checkbox:checked')).map(cb => cb.dataset.id);
         const logsToExport = selectedIds.length > 0
-            ? this.sampleLogs.filter(log => selectedIds.includes(String(log.id)))
+            ? this.sampleLogs.filter(log => selectedIds.includes(this.rowRef(log)))
             : this.sampleLogs;
 
         if (selectedIds.length > 0) {
@@ -1793,7 +1800,8 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
         const heavyMetalAnalysisViewBtn = document.getElementById('heavyMetalAnalysisViewBtn');
         if (heavyMetalAnalysisViewBtn) heavyMetalAnalysisViewBtn.addEventListener('click', () => {
             localStorage.setItem('heavyMetalAnalysis_year', this.selectedYear);
-            const selectedIds = Array.from(document.querySelectorAll('.row-checkbox:checked')).map(cb => cb.dataset.id).filter(Boolean);
+            const selectedIds = this.idsForHandoff(Array.from(document.querySelectorAll('.row-checkbox:checked')).map(cb => cb.dataset.id).filter(Boolean));
+            if (!selectedIds) return;
             localStorage.setItem('heavyMetalAnalysis_selected_ids', JSON.stringify(selectedIds));
 
             const isElectron = window.electronAPI?.isElectron === true;
@@ -1862,7 +1870,9 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
     }
 
     openHeavyMetalAnalysisModal(logId) {
-        const log = this.sampleLogs.find(l => String(l.id) === String(logId));
+        logId = this.idForEdit(logId);
+        if (logId === null) return;
+        const log = this.findLog(logId);
         if (!log) {
             this.notifyEditTargetMissing('openHeavyMetalAnalysisModal', { requestedId: logId },
                 window.BaseSampleManager.ANALYSIS_TARGET_MISSING_MESSAGE);

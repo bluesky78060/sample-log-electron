@@ -994,7 +994,9 @@ class PesticideSampleManager extends window.BaseSampleManager {
     // 샘플 수정 (그룹 멤버 조회는 Base getGroupMembers 사용)
     // ========================================
     editSample(id) {
-        const logItem = this.sampleLogs.find(l => String(l.id) === String(id));
+        id = this.idForEdit(id);
+        if (id === null) return;
+        const logItem = this.findLog(id);
         if (!logItem) {
             this.notifyEditTargetMissing('editSample', { requestedId: id });
             return;
@@ -1173,6 +1175,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
 
                     rows.push({
                         ...log,
+                        _ref: this.rowRef(log),
                         _isFirstRow: subLotIndex === 1,
                         _subLotIndex: subLotIndex,
                         _displayNumber: log.receptionNumber,
@@ -1209,6 +1212,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
 
                             rows.push({
                                 ...log,
+                                _ref: this.rowRef(log),
                                 _isFirstRow: false,
                                 _subLotIndex: subLotIndex,
                                 _displayNumber: `${log.receptionNumber}-${idx + 1}`,
@@ -1223,6 +1227,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
             } else {
                 rows.push({
                     ...log,
+                    _ref: this.rowRef(log),
                     _isFirstRow: true,
                     _subLotIndex: 1,
                     _displayNumber: log.receptionNumber,
@@ -1293,7 +1298,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
             const phoneText = displayPhone;
             const noteText = row.note || '-';
 
-            tr.dataset.id = row.id;
+            tr.dataset.id = row._ref;
 
             // Checkbox column
             const tdCheckbox = document.createElement('td');
@@ -1301,7 +1306,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
             const checkbox = document.createElement('input');
             checkbox.type = 'checkbox';
             checkbox.className = 'row-checkbox';
-            checkbox.dataset.id = row.id;
+            checkbox.dataset.id = row._ref;
             tdCheckbox.appendChild(checkbox);
             tr.appendChild(tdCheckbox);
 
@@ -1310,7 +1315,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
             tdComplete.className = 'sticky-col col-complete';
             const btnComplete = document.createElement('button');
             btnComplete.className = 'btn-complete' + (isComplete ? ' completed' : '');
-            btnComplete.dataset.id = row.id;
+            btnComplete.dataset.id = row._ref;
             btnComplete.title = isComplete ? '완료 취소' : '완료';
             btnComplete.textContent = isComplete ? '✔' : '';
             tdComplete.appendChild(btnComplete);
@@ -1333,7 +1338,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
                 btnResult.textContent = '-';
                 btnResult.title = '미판정 (클릭하여 변경)';
             }
-            btnResult.dataset.id = row.id;
+            btnResult.dataset.id = row._ref;
             tdResult.appendChild(btnResult);
             tr.appendChild(tdResult);
 
@@ -1439,7 +1444,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
             tdAnalysis.className = 'col-analysis';
             const btnAnalysis = document.createElement('button');
             btnAnalysis.className = 'btn-analysis-open';
-            btnAnalysis.dataset.id = row.id;
+            btnAnalysis.dataset.id = row._ref;
             btnAnalysis.title = '분석결과 입력/수정';
             const existingResult = this.loadTestResultForLog(row.id);
             // 우선순위: detections 존재 > allNd 플래그 > 빈 상태
@@ -1463,11 +1468,11 @@ class PesticideSampleManager extends window.BaseSampleManager {
             divActions.className = 'table-actions';
             const btnEdit = document.createElement('button');
             btnEdit.className = 'btn-edit';
-            btnEdit.dataset.id = row.id;
+            btnEdit.dataset.id = row._ref;
             btnEdit.textContent = '수정';
             const btnDelete = document.createElement('button');
             btnDelete.className = 'btn-delete';
-            btnDelete.dataset.id = row.id;
+            btnDelete.dataset.id = row._ref;
             btnDelete.textContent = '삭제';
             divActions.appendChild(btnEdit);
             divActions.appendChild(btnDelete);
@@ -2073,7 +2078,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
 
         const selectedIds = this.getSelectedIds();
         const logsToExport = selectedIds.length > 0
-            ? this.sampleLogs.filter(log => selectedIds.includes(log.id))
+            ? this.sampleLogs.filter(log => selectedIds.includes(this.rowRef(log)))
             : this.sampleLogs;
 
         if (selectedIds.length > 0) {
@@ -2374,7 +2379,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
             const completeBtn = e.target.closest('.btn-complete');
             if (completeBtn) {
                 const id = completeBtn.dataset.id;
-                const logItem = this.sampleLogs.find(l => String(l.id) === id);
+                const logItem = this.findLog(id);
                 if (logItem) {
                     const newCompletedStatus = !logItem.isComplete;
                     const receptionNumber = logItem.receptionNumber || '';
@@ -2389,7 +2394,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
                         relatedLog.isComplete = newCompletedStatus;
                         relatedLog.updatedAt = new Date().toISOString();
 
-                        const relatedRows = this.tableBody.querySelectorAll(`tr[data-id="${relatedLog.id}"]`);
+                        const relatedRows = this.tableBody.querySelectorAll(`tr[data-id="${CSS.escape(this.rowRef(relatedLog))}"]`);
                         relatedRows.forEach(relatedRow => {
                             const relatedButton = relatedRow?.querySelector('.btn-complete');
                             if (relatedButton) {
@@ -2426,7 +2431,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
             const resultBtn = e.target.closest('.btn-result');
             if (resultBtn) {
                 const id = resultBtn.dataset.id;
-                const log = this.sampleLogs.find(l => String(l.id) === id);
+                const log = this.findLog(id);
                 if (log) {
                     if (!log.testResult || log.testResult === '') {
                         log.testResult = 'pass';
@@ -2447,21 +2452,21 @@ class PesticideSampleManager extends window.BaseSampleManager {
             const deleteBtn = e.target.closest('.btn-delete');
             if (deleteBtn) {
                 const id = deleteBtn.dataset.id;
-                const target = this.sampleLogs.find(l => String(l.id) === String(id));
+                const target = this.findLog(id);
                 const members = target ? this.getGroupMembers(target) : [];
-                const memberIds = new Set(members.map(m => String(m.id)));
+                const memberIds = new Set(members.map(m => this.rowRef(m)));
                 const confirmMsg = members.length > 1
                     ? `같은 접수로 등록된 ${members.length}건이 함께 삭제됩니다. 정말 삭제하시겠습니까?`
                     : '정말 삭제하시겠습니까?';
                 if (confirm(confirmMsg)) {
-                    this.sampleLogs = this.sampleLogs.filter(item => !memberIds.has(String(item.id)));
+                    this.sampleLogs = this.sampleLogs.filter(item => !memberIds.has(this.rowRef(item)));
                     if (!this.saveLogs()) return; // 못 지웠다 — 클라우드에서도 지우지 않는다
                     this.filterAndRenderLogs();
                     this.showToast(members.length > 1 ? `${members.length}건 삭제되었습니다.` : '삭제되었습니다.', 'success');
 
                     if (window.firestoreDb?.isEnabled()) {
                         const year = parseInt(this.selectedYear, 10);
-                        memberIds.forEach(mid => {
+                        this.cloudIds([...memberIds]).forEach(mid => {
                             window.firestoreDb.delete('pesticide', year, mid)
                                 .catch(err => (window.logger?.error || console.error)('Firebase 삭제 실패:', err));
                         });
@@ -2474,11 +2479,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
             // 수정 버튼
             const editBtn = e.target.closest('.btn-edit');
             if (editBtn) {
-                const id = editBtn.dataset.id;
-                const logItem = this.sampleLogs.find(l => String(l.id) === id);
-                if (logItem) {
-                    this.populateFormForEdit(logItem);
-                }
+                this.editSample(editBtn.dataset.id);
             }
 
             // 분석결과 버튼
@@ -2661,7 +2662,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
                     }
                     this.openLabelPrintWithData(this.sampleLogs);
                 } else {
-                    const selectedLogs = this.sampleLogs.filter(log => selectedIds.includes(String(log.id)));
+                    const selectedLogs = this.sampleLogs.filter(log => selectedIds.includes(this.rowRef(log)));
                     this.openLabelPrintWithData(selectedLogs);
                 }
             });
@@ -2680,12 +2681,12 @@ class PesticideSampleManager extends window.BaseSampleManager {
                     return;
                 }
 
-                this.sampleLogs = this.sampleLogs.filter(log => !selectedIds.includes(String(log.id)));
+                this.sampleLogs = this.sampleLogs.filter(log => !selectedIds.includes(this.rowRef(log)));
                 if (!this.saveLogs()) return; // 못 지웠다 — 클라우드에서도 지우지 않는다
                 this.filterAndRenderLogs();
 
                 if (window.firestoreDb?.isEnabled()) {
-                    Promise.all(selectedIds.map(id =>
+                    Promise.all(this.cloudIds(selectedIds).map(id =>
                         window.firestoreDb.delete('pesticide', parseInt(this.selectedYear, 10), id)
                     ))
                         .then(() => this.log('☁️ Firebase 일괄 삭제 완료:', selectedIds.length, '건'))
@@ -2728,13 +2729,18 @@ class PesticideSampleManager extends window.BaseSampleManager {
 
                 let updatedCount = 0;
                 this.sampleLogs = this.sampleLogs.map(log => {
-                    if (this.pendingMailDateIds.includes(String(log.id))) {
+                    if (this.pendingMailDateIds.includes(this.rowRef(log))) {
                         updatedCount++;
                         return { ...log, mailDate: inputDate, updatedAt: new Date().toISOString() };
                     }
                     return log;
                 });
 
+                if (updatedCount === 0) { // 고른 접수가 다시 읽기 등으로 사라졌다 — 성공으로 닫지 않는다
+                    this.notifyEditTargetMissing('mailDate', { requestedIds: this.pendingMailDateIds }, window.BaseSampleManager.PICK_TARGET_MISSING_MESSAGE);
+                    this.closeMailDateModal();
+                    return;
+                }
                 if (!this.saveLogs()) return; // 창은 열어 둔다 — 다시 누를 수 있게
                 this.filterAndRenderLogs();
 
@@ -3089,7 +3095,8 @@ class PesticideSampleManager extends window.BaseSampleManager {
         const pesticideAnalysisBtn = document.getElementById('pesticideAnalysisBtn');
         if (pesticideAnalysisBtn) pesticideAnalysisBtn.addEventListener('click', () => {
             localStorage.setItem('pesticideAnalysis_year', this.selectedYear);
-            const selectedIds = Array.from(document.querySelectorAll('.row-checkbox:checked')).map(cb => cb.dataset.id).filter(Boolean);
+            const selectedIds = this.idsForHandoff(Array.from(document.querySelectorAll('.row-checkbox:checked')).map(cb => cb.dataset.id).filter(Boolean));
+            if (!selectedIds) return;
             localStorage.setItem('pesticideAnalysis_selected_ids', JSON.stringify(selectedIds));
 
             const isElectron = window.electronAPI?.isElectron === true;
@@ -3899,7 +3906,9 @@ class PesticideSampleManager extends window.BaseSampleManager {
     }
 
     openPesticideAnalysisModal(logId) {
-        const log = this.sampleLogs.find(l => String(l.id) === String(logId));
+        logId = this.idForEdit(logId);
+        if (logId === null) return;
+        const log = this.findLog(logId);
         if (!log) {
             this.notifyEditTargetMissing('openPesticideAnalysisModal', { requestedId: logId },
                 window.BaseSampleManager.ANALYSIS_TARGET_MISSING_MESSAGE);
