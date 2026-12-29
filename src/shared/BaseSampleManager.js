@@ -1159,7 +1159,7 @@ class BaseSampleManager {
             if (!r) return false;
             if (r.id == null) return !numbers.has(String(r.receptionNumber));
             const local = byId.get(String(r.id));
-            return !local || (r.updatedAt && local.updatedAt && String(r.updatedAt) > String(local.updatedAt));
+            return !local || (r.updatedAt && String(r.updatedAt) > String(local.updatedAt || ''));
         }).length;
         if (missing && !confirm(`선택한 자동 저장 파일에 지금 목록에 없거나 더 나중에 고친 접수 ${missing}건이 있습니다.\n${filePath}\n\n`
             + `[확인] 지금 목록(${this.sampleLogs.length}건)으로 덮어씁니다 — 그 ${missing}건은 파일에서 사라집니다.\n`

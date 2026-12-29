@@ -89,6 +89,12 @@ describe('canWriteAutoSave', () => {
         newer.sampleLogs = [{ id: 'a', receptionNumber: '1', updatedAt: '2026-03-02T00:00:00.000Z' }]
         expect(await newer.canWriteAutoSave()).toBe(true)
         expect(confirm).toHaveBeenCalledOnce()
+
+        // 지금 목록 쪽에 고친 시각이 없으면(옛 접수) 시각이 있는 파일 쪽을 더 나중으로 본다
+        const legacy = setup(fileOf([{ id: 'a', receptionNumber: '1', updatedAt: '2026-03-01T00:00:00.000Z' }]))
+        legacy.sampleLogs = [{ id: 'a', receptionNumber: '1' }]
+        expect(await legacy.canWriteAutoSave()).toBe(false)
+        expect(confirm).toHaveBeenCalledTimes(2)
     })
 
     it('확인하면 쓰고, 같은 경로는 다시 묻지 않는다', async () => {

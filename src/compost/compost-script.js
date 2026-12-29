@@ -247,9 +247,10 @@ class CompostSampleManager extends window.BaseSampleManager {
     // Override: 저장 후 hook (자동 저장)
     // ========================================
 
-    onAfterSave(data) {
-        // 자동 저장 (Electron 환경)
-        if (window.isElectron && this.FileAPI?.autoSavePath && document.getElementById('autoSaveToggle')?.checked) {
+    async onAfterSave(data) {
+        // 자동 저장 (Electron 환경) — 백업 파일을 덮기 전 확인은 다른 저장 경로와 같다 (SAMPL-1-227)
+        if (window.isElectron && this.FileAPI?.autoSavePath && document.getElementById('autoSaveToggle')?.checked
+            && await this.canWriteAutoSave()) {
             const autoSaveContent = JSON.stringify(data, null, 2);
             this.FileAPI.autoSave(autoSaveContent);
         }
