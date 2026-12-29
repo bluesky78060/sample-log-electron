@@ -209,19 +209,36 @@ class BaseSampleManager {
     }
 
     /**
-     * 연도 없는 옛 저장 키({storageKey})의 자료를 연도별 저장소로 옮긴다 — 연도별 저장소가 하나도 없을 때만.
-     * 예전엔 자료 있는 연도로 열려 이 길이 거의 안 탔지만, 항상 올해로 열면(SAMPL-1-225) 1월 1일에
-     * 올해 키가 없어 옛 자료가 새 대장으로 통째로 복사된다. 옛 키는 지우지 않는다
+     * 연도 없는 옛 저장 키({storageKey})의 자료를 선택 연도 저장소로 옮긴다 — 아직 옮겨지지 않았을 때만 (5종 공용).
+     * 항상 올해로 열면(SAMPL-1-225) 1월 1일에 올해 키가 없어, 이미 옮긴 옛 자료(지운 접수 포함)가 새 대장에 또 복사된다.
+     * 옮겨졌는지는 다른 연도 저장소에 옛 자료가 들어 있는지로 본다 — 다른 연도 키가 있다는 것만으로는 끝으로 치지 않는다
+     * (비었거나 무관한 대장뿐이면 옛 자료는 어느 대장에도 안 보인다). 옛 키는 지우지 않는다.
+     * 모르는 것: 옮긴 뒤 그 대장의 접수를 전부 지웠다면 옮겨졌다는 흔적이 없어 한 번 더 옮겨진다
      */
     migrateYearlessData() {
         const oldData = this.safeParseArray(this.storageKey);
         if (oldData.length === 0) return;
-        const prefix = `${this.storageKey}_`;
-        const hasYearBucket = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i))
-            .some(k => k && k.startsWith(prefix) && /^\d{4}$/.test(k.slice(prefix.length)));
-        if (hasYearBucket) return;
+        if (localStorage.getItem(this.getStorageKey(this.selectedYear))) return; // 이 연도 대장이 이미 있다
+        if (this.yearlessAlreadyMoved(oldData)) return;
         localStorage.setItem(this.getStorageKey(this.selectedYear), JSON.stringify(oldData));
         this.log('기존 데이터를 년도별 저장소로 마이그레이션:', oldData.length, '건');
+    }
+
+    /** 옛 자료의 접수가 하나라도 어느 연도 저장소에 들어 있으면 이미 옮겨진 것이다 (ID 없는 옛 접수는 번호·날짜·이름으로 맞춘다) */
+    yearlessAlreadyMoved(oldData) {
+        const prefix = `${this.storageKey}_`;
+        const ids = new Set();
+        const prints = new Set();
+        const print = (r) => `${r?.receptionNumber}|${r?.date}|${r?.name}`;
+        for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (!k || !k.startsWith(prefix) || !/^\d{4}$/.test(k.slice(prefix.length))) continue;
+            for (const r of this.safeParseArray(k)) {
+                if (r?.id != null) ids.add(String(r.id));
+                prints.add(print(r));
+            }
+        }
+        return oldData.some(r => (r?.id != null && ids.has(String(r.id))) || prints.has(print(r)));
     }
 
     /**

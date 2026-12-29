@@ -2345,6 +2345,7 @@ class SoilSampleManager extends window.BaseSampleManager {
 
     /** 저장 루프(_submitFormInner)가 만드는 레코드 수 — 수정에서 늘면 새 레코드다 (SAMPL-1-225) */
     plannedRecordCount() {
+        if (this.editingId && !this.editingGroupIds?.length) return 1; // 단건 수정은 그 레코드 한 건만 갱신한다
         return this.parcels.filter(p => p.lotAddress.trim()).reduce((n, parcel) => {
             const crops = parcel.crops.filter(c => c.name?.trim());
             return n + (crops.length > 1 && !window.SubLotIdentity.hasUsableSubLots(parcel) ? crops.length : 1);

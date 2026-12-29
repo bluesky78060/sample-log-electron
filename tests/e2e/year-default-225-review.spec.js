@@ -94,29 +94,65 @@ test('heavy-metal: 접수일자를 비운 채 상단 저장 버튼 — 오늘(20
     expect(await dates(page, 'heavyMetalSampleLogs_2026')).toHaveLength(1)
 })
 
-test.describe('연도 없는 옛 저장 키는 새해 첫날 올해 대장으로 복사되지 않는다', () => {
+test.describe('연도 없는 옛 저장 키 — 이미 옮긴 자료는 새해에 다시 복사하지 않고, 아직 안 옮긴 자료는 잃지 않는다', () => {
     const legacyRow = (n) => ({ id: `old-${n}`, receptionNumber: String(n), date: '2019-05-0' + n, name: `옛${n}` })
+    const LEGACY = [legacyRow(1), legacyRow(2)]
     const types = [
         { type: 'soil', key: 'soilSampleLogs', mgr: 'soilManager' },
         { type: 'compost', key: 'compostSampleLogs', mgr: 'compostManager' },
         { type: 'pesticide', key: 'pesticideSampleLogs', mgr: 'pesticideManager' },
+        { type: 'heavy-metal', key: 'heavyMetalSampleLogs', mgr: 'heavyMetalManager' },
     ]
+    const count = (page, k) => page.evaluate(x => { const v = localStorage.getItem(x); return v === null ? null : JSON.parse(v).length }, k)
     for (const t of types) {
-        test(`${t.type}: 옛 키 + 작년 대장이 있는 채 1월 2일에 열어도 2027 대장은 비어 있고 옛 키·2026 대장은 그대로다`, async ({ page }) => {
+        test(`${t.type}: 작년 대장으로 옮겨진 옛 자료(접수 하나는 지움)는 1월 2일에 올해 대장으로 다시 복사되지 않는다`, async ({ page }) => {
             await openWith(page, `/${t.type}/`, t.mgr, '2027-01-02T10:00:00+09:00', {
-                [t.key]: [legacyRow(1), legacyRow(2)],
-                [`${t.key}_2026`]: [{ id: 'n1', receptionNumber: '1', date: '2026-12-30', name: '작년' }],
+                [t.key]: LEGACY,
+                [`${t.key}_2026`]: [LEGACY[1]],
             })
-            expect(await page.evaluate(k => localStorage.getItem(`${k}_2027`), t.key)).toBeNull()
-            expect(await page.evaluate(k => JSON.parse(localStorage.getItem(k) || '[]').length, t.key)).toBe(2)
-            expect(await page.evaluate(k => JSON.parse(localStorage.getItem(`${k}_2026`) || '[]').length, t.key)).toBe(1)
+            expect(await count(page, `${t.key}_2027`)).toBeNull()
+            expect(await count(page, t.key)).toBe(2)
+            expect(await count(page, `${t.key}_2026`)).toBe(1)
             expect(await page.evaluate(m => /** @type {any} */ (window)[m].sampleLogs.length, t.mgr)).toBe(0)
+        })
+
+        test(`${t.type}: 작년 대장이 비었거나 무관한 자료뿐이면 옛 자료는 올해 대장으로 옮겨져 보인다`, async ({ page }) => {
+            await openWith(page, `/${t.type}/`, t.mgr, '2027-01-02T10:00:00+09:00', {
+                [t.key]: LEGACY,
+                [`${t.key}_2026`]: [{ id: 'n1', receptionNumber: '9', date: '2026-12-30', name: '작년' }],
+                [`${t.key}_2025`]: [],
+            })
+            expect(await count(page, `${t.key}_2027`)).toBe(2)
+            expect(await count(page, t.key)).toBe(2)
+            expect(await count(page, `${t.key}_2026`)).toBe(1)
         })
     }
 
-    test('soil: 연도별 저장소가 하나도 없는 옛 사용자는 그대로 옛 자료가 열린 대장에 들어온다(자료를 잃지 않는다)', async ({ page }) => {
+    test('soil: 연도별 저장소가 하나도 없는 옛 사용자는 열린 대장으로 옛 자료가 옮겨진다', async ({ page }) => {
         await openWith(page, '/soil/', 'soilManager', '2027-01-02T10:00:00+09:00', { soilSampleLogs: [legacyRow(1)] })
-        expect(await page.evaluate(() => JSON.parse(localStorage.getItem('soilSampleLogs_2027') || '[]').length)).toBe(1)
-        expect(await page.evaluate(() => JSON.parse(localStorage.getItem('soilSampleLogs') || '[]').length)).toBe(1)
+        expect(await count(page, 'soilSampleLogs_2027')).toBe(1)
+        expect(await count(page, 'soilSampleLogs')).toBe(1)
     })
+})
+
+test('soil: 하위필지 없이 작물 둘인 단독 접수의 이름만 고치면(날짜·작물 그대로) 연도 확인창이 뜨지 않는다', async ({ page }) => {
+    const rec = {
+        id: 'sg', receptionNumber: '1', date: '2026-03-01', name: '합성', phoneNumber: '010-0000-0000',
+        address: '경북 봉화군 봉화읍 내성리', landClass1: '농가의뢰', receptionMethod: '직접',
+        subCategory: '밭', purpose: '일반재배', note: '', groupId: 'G-sg', sampleBundleId: '', parcelIndex: 1, totalParcels: 1,
+        isComplete: false, mailDate: '', createdAt: '2026-03-01T00:00:00.000Z', updatedAt: '2026-03-01T00:00:00.000Z',
+        parcels: [{ id: 'z-sg', lotAddress: '내성리 100', isMountain: false, subLots: [],
+            crops: [{ name: '고추', area: '100', unit: 'm2' }, { name: '배추', area: '50', unit: 'm2' }],
+            category: '밭', purpose: '일반재배', note: '' }],
+        lotAddress: '내성리 100', area: '150', cropsDisplay: '고추, 배추',
+    }
+    await openWith(page, '/soil/', 'soilManager', NOW, { soilSampleLogs_2026: [rec] })
+    await page.selectOption('#yearSelect', '2026')
+    await page.evaluate(() => /** @type {any} */ (window).soilManager.editSample('sg'))
+    await page.fill('#name', '이름만수정')
+    expect(await page.evaluate(() => /** @type {any} */ (window).soilManager.plannedRecordCount())).toBe(1)
+    const messages = []
+    page.on('dialog', async d => { messages.push(d.message()); await d.dismiss() })
+    expect(await page.evaluate(() => /** @type {any} */ (window).soilManager.confirmReceptionYear())).toBe(true)
+    expect(messages).toHaveLength(0)
 })

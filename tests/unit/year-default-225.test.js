@@ -245,34 +245,64 @@ describe('취소하면 저장도 입력 변경도 없다 (runGuardedSubmit)', ()
 })
 
 describe('연도 없는 옛 저장 키 마이그레이션 (migrateYearlessData)', () => {
-    const legacy = [{ id: 'old', receptionNumber: '1', date: '2019-05-01' }]
+    const legacy = [
+        { id: 'old1', receptionNumber: '1', date: '2019-05-01', name: '옛1' },
+        { id: 'old2', receptionNumber: '2', date: '2019-05-02', name: '옛2' },
+    ]
     const keys = () => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)).filter(k => k.startsWith('testSampleLogs')).sort()
+    const put = (k, v) => localStorage.setItem(k, JSON.stringify(v))
+    const get = (k) => JSON.parse(localStorage.getItem(k))
+    function open2027(seed) {
+        at('2027-01-02T10:00:00+09:00')
+        for (const [k, v] of Object.entries(seed)) put(k, v)
+        const m = createManager()
+        m.selectedYear = '2027'
+        m.migrateYearlessData()
+        return m
+    }
 
     it('연도별 저장소가 하나도 없으면 옛 자료를 선택 연도로 옮긴다(옛 키는 남긴다)', () => {
-        at('2027-01-02T10:00:00+09:00')
-        localStorage.setItem('testSampleLogs', JSON.stringify(legacy))
-        const m = createManager()
-        m.selectedYear = '2027'
-        m.migrateYearlessData()
-        expect(JSON.parse(localStorage.getItem('testSampleLogs_2027'))).toEqual(legacy)
-        expect(localStorage.getItem('testSampleLogs')).not.toBeNull()
+        open2027({ testSampleLogs: legacy })
+        expect(get('testSampleLogs_2027')).toEqual(legacy)
+        expect(get('testSampleLogs')).toEqual(legacy)
     })
 
-    it('작년 저장소가 있는 채 새해 첫날 올해로 열어도 옛 자료를 올해 대장에 복사하지 않는다', () => {
-        at('2027-01-01T00:30:00+09:00')
-        localStorage.setItem('testSampleLogs', JSON.stringify(legacy))
-        localStorage.setItem('testSampleLogs_2026', JSON.stringify([{ id: 'n', receptionNumber: '9', date: '2026-12-30' }]))
-        const m = createManager()
-        m.selectedYear = '2027'
-        m.migrateYearlessData()
+    it('이미 작년 대장으로 옮겨진 옛 자료는 새해에 올해 대장으로 다시 복사하지 않는다', () => {
+        open2027({ testSampleLogs: legacy, testSampleLogs_2026: legacy })
         expect(keys()).toEqual(['testSampleLogs', 'testSampleLogs_2026'])
-        expect(JSON.parse(localStorage.getItem('testSampleLogs'))).toEqual(legacy)
+    })
+
+    it('옮긴 뒤 접수 하나를 지웠어도 지운 접수가 되살아나지 않는다', () => {
+        open2027({ testSampleLogs: legacy, testSampleLogs_2026: [legacy[1]] })
+        expect(localStorage.getItem('testSampleLogs_2027')).toBeNull()
+    })
+
+    it('ID 없는 옛 자료도 번호·날짜·이름이 같은 접수가 대장에 있으면 옮겨진 것이다', () => {
+        const noId = legacy.map(({ id, ...r }) => r)
+        open2027({ testSampleLogs: noId, testSampleLogs_2026: legacy })
+        expect(localStorage.getItem('testSampleLogs_2027')).toBeNull()
+    })
+
+    it('다른 연도 대장이 비어 있으면 옛 자료는 아직 어느 대장에도 없으니 옮긴다', () => {
+        open2027({ testSampleLogs: legacy, testSampleLogs_2026: [] })
+        expect(get('testSampleLogs_2027')).toEqual(legacy)
+    })
+
+    it('다른 연도 대장이 옛 자료와 무관한 자료뿐이어도 옛 자료는 옮긴다(안 보이게 되면 안 된다)', () => {
+        const other = [{ id: 'n1', receptionNumber: '9', date: '2026-12-30', name: '작년' }]
+        open2027({ testSampleLogs: legacy, testSampleLogs_2026: other })
+        expect(get('testSampleLogs_2027')).toEqual(legacy)
+        expect(get('testSampleLogs_2026')).toEqual(other)
+        expect(get('testSampleLogs')).toEqual(legacy)
+    })
+
+    it('이 연도 대장이 이미 있으면(빈 배열이라도) 건드리지 않는다', () => {
+        open2027({ testSampleLogs: legacy, testSampleLogs_2027: [] })
+        expect(get('testSampleLogs_2027')).toEqual([])
     })
 
     it('옛 키가 비었거나 없으면 아무것도 만들지 않는다', () => {
-        const m = createManager()
-        m.selectedYear = '2027'
-        m.migrateYearlessData()
+        open2027({})
         expect(keys()).toEqual([])
     })
 })

@@ -1024,15 +1024,8 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
         if (dateInput && !dateInput.value) dateInput.value = today;
         if (samplingDateInput && !samplingDateInput.value) samplingDateInput.value = today;
 
-        // 기존 데이터 마이그레이션 (연도 없는 데이터 -> 현재 연도로)
-        const oldData = localStorage.getItem('heavyMetalSampleLogs');
-        if (oldData) {
-            const currentYearKey = this.getStorageKey(this.selectedYear);
-            if (!localStorage.getItem(currentYearKey)) {
-                localStorage.setItem(currentYearKey, oldData);
-                this.log('기존 중금속 데이터를 현재 연도로 마이그레이션 완료');
-            }
-        }
+        // 년도 없는 옛 저장 키 → 년도별 저장소 (아직 옮겨지지 않았을 때만, Base)
+        this.migrateYearlessData();
 
         // 빈 상태에서 폼으로 이동
         const btnGoForm = document.querySelector('.btn-go-form');
