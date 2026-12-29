@@ -69,10 +69,17 @@ test.describe('수질분석 시료 접수', () => {
         });
 
         test('GAP 선택 가능', async ({ page }) => {
-            const option = page.locator('label.purpose-option').filter({ hasText: 'GAP' });
+            // 「글로벌GAP」 라벨에도 'GAP' 글자가 있어 값으로 고른다 (SAMPL-1-218)
+            const option = page.locator('label.purpose-option:has(input[value="GAP"])');
             await option.click();
             const radio = option.locator('input[type="radio"]');
             await expect(radio).toBeChecked();
+        });
+
+        test('글로벌GAP 선택 가능', async ({ page }) => {
+            const option = page.locator('label.purpose-option:has(input[value="글로벌GAP"])');
+            await option.click();
+            await expect(option.locator('input[type="radio"]')).toBeChecked();
         });
     });
 
