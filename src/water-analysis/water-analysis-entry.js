@@ -24,6 +24,7 @@ import '../shared/tooltip.js';
 import '../shared/logger.js';
 // 검사항목별 분석결과 입력 대상 (SAMPL-1-218)
 import '../shared/water-test-scope.js';
+import '../shared/result-store.js';
 
 // Main script
 import './water-analysis-script.js';

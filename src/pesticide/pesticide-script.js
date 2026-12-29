@@ -4304,6 +4304,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
         // 데이터 무결성: detections가 있으면 allNd는 false (상호 배타)
         const finalAllNd = detections.length > 0 ? false : (this._paAllNd || false);
 
+        const prev = allResults[logId];
         allResults[logId] = {
             id: logId,
             testDate: document.getElementById('paTestDate')?.value || '',
@@ -4323,12 +4324,11 @@ class PesticideSampleManager extends window.BaseSampleManager {
             allResults[logId].judgment = 'fail';
         }
 
-        this.saveAllPesticideTestResults(allResults);
-
-        // 접수 데이터 판정 동기화 (항상 반영)
-        log.testResult = allResults[logId].judgment || '';
-        // 결과는 위에서 따로 저장됐다. 접수의 판정만 못 썼으면 창을 닫지 않는다 — 다음 결과 동기화가 다시 맞춘다
-        if (!this.saveLogs()) return;
+        // 결과 + 접수 판정(항상 반영) — 어느 쪽이든 못 쓰면 창을 닫지 않는다 (SAMPL-1-221)
+        const touchLog = () => { log.testResult = allResults[logId].judgment || ''; };
+        if (!this.commitResultWithLog(`pesticideTestResults_${this.selectedYear}`, allResults, logId, prev, touchLog)) return;
+        this._cachedPesticideResults = allResults;
+        this.syncPesticideTestResultsToFirestore(allResults);
 
         document.getElementById('pesticideAnalysisModal')?.classList.add('hidden');
         this._paLogId = null;
@@ -4618,17 +4618,6 @@ class PesticideSampleManager extends window.BaseSampleManager {
         console.table({ [log.receptionNumber]: report });
         console.log('전체 객체:', report);
         return report;
-    }
-
-    saveAllPesticideTestResults(results) {
-        const key = `pesticideTestResults_${this.selectedYear}`;
-        try {
-            localStorage.setItem(key, JSON.stringify(results));
-            this._cachedPesticideResults = results;
-            this.syncPesticideTestResultsToFirestore(results);
-        } catch (e) {
-            (window.logger?.error || console.error)('잔류농약 검사 결과 저장 실패:', e);
-        }
     }
 
     async syncPesticideTestResultsToFirestore(results) {

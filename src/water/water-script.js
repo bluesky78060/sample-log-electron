@@ -2330,6 +2330,7 @@ class WaterSampleManager extends window.BaseSampleManager {
         // waterTestResults_{year} 에서 기존 결과 로드
         const allResults = this.loadAllTestResults();
         const key = `${logId}_0`;
+        const prev = allResults[key] ? { ...allResults[key] } : undefined;
 
         if (!allResults[key]) allResults[key] = {};
 
@@ -2348,16 +2349,12 @@ class WaterSampleManager extends window.BaseSampleManager {
         const judgmentRadio = document.querySelector('input[name="analysisJudgment"]:checked');
         allResults[key].judgment = judgmentRadio?.value || '';
 
-        // 저장
-        this.saveAllTestResults(allResults);
-
-        // 접수 데이터의 testResult도 동기화
+        // 결과 저장 + 판정이 있으면 접수의 testResult 도 — 어느 쪽이든 못 쓰면 창을 닫지 않는다 (SAMPL-1-221)
         const judgment = allResults[key].judgment;
-        if (judgment) {
-            log.testResult = judgment;
-            // 결과는 위에서 따로 저장됐다. 접수의 판정만 못 썼으면 창을 닫지 않는다 — 다음 결과 동기화가 판정을 다시 맞춘다
-            if (!this.saveLogs()) return;
-        }
+        const touchLog = judgment ? () => { log.testResult = judgment; } : null;
+        if (!this.commitResultWithLog(`waterTestResults_${this.selectedYear}`, allResults, key, prev, touchLog)) return;
+        this._cachedTestResults = allResults;
+        this.syncTestResultsToFirestore(allResults);
 
         // 모달 닫기 + 목록 갱신
         document.getElementById('analysisResultModal')?.classList.add('hidden');
@@ -2419,19 +2416,6 @@ class WaterSampleManager extends window.BaseSampleManager {
         // 목록 갱신
         this.filterAndRenderLogs();
         (window.logger?.info || console.log)(`[수질분석] Firestore → localStorage 동기화 완료: ${Object.keys(merged).length}건`);
-    }
-
-    saveAllTestResults(results) {
-        const key = `waterTestResults_${this.selectedYear}`;
-        try {
-            localStorage.setItem(key, JSON.stringify(results));
-            this._cachedTestResults = results;
-
-            // Firestore 동기화
-            this.syncTestResultsToFirestore(results);
-        } catch (e) {
-            (window.logger?.error || console.error)('수질 검사 결과 저장 실패:', e);
-        }
     }
 
     /**

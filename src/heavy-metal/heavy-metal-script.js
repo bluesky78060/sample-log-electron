@@ -2058,13 +2058,13 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
         const autoJudgment = this.autoJudgeHeavyMetal(result, region);
         if (!result.judgment) result.judgment = autoJudgment;
 
+        const prev = allResults[logId];
         allResults[logId] = result;
-        this.saveAllHeavyMetalTestResults(allResults);
-
-        // 접수 데이터에 판정 동기화
-        log.testResult = result.judgment || '';
-        // 결과는 위에서 따로 저장됐다. 접수의 판정만 못 썼으면 창을 닫지 않는다 — 다음 결과 동기화가 다시 맞춘다
-        if (!this.saveLogs()) return;
+        // 결과 + 접수 판정 — 어느 쪽이든 못 쓰면 창을 닫지 않는다 (SAMPL-1-221)
+        const touchLog = () => { log.testResult = result.judgment || ''; };
+        if (!this.commitResultWithLog(`heavyMetalTestResults_${this.selectedYear}`, allResults, logId, prev, touchLog)) return;
+        this._cachedHeavyMetalResults = allResults;
+        this.syncHeavyMetalTestResultsToFirestore(allResults);
 
         document.getElementById('heavyMetalAnalysisModal')?.classList.add('hidden');
         this._hmLogId = null;
@@ -2090,17 +2090,6 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
         } catch (e) {
             (window.logger?.error || console.error)('중금속 검사 결과 로드 실패:', e);
             return {};
-        }
-    }
-
-    saveAllHeavyMetalTestResults(results) {
-        const key = `heavyMetalTestResults_${this.selectedYear}`;
-        try {
-            localStorage.setItem(key, JSON.stringify(results));
-            this._cachedHeavyMetalResults = results;
-            this.syncHeavyMetalTestResultsToFirestore(results);
-        } catch (e) {
-            (window.logger?.error || console.error)('중금속 검사 결과 저장 실패:', e);
         }
     }
 
