@@ -161,12 +161,17 @@
             : { lotAddress: s, isMountain: false };
     }
 
+    /** 엑셀 면적 칸 → 숫자. 텍스트 셀의 천 단위 쉼표(`1,200`)를 떼지 않으면 parseFloat가 1을 낸다 */
+    function parseImportArea(area) {
+        return parseFloat(String(area ?? '').replace(/,/g, '')) || 0;
+    }
+
     /**
      * 대장 엑셀의 작물 칸(`고추, 배추`) + 면적 칸 → crops 배열.
      * 대장은 면적을 ㎡ 합 하나로만 내므로 작물별 면적은 되살릴 수 없다. 합은 첫 작물에 둔다(`cropsFromDisplay`와 같은 규칙).
      */
     function cropsFromImport(cropsDisplay, area) {
-        return cropsFromDisplay({ cropsDisplay, area: (parseFloat(area) || 0).toString() });
+        return cropsFromDisplay({ cropsDisplay, area: parseImportArea(area).toString() });
     }
 
     /**
@@ -234,7 +239,7 @@
 
     const api = {
         buildSoilLogRecord, resolveParcelCategory, resolveParcelPurpose, cropsFromDisplay, matchCardRecords, ORIG_LOG_KEY,
-        PYEONG_TO_SQM, cropAreaM2, totalAreaM2, splitMountainSuffix, cropsFromImport, registrationParcelView
+        PYEONG_TO_SQM, cropAreaM2, totalAreaM2, splitMountainSuffix, parseImportArea, cropsFromImport, registrationParcelView
     };
     if (typeof window !== 'undefined') window.SoilLogRecord = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;

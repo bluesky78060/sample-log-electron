@@ -1078,7 +1078,7 @@ class SoilSampleManager extends window.BaseSampleManager {
         const crops = window.SoilLogRecord.cropsFromImport(src.cropsDisplay, src.area);
         const cropsDisplay = crops.map(c => c.name).join(', ') || '-';
         // 작물명 없이 면적만 온 행은 종전대로 면적을 남긴다
-        const area = (crops.length > 0 ? window.SoilLogRecord.totalAreaM2(crops) : (parseFloat(src.area) || 0)).toString();
+        const area = (crops.length > 0 ? window.SoilLogRecord.totalAreaM2(crops) : window.SoilLogRecord.parseImportArea(src.area)).toString();
         const nowISO = new Date().toISOString();
 
         const newLog = {
@@ -5960,7 +5960,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                 const crops = window.SoilLogRecord.cropsFromImport(getVal('crop'), getVal('area'))
                     .map(c => ({ ...c, unit: 'm2' }));
                 const crop = crops.map(c => c.name).join(', ');
-                const area = (crops.length > 0 ? window.SoilLogRecord.totalAreaM2(crops) : (parseFloat(getVal('area')) || 0)).toString();
+                const area = (crops.length > 0 ? window.SoilLogRecord.totalAreaM2(crops) : window.SoilLogRecord.parseImportArea(getVal('area'))).toString();
                 const receptionMethod = getVal('receptionMethod') || common.method;
                 const note = getVal('note') || '';
                 return {
