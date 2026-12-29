@@ -38,4 +38,40 @@ test.describe('토양 인라인 작물 입력 (SAMPL-1-226)', () => {
         const [rec] = await stored(page, 'soilSampleLogs');
         expect(rec.parcels[0].crops[0]).toMatchObject({ name: '고추', area: '500', unit: 'pyeong' });
     });
+
+    test('수정에서 작물·면적을 모두 지우면 옛 작물이 남지 않는다', async ({ page }) => {
+        await openSoil(page);
+        await fillSoil(page, '고추', '500');
+        await page.click('#navSubmitBtn');
+        await expect.poll(async () => (await stored(page, 'soilSampleLogs')).length).toBe(1);
+        await page.click('#closeResultBtn');
+
+        await page.click('.nav-btn[data-view="list"]');
+        await page.locator('#logTableBody .btn-edit').first().click();
+        await expect(page.locator('.crop-direct-input').first()).toHaveValue('고추');
+        await page.locator('.crop-direct-input').first().fill('');
+        await page.locator('.area-direct-input').first().fill('');
+        await page.click('#navSubmitBtn');
+
+        await expect.poll(async () => JSON.stringify(await stored(page, 'soilSampleLogs'))).not.toContain('고추');
+        const recs = await stored(page, 'soilSampleLogs');
+        expect(recs.length).toBe(1);
+        expect(recs[0].parcels[0].crops).toEqual([]);
+    });
+
+    test('작물이 여럿인 필지는 첫 칸을 지워도 다른 작물을 잃지 않는다', async ({ page }) => {
+        await openSoil(page);
+        const crops = await page.evaluate(() => {
+            const mgr = /** @type {any} */ (window).soilManager;
+            const p = mgr.parcels[0];
+            p.crops = [{ name: '고추', area: '500', unit: 'm2', code: '' }, { name: '배추', area: '300', unit: 'm2', code: '' }];
+            mgr.syncFirstCropInputs(p.id);
+            const crop = /** @type {HTMLInputElement} */ (document.querySelector(`.crop-direct-input[data-id="${p.id}"]`));
+            const area = /** @type {HTMLInputElement} */ (document.querySelector(`.area-direct-input[data-id="${p.id}"]`));
+            crop.value = ''; area.value = '';
+            mgr.updateFirstCrop(p.id);
+            return p.crops.map((c) => c.name);
+        });
+        expect(crops).toContain('배추');
+    });
 });

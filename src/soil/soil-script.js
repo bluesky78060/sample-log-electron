@@ -1816,7 +1816,8 @@ class SoilSampleManager extends window.BaseSampleManager {
             //    정상적으로 `parcel.crops`에 들어오게 됐다. 옛 기준을 그대로 두면
             //    사용자가 인라인 칸을 건드리는 순간 그 작물이 사라진다
             //    (독립 모델 리뷰 지적). 두 경로가 같은 기준을 써야 한다.
-            if (parcel.crops.length === 1 && !parcel.crops[0].name) {
+            // 이름·면적을 다 지우면 그 작물도 지운다 — 둘 이상이면 다른 작물을 잃지 않게 둔다
+            if (parcel.crops.length === 1 && (!parcel.crops[0].name || !cropArea)) {
                 parcel.crops = [];
             }
         }
