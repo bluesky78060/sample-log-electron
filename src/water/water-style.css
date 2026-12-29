@@ -41,6 +41,7 @@ td.col-zipcode.hidden {
 /* 목적(용도) 텍스트 크기 */
 .purpose-text {
     font-size: 0.8rem !important;
+    white-space: nowrap;
 }
 
 /* 목적(용도) 옵션 한 줄 표시 */
