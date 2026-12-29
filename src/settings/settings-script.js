@@ -517,7 +517,7 @@ document.getElementById('migrateAllBtn').addEventListener('click', async () => {
     renderMigrationList();
 });
 
-// 전체 데이터 내보내기
+// 올해 접수만 내보내기 — 지난 연도·분석결과는 담지 않고 다시 읽어들이는 기능도 없다 (SAMPL-1-227)
 document.getElementById('exportAllBtn').addEventListener('click', () => {
     const currentYear = new Date().getFullYear();
     const allData = {};
