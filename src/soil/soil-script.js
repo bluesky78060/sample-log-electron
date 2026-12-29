@@ -1071,7 +1071,7 @@ class SoilSampleManager extends window.BaseSampleManager {
         const crops = window.SoilLogRecord.cropsFromImport(src.cropsDisplay, src.area);
         const cropsDisplay = crops.map(c => c.name).join(', ') || '-';
         // 작물명 없이 면적만 온 행은 종전대로 면적을 남긴다
-        const area = (crops.length > 0 ? window.SoilLogRecord.totalAreaM2(crops) : (parseFloat(src.area) || 0)).toString();
+        const area = (crops.length > 0 ? window.SoilLogRecord.totalAreaM2(crops) : window.SoilLogRecord.parseImportArea(src.area)).toString();
         const nowISO = new Date().toISOString();
 
         const newLog = {
@@ -1638,6 +1638,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                 unitButtons.forEach(b => b.classList.remove('active'));
                 btn.classList.add('active');
                 unitToggle.dataset.unit = newUnit;
+                this.updateFirstCrop(parcelId);
             });
         });
     }
@@ -1808,10 +1809,13 @@ class SoilSampleManager extends window.BaseSampleManager {
             //    정상적으로 `parcel.crops`에 들어오게 됐다. 옛 기준을 그대로 두면
             //    사용자가 인라인 칸을 건드리는 순간 그 작물이 사라진다
             //    (독립 모델 리뷰 지적). 두 경로가 같은 기준을 써야 한다.
-            if (parcel.crops.length === 1 && !parcel.crops[0].name) {
+            // 작물이 하나면 이름·면적을 다 지울 때 바로 지운다
+            if (parcel.crops.length === 1 && (!parcel.crops[0].name || !cropArea)) {
                 parcel.crops = [];
             }
         }
+        // 작물이 여럿이면 다 비운 첫 칸은 저장 때 지운다 (applyFirstCropInputs)
+        parcel._clearFirstCrop = !cropName && !cropArea && parcel.crops.length > 1;
 
         this.updateParcelSummary(parcelId);
         this.updateParcelsData();
@@ -1975,6 +1979,7 @@ class SoilSampleManager extends window.BaseSampleManager {
         const cropInput = document.querySelector(`.crop-direct-input[data-id="${parcelId}"]`);
         const areaInput = document.querySelector(`.area-direct-input[data-id="${parcelId}"]`);
         const unitToggle = document.getElementById(`area-unit-${parcelId}`);
+        parcel._clearFirstCrop = false;
         if (cropInput) cropInput.value = firstCrop.name || '';
         if (areaInput) areaInput.value = firstCrop.area || '';
         if (unitToggle) {
@@ -1984,6 +1989,33 @@ class SoilSampleManager extends window.BaseSampleManager {
                 btn.classList.toggle('active', btn.dataset.value === unit);
             });
         }
+    }
+
+    /**
+     * 저장 직전에 첫 작물 칸을 확정한다 (SAMPL-1-226).
+     * 이름 없는 작물은 저장에서 빠지므로 면적만 남긴 칸은 막고, 다 비운 칸의 작물은 실제로 지운다.
+     * 입력 중에 바로 지우지 않는 것은 뒤 작물이 첫 칸으로 당겨져 이어지는 입력에 덮이기 때문이다.
+     * @returns {boolean} 저장을 계속해도 되면 true
+     */
+    applyFirstCropInputs(parcels) {
+        for (const p of parcels) {
+            const cropInput = document.querySelector(`.crop-direct-input[data-id="${p.id}"]`);
+            const areaInput = document.querySelector(`.area-direct-input[data-id="${p.id}"]`);
+            if (cropInput && areaInput && !cropInput.value.trim() && areaInput.value.trim()) {
+                this.showToast('작물명 없이 면적만 입력된 필지가 있습니다. 작물명을 입력하거나 면적을 지워 주세요.', 'warning');
+                cropInput.focus();
+                return false;
+            }
+        }
+        parcels.forEach(p => {
+            if (!p._clearFirstCrop) return;
+            p.crops.shift();
+            this.syncFirstCropInputs(p.id);
+            this.updateCropsAreaDisplay(p.id);
+            this.updateParcelSummary(p.id);
+        });
+        this.updateParcelsData();
+        return true;
     }
 
     getSubLotLabel(subLotTarget, parcel) {
@@ -2384,6 +2416,7 @@ class SoilSampleManager extends window.BaseSampleManager {
             this.showToast('최소 1개의 필지 주소를 입력해주세요.', 'warning');
             return;
         }
+        if (!this.applyFirstCropInputs(validParcels)) return;
 
         const formData = new FormData(this.form);
 
@@ -5960,7 +5993,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                 const crops = window.SoilLogRecord.cropsFromImport(getVal('crop'), getVal('area'))
                     .map(c => ({ ...c, unit: 'm2' }));
                 const crop = crops.map(c => c.name).join(', ');
-                const area = (crops.length > 0 ? window.SoilLogRecord.totalAreaM2(crops) : (parseFloat(getVal('area')) || 0)).toString();
+                const area = (crops.length > 0 ? window.SoilLogRecord.totalAreaM2(crops) : window.SoilLogRecord.parseImportArea(getVal('area'))).toString();
                 const receptionMethod = getVal('receptionMethod') || common.method;
                 const note = getVal('note') || '';
                 return {
