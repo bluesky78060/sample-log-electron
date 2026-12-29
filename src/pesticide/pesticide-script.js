@@ -246,15 +246,8 @@ class PesticideSampleManager extends window.BaseSampleManager {
             this.dateInput.value = window.BaseSampleManager.today();
         }
 
-        // 기존 데이터 마이그레이션 (년도 없는 기존 데이터를 현재 년도로 이동)
-        const oldData = SampleUtils.safeParseJSON(this.storageKey, []);
-        if (oldData.length > 0) {
-            const yearKey = this.getStorageKey(this.selectedYear);
-            if (!localStorage.getItem(yearKey)) {
-                localStorage.setItem(yearKey, JSON.stringify(oldData));
-                this.log('기존 데이터를 년도별 저장소로 마이그레이션:', oldData.length, '건');
-            }
-        }
+        // 년도 없는 옛 저장 키 → 년도별 저장소 (연도별 저장소가 아직 없을 때만, Base)
+        this.migrateYearlessData();
 
         // 리스트 뷰 제목 업데이트
         this.updateListViewTitle();
@@ -797,6 +790,11 @@ class PesticideSampleManager extends window.BaseSampleManager {
     // ========================================
     // Override: 폼 제출 처리
     // ========================================
+
+    /** 의뢰 항목마다 레코드 하나 — 수정에서 항목이 늘면 새 레코드다 (SAMPL-1-225) */
+    plannedRecordCount() {
+        return this.getRequestItems().length;
+    }
 
     // 후보 선택을 기다리는 비동기 제출 — 가드는 runGuardedSubmit 하나가 소유한다 (SAMPL-1-193)
     submitForm() {

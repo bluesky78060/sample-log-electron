@@ -172,13 +172,37 @@ describe('접수일자 해 확인 (confirmReceptionYear)', () => {
             expect(window.confirm).toHaveBeenCalledTimes(1)
         })
 
-        it('묶음 수정은 묶음 어느 한 건의 날짜와 같으면 안 바꾼 것이다', () => {
-            const m = managerWith({ now: '2027-01-05T10:00:00+09:00', year: '2026', date: '2026-06-01' })
-            m.sampleLogs = [{ id: 'a', date: '2026-06-01' }, { id: 'b', date: '2026-06-01' }]
-            m.editingGroupIds = ['a', 'b']
+        function groupEditing(dates, entered, planned) {
+            const m = managerWith({ now: '2027-01-05T10:00:00+09:00', year: '2026', date: entered })
+            m.sampleLogs = dates.map((date, i) => ({ id: `g${i}`, date }))
+            m.editingGroupIds = m.sampleLogs.map(l => l.id)
             m.rememberEditOrigin()
-            expect(m.confirmReceptionYear()).toBe(true)
+            if (planned !== undefined) m.plannedRecordCount = () => planned
+            return m
+        }
+
+        it('묶음 수정 — 모든 건의 날짜가 입력과 같으면 안 바꾼 것이다', () => {
+            expect(groupEditing(['2026-06-01', '2026-06-01'], '2026-06-01', 2).confirmReceptionYear()).toBe(true)
             expect(window.confirm).not.toHaveBeenCalled()
+        })
+
+        it('묶음 수정 — 건마다 날짜가 다른데 한 건의 날짜로 맞춰 저장하면 묻는다 (저장은 그룹 전체에 입력 날짜를 쓴다)', () => {
+            groupEditing(['2026-06-01', '2026-07-02'], '2026-07-02', 2).confirmReceptionYear()
+            expect(window.confirm).toHaveBeenCalledTimes(1)
+        })
+
+        it('수정에서 행이 늘어 새 레코드가 생기면 날짜를 안 바꿔도 묻는다', () => {
+            groupEditing(['2026-06-01', '2026-06-01'], '2026-06-01', 3).confirmReceptionYear()
+            expect(window.confirm).toHaveBeenCalledTimes(1)
+        })
+
+        it('수정에서 행이 줄거나 그대로면 묻지 않는다', () => {
+            expect(groupEditing(['2026-06-01', '2026-06-01'], '2026-06-01', 1).confirmReceptionYear()).toBe(true)
+            expect(window.confirm).not.toHaveBeenCalled()
+        })
+
+        it('단건 수정의 기본 레코드 수는 1 이다', () => {
+            expect(editing('2026-06-01').plannedRecordCount()).toBe(1)
         })
     })
 })
@@ -217,5 +241,38 @@ describe('취소하면 저장도 입력 변경도 없다 (runGuardedSubmit)', ()
         await m.runGuardedSubmit(run)
         window.confirm = vi.fn(() => true)
         expect(await m.runGuardedSubmit(run)).toBe('saved')
+    })
+})
+
+describe('연도 없는 옛 저장 키 마이그레이션 (migrateYearlessData)', () => {
+    const legacy = [{ id: 'old', receptionNumber: '1', date: '2019-05-01' }]
+    const keys = () => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)).filter(k => k.startsWith('testSampleLogs')).sort()
+
+    it('연도별 저장소가 하나도 없으면 옛 자료를 선택 연도로 옮긴다(옛 키는 남긴다)', () => {
+        at('2027-01-02T10:00:00+09:00')
+        localStorage.setItem('testSampleLogs', JSON.stringify(legacy))
+        const m = createManager()
+        m.selectedYear = '2027'
+        m.migrateYearlessData()
+        expect(JSON.parse(localStorage.getItem('testSampleLogs_2027'))).toEqual(legacy)
+        expect(localStorage.getItem('testSampleLogs')).not.toBeNull()
+    })
+
+    it('작년 저장소가 있는 채 새해 첫날 올해로 열어도 옛 자료를 올해 대장에 복사하지 않는다', () => {
+        at('2027-01-01T00:30:00+09:00')
+        localStorage.setItem('testSampleLogs', JSON.stringify(legacy))
+        localStorage.setItem('testSampleLogs_2026', JSON.stringify([{ id: 'n', receptionNumber: '9', date: '2026-12-30' }]))
+        const m = createManager()
+        m.selectedYear = '2027'
+        m.migrateYearlessData()
+        expect(keys()).toEqual(['testSampleLogs', 'testSampleLogs_2026'])
+        expect(JSON.parse(localStorage.getItem('testSampleLogs'))).toEqual(legacy)
+    })
+
+    it('옛 키가 비었거나 없으면 아무것도 만들지 않는다', () => {
+        const m = createManager()
+        m.selectedYear = '2027'
+        m.migrateYearlessData()
+        expect(keys()).toEqual([])
     })
 })

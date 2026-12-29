@@ -209,6 +209,22 @@ class BaseSampleManager {
     }
 
     /**
+     * 연도 없는 옛 저장 키({storageKey})의 자료를 연도별 저장소로 옮긴다 — 연도별 저장소가 하나도 없을 때만.
+     * 예전엔 자료 있는 연도로 열려 이 길이 거의 안 탔지만, 항상 올해로 열면(SAMPL-1-225) 1월 1일에
+     * 올해 키가 없어 옛 자료가 새 대장으로 통째로 복사된다. 옛 키는 지우지 않는다
+     */
+    migrateYearlessData() {
+        const oldData = this.safeParseArray(this.storageKey);
+        if (oldData.length === 0) return;
+        const prefix = `${this.storageKey}_`;
+        const hasYearBucket = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i))
+            .some(k => k && k.startsWith(prefix) && /^\d{4}$/.test(k.slice(prefix.length)));
+        if (hasYearBucket) return;
+        localStorage.setItem(this.getStorageKey(this.selectedYear), JSON.stringify(oldData));
+        this.log('기존 데이터를 년도별 저장소로 마이그레이션:', oldData.length, '건');
+    }
+
+    /**
      * 연도별 스토리지 키 생성
      * @param {string} year - 연도
      */
@@ -2048,9 +2064,9 @@ class BaseSampleManager {
      * @returns {boolean} 계속 저장할지
      */
     confirmReceptionYear() {
-        const date = this.dateInput?.value ?? document.getElementById('date')?.value ?? '';
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return true; // 비었거나 잘못된 날짜는 각 화면의 검증이 안내한다
-        if (this.isEditing() && this._editOrigin?.dates?.includes(date)) return true; // 날짜를 안 바꾼 수정
+        const date = this.receptionDateToSave();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return true; // 잘못된 날짜는 각 화면의 검증이 안내한다
+        if (this.isEditUnchangedForYear(date)) return true;
         const year = date.slice(0, 4);
         const ledger = String(this.selectedYear);
         const thisYear = String(this.getCurrentYear());
@@ -2061,6 +2077,26 @@ class BaseSampleManager {
         lines.push(`이대로 저장하면 ${ledger}년 대장에 ${ledger}년 접수번호로 들어갑니다.`);
         lines.push('그대로 저장하시겠습니까? 취소하면 입력한 내용은 그대로 남습니다.');
         return confirm(lines.join('\n'));
+    }
+
+    /** 이번 저장이 레코드에 실제로 적을 접수일자 — 빈 칸을 보정하는 화면(heavy-metal)은 보정한 값을 돌려준다 */
+    receptionDateToSave() {
+        return this.dateInput?.value ?? document.getElementById('date')?.value ?? '';
+    }
+
+    /** 이번 저장이 쓰게 될 레코드 수 — 수정에서 이보다 원래 건수가 적으면 새 레코드가 생긴다. 그룹을 늘리는 화면이 덮어쓴다 */
+    plannedRecordCount() {
+        return 1;
+    }
+
+    /**
+     * 수정 중이고, 저장될 모든 레코드의 날짜가 원래와 같고 새 레코드가 생기지 않을 때만 true.
+     * 한 건만 보면 그룹 일부가 다른 날짜로 바뀌거나 늘어난 행이 새로 생기는 것을 놓친다
+     */
+    isEditUnchangedForYear(date) {
+        const origin = this._editOrigin;
+        if (!this.isEditing() || !origin?.dates?.length) return false;
+        return origin.dates.every(d => d === date) && this.plannedRecordCount() <= origin.dates.length;
     }
 
     /** 후보 화면이 닫히며 돌려줄 포커스 — 가드 중엔 버튼이 disabled라 해제 뒤로 미룬다 */

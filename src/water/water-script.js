@@ -337,6 +337,11 @@ class WaterSampleManager extends window.BaseSampleManager {
     // ========================================
     // 오버라이드: 폼 제출
     // ========================================
+    /** 채취장소 행마다 레코드 하나 — 수정에서 행이 늘면 새 레코드다 (SAMPL-1-225) */
+    plannedRecordCount() {
+        return this.getAllSamplingLocationRows().length;
+    }
+
     // 후보 선택을 기다리는 비동기 제출 — 가드는 runGuardedSubmit 하나가 소유한다 (SAMPL-1-193 §4.1)
     submitForm() {
         return this.runGuardedSubmit(() => this._submitFormInner());

@@ -361,15 +361,8 @@ class SoilSampleManager extends window.BaseSampleManager {
             this.dateInput.value = window.BaseSampleManager.today();
         }
 
-        // 기존 데이터 마이그레이션 (년도 없는 기존 데이터를 현재 년도로 이동)
-        const oldData = SampleUtils.safeParseJSON(this.storageKey, []);
-        if (oldData.length > 0) {
-            const yearKey = this.getStorageKey(this.selectedYear);
-            if (!localStorage.getItem(yearKey)) {
-                localStorage.setItem(yearKey, JSON.stringify(oldData));
-                this.log('기존 데이터를 년도별 저장소로 마이그레이션:', oldData.length, '건');
-            }
-        }
+        // 년도 없는 옛 저장 키 → 년도별 저장소 (연도별 저장소가 아직 없을 때만, Base)
+        this.migrateYearlessData();
 
         // 리스트 뷰 제목 업데이트
         this.updateListViewTitle();
@@ -2349,6 +2342,14 @@ class SoilSampleManager extends window.BaseSampleManager {
         }));
     }
 
+
+    /** 저장 루프(_submitFormInner)가 만드는 레코드 수 — 수정에서 늘면 새 레코드다 (SAMPL-1-225) */
+    plannedRecordCount() {
+        return this.parcels.filter(p => p.lotAddress.trim()).reduce((n, parcel) => {
+            const crops = parcel.crops.filter(c => c.name?.trim());
+            return n + (crops.length > 1 && !window.SubLotIdentity.hasUsableSubLots(parcel) ? crops.length : 1);
+        }, 0);
+    }
 
     async submitForm() {
         // 이중 제출은 같은 번호 두 건을 만든다(SAMPL-1-167). 가드는 runGuardedSubmit 하나가 소유한다 (SAMPL-1-193)

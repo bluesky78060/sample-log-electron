@@ -300,6 +300,11 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
     // ========================================
     // 오버라이드: 폼 제출
     // ========================================
+    /** 빈 접수일자는 저장 때 오늘로 채워진다 — 확인창은 그 값으로 본다 (SAMPL-1-225) */
+    receptionDateToSave() {
+        return document.getElementById('date')?.value || window.BaseSampleManager.today();
+    }
+
     // 후보 선택을 기다리는 비동기 제출 — 가드는 runGuardedSubmit 하나가 소유한다 (SAMPL-1-193 §4.1)
     submitForm() {
         return this.runGuardedSubmit(() => this._submitFormInner());
