@@ -499,13 +499,13 @@ app.whenReady().then(() => {
   });
 });
 
-app.on('second-instance', () => {
-  if (!app.isReady()) return;
+// 첫 실행이 아직 준비 전이어도 버리지 않는다 — 위 whenReady 가 먼저 등록돼 창을 만든 뒤에 돈다
+app.on('second-instance', () => app.whenReady().then(() => {
   if (!mainWindow || mainWindow.isDestroyed()) { createWindow(); return; }
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
-});
+}));
 
 // ========================================
 // 자동 업데이트 이벤트 핸들러
