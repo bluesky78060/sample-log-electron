@@ -574,10 +574,13 @@ class SoilSampleManager extends window.BaseSampleManager {
         // ID 보충은 제자리에서 — 복사본으로 바꾸면 밖에 넘긴 log 참조(runVerificationForModal 등)가
         // 고아가 되어 addressVerified 표시가 유실된다
         const unnamed = window.YearBucketMerge.hasUnnamed(this.sampleLogs);
+        const renamed = [];
         this.sampleLogs.forEach(item => {
-            if (!item.id) item.id = this.generateId();
+            if (!item.id) item.id = this.assignSavedId(item, renamed);
         });
-        return this.writeYearBucket(unnamed);
+        const ok = this.writeYearBucket(unnamed);
+        if (ok) this.renameRowRefs(renamed);
+        return ok;
     }
 
     /** 토양 접수번호는 경지구분마다 따로 센다 */
@@ -633,7 +636,7 @@ class SoilSampleManager extends window.BaseSampleManager {
      */
     firebaseDeleteRecords(ids) {
         if (!window.firestoreDb?.isEnabled()) return;
-        const arr = Array.isArray(ids) ? ids : [ids];
+        const arr = this.cloudIds(Array.isArray(ids) ? ids : [ids]);
         const year = parseInt(this.selectedYear, 10);
         const promises = arr.map(id => window.firestoreDb.delete('soil', year, String(id)));
         Promise.allSettled(promises).then(results => {
@@ -693,9 +696,13 @@ class SoilSampleManager extends window.BaseSampleManager {
 
     async deleteSample(id, receptionNumber = null) {
         const beforeCount = this.sampleLogs.length;
-        const removed = this.sampleLogs.find(log => String(log.id) === String(id));
-        this.sampleLogs = this.sampleLogs.filter(log => String(log.id) !== String(id));
+        const removed = this.findLog(id);
+        this.sampleLogs = this.sampleLogs.filter(log => this.rowRef(log) !== String(id));
         const deleted = beforeCount - this.sampleLogs.length;
+        if (deleted === 0) {
+            this.notifyEditTargetMissing('deleteSample', { requestedId: id }, window.BaseSampleManager.DELETE_TARGET_MISSING_MESSAGE);
+            return;
+        }
         const dissolved = this.dissolveTrivialBundles([window.SampleBundle.bundleIdOf(removed)]);
         if (!this.saveLogs()) return; // 못 지웠다 — 목록은 되돌려졌고 클라우드에서도 지우지 않는다
         if (dissolved.length) this.firebaseSaveRecords(dissolved);
@@ -772,7 +779,7 @@ class SoilSampleManager extends window.BaseSampleManager {
             this.deleteBundle(SB.bundleIdOf(targetLog));
             return;
         }
-        const rest = members.filter(l => String(l.id) !== String(targetLog.id));
+        const rest = members.filter(l => l !== targetLog);
         const isRep = String(SB.representativeOf(members)?.id) === String(targetLog.id);
         const nextRep = SB.representativeOf(rest);
         const repNote = isRep && nextRep
@@ -784,7 +791,7 @@ class SoilSampleManager extends window.BaseSampleManager {
         const ownSubs = this.subLotsGoingWith([targetLog]);
         const subNote = ownSubs ? `\n${ownSubs}도 함께 삭제됩니다.` : '';
         if (confirm(`${targetLog.receptionNumber}번만 삭제하시겠습니까?${subNote}${repNote}${dissolveNote}`)) {
-            this.deleteSample(targetLog.id, targetLog.receptionNumber);
+            this.deleteSample(this.rowRef(targetLog), targetLog.receptionNumber);
         }
     }
 
@@ -793,8 +800,8 @@ class SoilSampleManager extends window.BaseSampleManager {
         if (!bundleId) return;
         const members = window.SampleBundle.membersOf(this.sampleLogs, bundleId);
         const deleteIds = members.map(l => l.id);
-        const idSet = new Set(deleteIds.map(String));
-        this.sampleLogs = this.sampleLogs.filter(l => !idSet.has(String(l.id)));
+        const gone = new Set(members);
+        this.sampleLogs = this.sampleLogs.filter(l => !gone.has(l));
         if (!this.saveLogs()) return; // 못 지웠다 — 목록은 되돌려졌고 클라우드에서도 지우지 않는다
         this.filterAndRenderLogs();
         this.firebaseDeleteRecords(deleteIds);
@@ -3067,7 +3074,9 @@ class SoilSampleManager extends window.BaseSampleManager {
     }
 
     editSample(id) {
-        const logItem = this.sampleLogs.find(l => String(l.id) === String(id));
+        id = this.idForEdit(id);
+        if (id === null) return;
+        const logItem = this.findLog(id);
         if (!logItem) {
             this.notifyEditTargetMissing('editSample', { requestedId: id });
             return;
@@ -4181,6 +4190,7 @@ class SoilSampleManager extends window.BaseSampleManager {
 
                     rows.push({
                         ...log,
+                        _ref: this.rowRef(log),
                         _isFirstRow: subLotIndex === 1,
                         _subLotIndex: subLotIndex,
                         _displayNumber: log.receptionNumber,
@@ -4210,6 +4220,7 @@ class SoilSampleManager extends window.BaseSampleManager {
 
                             rows.push({
                                 ...log,
+                                _ref: this.rowRef(log),
                                 _isFirstRow: false,
                                 _subLotIndex: subLotIndex,
                                 _displayNumber: window.SubLotIdentity.subLotNumber(log.receptionNumber, idx),
@@ -4225,13 +4236,13 @@ class SoilSampleManager extends window.BaseSampleManager {
 
                 if (subLotIndex === 1) {
                     rows.push({
-                        ...log, _isFirstRow: true, _subLotIndex: 1, _displayNumber: log.receptionNumber,
+                        ...log, _ref: this.rowRef(log), _isFirstRow: true, _subLotIndex: 1, _displayNumber: log.receptionNumber,
                         _lotAddress: '-', _subLot: '-', _cropsDisplay: '-', _areaDisplay: '-'
                     });
                 }
             } else {
                 rows.push({
-                    ...log, _isFirstRow: true, _subLotIndex: 1, _displayNumber: log.receptionNumber,
+                    ...log, _ref: this.rowRef(log), _isFirstRow: true, _subLotIndex: 1, _displayNumber: log.receptionNumber,
                     _lotAddress: log.lotAddress || '-', _subLot: '-',
                     _cropsDisplay: log.cropsDisplay || '-',
                     _areaDisplay: log.area ? parseFloat(log.area).toLocaleString() : '-'
@@ -4300,7 +4311,7 @@ class SoilSampleManager extends window.BaseSampleManager {
 
             const combinedNote = row.note?.trim() || '-';
 
-            tr.dataset.id = row.id;
+            tr.dataset.id = row._ref;
             // 하위필지(·옛 다필지) 행은 접수 레코드 하나를 펼친 것이라 id가 접수의 id다 (SAMPL-1-203).
             // 그 행에 선택·완료·삭제를 두면 하위 행을 눌러도 접수 전체가 바뀌거나 지워졌다 —
             // 이 세 가지는 접수 첫 행에만 두고, 딸린 행에는 무엇에 딸렸는지 적는다.
@@ -4321,7 +4332,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                 const checkbox = document.createElement('input');
                 checkbox.type = 'checkbox';
                 checkbox.className = 'row-checkbox';
-                checkbox.dataset.id = row.id;
+                checkbox.dataset.id = row._ref;
                 tdCheckbox.appendChild(checkbox);
             }
             tr.appendChild(tdCheckbox);
@@ -4334,7 +4345,7 @@ class SoilSampleManager extends window.BaseSampleManager {
             } else {
                 const btnComplete = document.createElement('button');
                 btnComplete.className = `btn-complete ${isComplete ? 'completed' : ''}`;
-                btnComplete.dataset.id = row.id;
+                btnComplete.dataset.id = row._ref;
                 btnComplete.title = isComplete ? '완료 취소' : '완료';
                 btnComplete.textContent = isComplete ? '✔' : '';
                 tdComplete.appendChild(btnComplete);
@@ -4361,7 +4372,7 @@ class SoilSampleManager extends window.BaseSampleManager {
             tdOrder.className = 'col-order gongik-col sticky-col';
             const orderSelect = document.createElement('select');
             orderSelect.className = 'gongik-order-select';
-            orderSelect.dataset.id = row.id;
+            orderSelect.dataset.id = row._ref;
             [['1', '1차'], ['2', '2차']].forEach(([val, label]) => {
                 const opt = document.createElement('option');
                 opt.value = val;
@@ -4504,7 +4515,7 @@ class SoilSampleManager extends window.BaseSampleManager {
             tdBaseYear.className = 'col-baseyear gongik-col';
             const baseYearSelect = document.createElement('select');
             baseYearSelect.className = 'gongik-baseyear-select';
-            baseYearSelect.dataset.id = row.id;
+            baseYearSelect.dataset.id = row._ref;
             const emptyOpt = document.createElement('option');
             emptyOpt.value = '';
             emptyOpt.textContent = '(선택)';
@@ -4528,7 +4539,7 @@ class SoilSampleManager extends window.BaseSampleManager {
             actionsDiv.className = 'table-actions';
             const btnEdit = document.createElement('button');
             btnEdit.className = 'btn-edit';
-            btnEdit.dataset.id = row.id;
+            btnEdit.dataset.id = row._ref;
             btnEdit.textContent = '수정';
             actionsDiv.appendChild(btnEdit);
             if (isAttachedRow) {
@@ -4536,7 +4547,7 @@ class SoilSampleManager extends window.BaseSampleManager {
             } else {
                 const btnDelete = document.createElement('button');
                 btnDelete.className = 'btn-delete';
-                btnDelete.dataset.id = row.id;
+                btnDelete.dataset.id = row._ref;
                 btnDelete.textContent = '삭제';
                 actionsDiv.appendChild(btnDelete);
             }
@@ -4960,7 +4971,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                 const completeBtn = e.target.closest('.btn-complete');
                 if (completeBtn) {
                     const id = completeBtn.dataset.id;
-                    const log = this.sampleLogs.find(l => String(l.id) === id);
+                    const log = this.findLog(id);
                     if (log) {
                         const newCompletedStatus = !log.isComplete;
                         // 본필지+하위필지 연동: 첫 번째 '-' 앞 숫자로 그룹핑
@@ -4970,7 +4981,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                         relatedLogs.forEach(relatedLog => {
                             relatedLog.isComplete = newCompletedStatus;
                             relatedLog.updatedAt = new Date().toISOString();
-                            const relatedRows = this.tableBody.querySelectorAll(`tr[data-id="${relatedLog.id}"]`);
+                            const relatedRows = this.tableBody.querySelectorAll(`tr[data-id="${CSS.escape(this.rowRef(relatedLog))}"]`);
                             relatedRows.forEach(relatedRow => {
                                 // 딸린 행(하위필지)에는 버튼이 없지만 색은 같이 바뀌어야 한다
                                 relatedRow.classList.toggle('row-completed', newCompletedStatus);
@@ -4999,7 +5010,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                 const deleteBtn = e.target.closest('.btn-delete');
                 if (deleteBtn) {
                     const id = deleteBtn.dataset.id;
-                    const targetLog = this.sampleLogs.find(log => String(log.id) === String(id));
+                    const targetLog = this.findLog(id);
 
                     // 한 시료 묶음 (SAMPL-1-200)은 그룹보다 먼저 묻는다 — 묶음 전체 / 이 번호만 / 취소
                     const bundleId = window.SampleBundle.bundleIdOf(targetLog);
@@ -5056,7 +5067,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                 const isBaseYear = e.target.classList.contains('gongik-baseyear-select');
                 if (isOrder || isBaseYear) {
                     const id = e.target.dataset.id;
-                    const log = this.sampleLogs.find(l => String(l.id) === String(id));
+                    const log = this.findLog(id);
                     if (log) {
                         const val = e.target.value;
                         if (isOrder) log.gongikOrder = val;
@@ -5065,7 +5076,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                         if (!this.persistRecords([log])) return; // 로컬 + Firebase 동기화 — 실패면 목록을 되돌려 다시 그렸다
                         // 같은 log가 여러 행(필지)으로 펼쳐진 경우 형제 select 값 동기화
                         const cls = isOrder ? 'gongik-order-select' : 'gongik-baseyear-select';
-                        this.tableBody.querySelectorAll(`.${cls}[data-id="${id}"]`).forEach(sel => {
+                        this.tableBody.querySelectorAll(`.${cls}[data-id="${CSS.escape(this.rowRef(log))}"]`).forEach(sel => {
                             if (sel !== e.target) sel.value = val;
                         });
                     } else {
@@ -5252,7 +5263,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                     if (!confirm(`선택된 항목이 없습니다.\n전체 ${this.sampleLogs.length}건을 라벨 인쇄하시겠습니까?`)) return;
                     this.openLabelPrintWithData(this.sampleLogs);
                 } else {
-                    const selectedLogs = this.sampleLogs.filter(log => selectedIds.includes(String(log.id)));
+                    const selectedLogs = this.sampleLogs.filter(log => selectedIds.includes(this.rowRef(log)));
                     this.openLabelPrintWithData(selectedLogs);
                 }
             });
@@ -5267,10 +5278,10 @@ class SoilSampleManager extends window.BaseSampleManager {
 
                 // 연관 접수번호(같은 base 번호) 포함한 실제 처리 대상 사전 계산
                 // 성토(F접두사)·경지구분이 다르면 분리하여 그룹핑 (순수 로직 위임)
-                const targetIds = window.ReceptionGroup.computeBulkTargetIds(this.sampleLogs, selectedIds);
+                const targetIds = window.ReceptionGroup.computeBulkTargetIds(this.sampleLogs, selectedIds, l => this.rowRef(l));
                 // 선택 대상이 모두 완료 상태면 → 일괄 해제, 아니면 → 일괄 완료
                 const allComplete = [...targetIds].every(id => {
-                    const log = this.sampleLogs.find(l => String(l.id) === id);
+                    const log = this.findLog(id);
                     return log?.isComplete === true;
                 });
                 const newStatus = !allComplete;
@@ -5285,7 +5296,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                 const now = new Date().toISOString();
                 const changedLogs = [];
                 this.sampleLogs.forEach(log => {
-                    if (targetIds.has(String(log.id))) {
+                    if (targetIds.has(this.rowRef(log))) {
                         log.isComplete = newStatus;
                         log.updatedAt = now;
                         changedLogs.push(log);
@@ -5314,14 +5325,14 @@ class SoilSampleManager extends window.BaseSampleManager {
             btnBulkDelete.addEventListener('click', () => {
                 const selectedIds = this.getSelectedIds();
                 if (selectedIds.length === 0) { alert('삭제할 항목을 선택해주세요.'); return; }
-                const bulkSubs = this.subLotsGoingWith(this.sampleLogs.filter(log => selectedIds.includes(String(log.id))));
+                const bulkSubs = this.subLotsGoingWith(this.sampleLogs.filter(log => selectedIds.includes(this.rowRef(log))));
                 if (!confirm(`선택한 ${selectedIds.length}건을 삭제하시겠습니까?\n` +
                     (bulkSubs ? `${bulkSubs}도 함께 삭제됩니다.\n` : '') +
                     '삭제 후 복구할 수 없습니다.')) return;
                 const removedBundles = this.sampleLogs
-                    .filter(log => selectedIds.includes(String(log.id)))
+                    .filter(log => selectedIds.includes(this.rowRef(log)))
                     .map(log => window.SampleBundle.bundleIdOf(log));
-                this.sampleLogs = this.sampleLogs.filter(log => !selectedIds.includes(String(log.id)));
+                this.sampleLogs = this.sampleLogs.filter(log => !selectedIds.includes(this.rowRef(log)));
                 const dissolved = this.dissolveTrivialBundles(removedBundles);
                 if (!this.saveLogs()) return;
                 this.firebaseDeleteRecords(selectedIds);
@@ -5363,13 +5374,18 @@ class SoilSampleManager extends window.BaseSampleManager {
                 // in-place 갱신: 배열을 새 참조로 교체하지 않고 매칭 log 객체를 제자리에서 수정해
                 // 외부 참조 고아화를 방지한다 (saveLogs in-place 취지와 통일)
                 this.sampleLogs.forEach(log => {
-                    if (this.pendingMailDateIds.includes(String(log.id))) {
+                    if (this.pendingMailDateIds.includes(this.rowRef(log))) {
                         updatedCount++;
                         log.mailDate = inputDate;
                         log.updatedAt = new Date().toISOString();
                         changedLogs.push(log);
                     }
                 });
+                if (updatedCount === 0) { // 고른 접수가 다시 읽기 등으로 사라졌다 — 성공으로 닫지 않는다
+                    this.notifyEditTargetMissing('mailDate', { requestedIds: this.pendingMailDateIds }, window.BaseSampleManager.PICK_TARGET_MISSING_MESSAGE);
+                    closeMailDateModalFn();
+                    return;
+                }
                 if (!this.saveLogs()) return; // 창은 열어 둔다 — 다시 누를 수 있게
                 this.firebaseSaveRecords(changedLogs);
                 this.filterAndRenderLogs();
@@ -5468,7 +5484,8 @@ class SoilSampleManager extends window.BaseSampleManager {
         // 흙토람 내보내기 버튼 (별도 창으로 열기)
         const heuktoramBtn = document.getElementById('heuktoramBtn');
         if (heuktoramBtn) heuktoramBtn.addEventListener('click', () => {
-            const selectedIds = this.getSelectedIds();
+            const selectedIds = this.idsForHandoff(this.getSelectedIds());
+            if (!selectedIds) return;
             localStorage.setItem('heuktoram_year', this.selectedYear);
             localStorage.setItem('heuktoram_selected_ids', JSON.stringify(selectedIds));
 
@@ -5723,7 +5740,7 @@ class SoilSampleManager extends window.BaseSampleManager {
         if (tabLogs.length === 0) { alert('내보낼 데이터가 없습니다.'); return; }
         const selectedIds = this.getSelectedIds();
         const logsToExport = selectedIds.length > 0
-            ? tabLogs.filter(log => selectedIds.includes(log.id)) : tabLogs;
+            ? tabLogs.filter(log => selectedIds.includes(this.rowRef(log))) : tabLogs;
         if (selectedIds.length > 0) this.showToast(`선택한 ${logsToExport.length}건을 내보냅니다.`, 'info');
 
         const reversedLogs = [...logsToExport].sort((a, b) => {
@@ -6133,7 +6150,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                     // 안전망(defense-in-depth): saveLogs는 in-place라 고아 참조가 생기지 않지만,
                     // 전달된 log가 실제 this.sampleLogs 항목과 다른 참조이면 id로 찾아 동기화한다.
                     // (동일 참조면 스킵) — addressVerified가 영속화·풀렌더에 반영되도록 보장.
-                    const liveLog = this.sampleLogs.find(l => String(l.id) === String(batch[idx].id));
+                    const liveLog = this.findLog(this.rowRef(batch[idx]));
                     if (liveLog && liveLog !== batch[idx]) liveLog.addressVerified = r.value;
                     changed = true;
                 }
@@ -6156,7 +6173,7 @@ class SoilSampleManager extends window.BaseSampleManager {
             // 전체 재렌더링 대신 검증 결과 셀만 DOM에서 직접 업데이트
             logs.forEach(log => {
                 const invalidClass = log.addressVerified === false;
-                this.tableBody?.querySelectorAll(`tr[data-id="${log.id}"] td.col-lot-address`).forEach(td => {
+                this.tableBody?.querySelectorAll(`tr[data-id="${CSS.escape(this.rowRef(log))}"] td.col-lot-address`).forEach(td => {
                     td.classList.toggle('address-invalid', invalidClass);
                     td.title = invalidClass ? '지번 주소가 VWORLD에서 확인되지 않았습니다' : '';
                 });
