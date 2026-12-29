@@ -321,9 +321,11 @@ class ExcelImportManager {
         if (typeof val === 'string' && val.match(/^\d{4}[-./]\d{1,2}[-./]\d{1,2}$/)) {
             return val.replace(/[./]/g, '-');
         }
-        // 엑셀 시리얼 날짜 (숫자)
-        if (typeof val === 'number' && val > 30000 && val < 100000) {
-            const date = new Date((val - 25569) * 86400 * 1000);
+        // 엑셀 시리얼 날짜 — getVal이 셀을 문자열로 넘기므로 숫자 모양 문자열도 받는다.
+        // UTC로 만들고 UTC로 읽어 시간대와 무관하다.
+        const serial = typeof val === 'number' ? val : (/^\d+(\.\d+)?$/.test(String(val).trim()) ? Number(val) : NaN);
+        if (serial > 30000 && serial < 100000) {
+            const date = new Date((serial - 25569) * 86400 * 1000);
             return date.toISOString().slice(0, 10);
         }
         return String(val);
