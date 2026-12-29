@@ -30,6 +30,7 @@ import '../shared/logger.js';
 
 // 분석결과 영속 저장소(Dexie/IndexedDB) — window.AnalysisDB 노출
 import '../shared/analysis-db.js';
+import '../shared/result-store.js';
 
 // 결과 가져오기 모달 (Phase 1)
 // 미리보기 표 구성 순수 로직 (SAMPL-1-158 — importer보다 먼저: window.PreviewTable 준비)

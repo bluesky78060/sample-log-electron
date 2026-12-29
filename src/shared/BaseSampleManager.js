@@ -284,6 +284,24 @@ class BaseSampleManager {
     }
 
     /**
+     * 분석결과 한 건과 접수를 함께 저장한다 (SAMPL-1-221). 결과를 로컬에 먼저 쓰고, 이어서 접수를 못 쓰면
+     * 그 결과 한 건을 되돌린다 — 결과만 바뀌고 접수 판정은 옛 값인 채로 남기지 않는다.
+     * true 일 때만 호출자가 결과를 클라우드에 올리고 창을 닫고 성공을 알린다. 실패 안내는 여기(와 saveLogs)가 띄운다.
+     * @param {string} storageKey @param {Record<string, any>} results 이 결과를 넣은 연도 맵
+     * @param {string} resultKey @param {Record<string, any>|undefined} prev 넣기 전 그 결과(없었으면 undefined)
+     * @param {(() => void)|null} touchLog 접수에 판정 등을 옮긴다. null 이면 접수는 저장하지 않는다
+     * @returns {boolean}
+     */
+    commitResultWithLog(storageKey, results, resultKey, prev, touchLog) {
+        if (!window.ResultStore.write(storageKey, results)) return false;
+        if (!touchLog) return true;
+        touchLog();
+        if (this.saveLogs()) return true; // 못 쓰면 saveLogs 가 접수 목록을 되돌리고 알렸다
+        window.ResultStore.revertOne(storageKey, resultKey, prev);
+        return false;
+    }
+
+    /**
      * 연도 버킷 로컬 저장만 — 동기 영수증(SAMPL-1-193 §1.7). 용량 초과·다른 창과의 충돌이면 false
      * (까닭은 this._saveFailure), 그 밖의 예외는 던진다. 토스트를 띄우지 않는다(안내는 호출자가 한 번 고른다).
      * @returns {boolean}

@@ -1106,7 +1106,7 @@
         _commit() {
             const p = this._state.preview;
             if (!p) return;
-            if (this.cfg.isBusy?.()) return;
+            if (this.cfg.isBusy?.() || this._committing) return;
             if (this.cfg.dataVersion && this.cfg.dataVersion() !== this._state.previewVersion) {
                 this._recomputePreview();
                 this._renderPreview();
@@ -1130,12 +1130,18 @@
                 }
                 applied++;
             }
-            save();
+            const saved = save();
             this.cfg.rerender?.();
 
-            window.showToast?.(`✅ ${applied}셀 저장 완료${p.stats.unmatchedRows > 0 ? ` (미매칭 ${p.stats.unmatchedRows}건)` : ''}`,
-                'success');
-            this.close();
+            // 저장하지 못했으면(false — 안내는 저장 쪽이 띄웠다) 창을 닫지 않는다 (SAMPL-1-221)
+            const done = (/** @type {unknown} */ ok) => {
+                this._committing = false;
+                if (ok === false) return;
+                window.showToast?.(`✅ ${applied}셀 저장 완료${p.stats.unmatchedRows > 0 ? ` (미매칭 ${p.stats.unmatchedRows}건)` : ''}`,
+                    'success');
+                this.close();
+            };
+            if (saved && typeof saved.then === 'function') { this._committing = true; saved.then(done); } else done(saved);
         }
 
         // ============================================================

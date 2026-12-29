@@ -381,9 +381,9 @@ class HeuktoramManager {
             if (!testDate) return;
             if (this.blockedByPendingReload()) { this.bulkTestDateInput.value = ''; return; }
             for (const row of this.flatRows) this.setResultWithSiblings(row, 'testDate', testDate);
-            this.saveTestResults();
+            const saved = this.saveTestResults();
             this.render();
-            if (window.showToast) window.showToast(`검정일이 전체 ${this.flatRows.length}건에 적용되었습니다.`, 'info');
+            saved.then(ok => ok && window.showToast?.(`검정일이 전체 ${this.flatRows.length}건에 적용되었습니다.`, 'info'));
         });
 
         // 검정일 일괄 삭제
@@ -392,9 +392,10 @@ class HeuktoramManager {
             if (!confirm('모든 행의 검정일을 삭제하시겠습니까?')) return;
             for (const row of this.flatRows) this.setResultWithSiblings(row, 'testDate', '');
             if (this.bulkTestDateInput) this.bulkTestDateInput.value = '';
-            this.saveTestResults();
+            const n = this.flatRows.length;
+            const saved = this.saveTestResults();
             this.render();
-            if (window.showToast) window.showToast(`검정일이 전체 ${this.flatRows.length}건에서 삭제되었습니다.`, 'info');
+            saved.then(ok => ok && window.showToast?.(`검정일이 전체 ${n}건에서 삭제되었습니다.`, 'info'));
         });
 
         // 일괄 적용
@@ -700,6 +701,7 @@ class HeuktoramManager {
      * 검정 결과 저장: 동기 호출 호환을 위해 inner는 fire-and-forget.
      * 1) IDB(영속 주 저장소)에 비동기 저장
      * 2) localStorage(LS)에 백업 미러(rollback 안전 + 동기 폴백 지원)
+     * @returns {Promise<boolean>} 주 저장소(IDB, 없으면 LS)에 썼는지 — false 면 이미 알렸다. 호출자는 성공 안내를 하지 않는다 (SAMPL-1-221)
      */
     saveTestResults() {
         const lsKey = `soilTestResults_${this.selectedYear}`;
@@ -741,6 +743,8 @@ class HeuktoramManager {
             failed[side] = RP.mergeOps(RP.mergeOps(t.retry, t.ops), failed[side]);
             for (const [k, m] of t.meta) failed.meta[side].set(k, m);
         };
+        const idbPrimary = !!window.AnalysisDB?.isReady?.();
+        let lsOk = true;
         (this._lsJobs || (this._lsJobs = [])).push(() => {
             const { retry: lsRetry, retryMeta: lsRetryMeta } = takeFailed('ls');
             if (lsRetry.size === 0 && ops.size === 0) return;
@@ -756,20 +760,21 @@ class HeuktoramManager {
                 RP.applyOps(map, t.retry, { cas: true, conflicts });
                 localStorage.setItem(lsKey, JSON.stringify(RP.applyOps(map, t.ops)));
             } catch (e) {
+                lsOk = false;
                 keepFailed('ls', t);
                 (window.logger?.warn || console.warn)('LS 백업 실패(다음 저장 때 다시):', e);
             }
             if (!idbReady) reportConflicts(conflicts); // IDB가 없으면 LS가 기준이다
         });
         this._pendingLsSave = RP.withResultsLock(() => this.flushLsJobs())
-            .catch(e => (window.logger?.warn || console.warn)('LS 백업 실패:', e));
+            .catch(e => { lsOk = false; (window.logger?.warn || console.warn)('LS 백업 실패:', e); });
         // IDB 영속 저장 — 진행 중 promise를 보관해 loadTestResults에서 await(fire-and-forget 갭 차단).
         // 앞 저장이 끝난 뒤, 그때까지 실패한 변경을 합쳐 쓴다(키 단위 쓰기는 순서가 바뀌면 옛 값이 이긴다)
-        if (window.AnalysisDB?.isReady?.()) {
+        if (idbPrimary) {
             const DB = window.AnalysisDB;
             this._pendingIdbSave = (this._pendingIdbSave || Promise.resolve()).then(async () => {
                 const { retry, retryMeta } = takeFailed('idb');
-                if (retry.size === 0 && ops.size === 0) return;
+                if (retry.size === 0 && ops.size === 0) return true;
                 const RETRY = {};
                 const keysOf = (t) => [...new Set([...t.retry.keys(), ...t.ops.keys()])];
                 let t = null;
@@ -796,12 +801,21 @@ class HeuktoramManager {
                         t = t || trace(retry, retryMeta);
                         keepFailed('idb', t);
                         (window.logger?.error || console.error)('IDB 검정 결과 저장 실패(다음 저장 때 다시):', e);
-                        return;
+                        return false;
                     }
                 }
                 this.toastDroppedOps(t.dropped);
+                return true;
             });
         }
+        // 못 쓴 변경은 위에서 남겨 다음 저장이 다시 쓴다 — 화면 값은 그대로 두고 알리기만 한다
+        const primary = idbPrimary
+            ? this._pendingIdbSave.then(ok => ok !== false, () => false)
+            : this._pendingLsSave.then(() => lsOk);
+        return primary.then(ok => {
+            if (!ok) window.ResultStore.notifyFailure(null);
+            return ok;
+        });
     }
 
     /** 토양 창이 결과를 옮기는 중이면 끝날 때까지 기다린다 (표시는 MOVING_TTL 뒤 저절로 무시된다) */
@@ -1509,11 +1523,9 @@ class HeuktoramManager {
             }
         }
 
-        this.saveTestResults();
-
-        if (window.showToast && pastedCount > 0) {
-            window.showToast(`${pastedCount}개 셀에 데이터를 붙여넣었습니다.`, 'success');
-        }
+        this.saveTestResults().then(ok => {
+            if (ok && pastedCount > 0) window.showToast?.(`${pastedCount}개 셀에 데이터를 붙여넣었습니다.`, 'success');
+        });
     }
 
     handleKeydown(e) {
@@ -1592,12 +1604,9 @@ class HeuktoramManager {
             applied++;
         }
 
-        this.saveTestResults();
+        const saved = this.saveTestResults();
         this.render();
-
-        if (window.showToast) {
-            window.showToast(`${applied}건에 일괄 적용했습니다.`, 'success');
-        }
+        saved.then(ok => ok && window.showToast?.(`${applied}건에 일괄 적용했습니다.`, 'success'));
     }
 
     // ========================================

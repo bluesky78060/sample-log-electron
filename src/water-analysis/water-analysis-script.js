@@ -182,9 +182,9 @@ class WaterAnalysisManager {
                 if (!this.testResults[row.key]) this.testResults[row.key] = {};
                 this.testResults[row.key].testDate = testDate;
             }
-            this.saveTestResults();
+            const saved = this.saveTestResults();
             this.render();
-            if (window.showToast) window.showToast(`검사일자가 전체 ${this.flatRows.length}건에 적용되었습니다.`, 'info');
+            if (saved && window.showToast) window.showToast(`검사일자가 전체 ${this.flatRows.length}건에 적용되었습니다.`, 'info');
         });
 
         document.getElementById('clearTestDateBtn')?.addEventListener('click', () => {
@@ -193,9 +193,9 @@ class WaterAnalysisManager {
                 if (this.testResults[row.key]) this.testResults[row.key].testDate = '';
             }
             if (this.bulkTestDateInput) this.bulkTestDateInput.value = '';
-            this.saveTestResults();
+            const saved = this.saveTestResults();
             this.render();
-            if (window.showToast) window.showToast('검사일자가 삭제되었습니다.', 'info');
+            if (saved && window.showToast) window.showToast('검사일자가 삭제되었습니다.', 'info');
         });
 
         // 검사항목 필터
@@ -256,16 +256,15 @@ class WaterAnalysisManager {
         }
     }
 
+    /**
+     * 못 쓰면 알리고 false — 클라우드에 올리지 않고, 호출자는 성공 안내를 하지 않는다 (SAMPL-1-221).
+     * 화면의 값은 남겨 두어 다음 저장이 다시 쓴다.
+     * @returns {boolean}
+     */
     saveTestResults() {
-        const key = `waterTestResults_${this.selectedYear}`;
-        try {
-            localStorage.setItem(key, JSON.stringify(this.testResults));
-
-            // Firestore 동기화
-            this.syncTestResultsToFirestore();
-        } catch (e) {
-            (window.logger?.error || console.error)('수질 검사 결과 저장 실패:', e);
-        }
+        if (!window.ResultStore.write(`waterTestResults_${this.selectedYear}`, this.testResults)) return false;
+        this.syncTestResultsToFirestore();
+        return true;
     }
 
     async syncTestResultsToFirestore() {
@@ -701,8 +700,8 @@ class WaterAnalysisManager {
             }
         }
 
-        this.saveTestResults();
-        if (window.showToast && pastedCount > 0) {
+        const saved = this.saveTestResults();
+        if (saved && window.showToast && pastedCount > 0) {
             window.showToast(`${pastedCount}개 셀에 데이터를 붙여넣었습니다.`, 'success');
         }
     }
@@ -758,9 +757,9 @@ class WaterAnalysisManager {
             applied++;
         }
 
-        this.saveTestResults();
+        const saved = this.saveTestResults();
         this.render();
-        if (window.showToast) window.showToast(`${applied}건에 일괄 적용했습니다.`, 'success');
+        if (saved && window.showToast) window.showToast(`${applied}건에 일괄 적용했습니다.`, 'success');
     }
 
     // ========================================
