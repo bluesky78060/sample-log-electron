@@ -841,6 +841,8 @@ ipcMain.handle('read-file', async (event, filePath) => {
         const content = await fs.promises.readFile(validation.resolvedPath, 'utf8');
         return { success: true, content };
     } catch (error) {
+        // 없는 파일과 못 읽은 파일을 가른다 — 못 읽은 자동저장 파일은 덮지 않는다 (SAMPL-1-227)
+        if (error.code === 'ENOENT') return { success: false, notFound: true, error: '파일이 없습니다.' };
         console.error('[read-file] 오류:', error.message);
         return { success: false, error: '파일 읽기 중 오류가 발생했습니다.' };
     }

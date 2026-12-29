@@ -2299,6 +2299,7 @@ class CompostSampleManager extends window.BaseSampleManager {
 
     setupAutoSaveHandlers() {
         const autoSaveToFile = async () => {
+            if (!(await this.canWriteAutoSave())) return false; // 빈 목록·남의 백업을 덮지 않게 (SAMPL-1-227)
             return await SampleUtils.performAutoSave({
                 FileAPI: this.FileAPI,
                 moduleKey: 'compost',

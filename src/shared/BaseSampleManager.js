@@ -1082,6 +1082,7 @@ class BaseSampleManager {
 
             // 데이터가 변경된 경우만 저장
             if (currentDataHash !== this.lastSavedDataHash) {
+                if (!(await this.canWriteAutoSave())) return;
                 const content = JSON.stringify({
                     version: '2.0',
                     exportDate: new Date().toISOString(),
@@ -1098,6 +1099,74 @@ class BaseSampleManager {
         } catch (error) {
             this.log('자동 저장 실패:', error);
         }
+    }
+
+    /**
+     * 자동저장 파일을 지금 목록으로 덮어도 되는지 (SAMPL-1-227). 새 PC 에서 기존 백업 폴더를 고르면 빈 목록이 백업을 덮었다.
+     * - 이 PC 에 한 번도 저장한 적 없는 빈 목록은 쓰지 않는다. 파일에 접수가 있으면 복원한다.
+     * - 이 세션에서 이 경로에 처음 쓸 때 파일을 읽는다: 못 읽거나 깨졌으면 쓰지 않고, 지금 목록에 없는 접수가 있으면 묻는다.
+     * @returns {Promise<boolean>}
+     */
+    async canWriteAutoSave() {
+        if (localStorage.getItem(`${this.moduleKey}AutoSaveEnabled`) !== 'true') return true; // 꺼져 있으면 쓰는 쪽이 멈춘다
+        const unsavedEmpty = this.sampleLogs.length === 0 && localStorage.getItem(this.getStorageKey(this.selectedYear)) === null;
+        const filePath = this.FileAPI?.autoSavePath;
+        if (!window.isElectron || !filePath) return !unsavedEmpty;
+        if (this._autoSaveCheckedPath === filePath) return !unsavedEmpty;
+        // 겹친 저장(토글·지연 저장)이 같은 확인창을 두 번 띄우지 않게 진행 중인 확인을 함께 쓴다
+        if (this._autoSaveCheck?.path !== filePath) {
+            const promise = this._checkAutoSaveFile(filePath, unsavedEmpty)
+                .finally(() => { if (this._autoSaveCheck?.promise === promise) this._autoSaveCheck = null; });
+            this._autoSaveCheck = { path: filePath, promise };
+        }
+        return this._autoSaveCheck.promise;
+    }
+
+    /** @param {string} filePath @param {boolean} unsavedEmpty @returns {Promise<boolean>} */
+    async _checkAutoSaveFile(filePath, unsavedEmpty) {
+        const res = await window.electronAPI.readFile(filePath).catch(() => null);
+        let records = [];
+        if (res?.success) {
+            try {
+                const parsed = JSON.parse(res.content || '[]');
+                records = Array.isArray(parsed) ? parsed : parsed?.data;
+            } catch { records = null; }
+            if (!Array.isArray(records)) {
+                this.showToast(`자동 저장 파일이 손상되어 덮어쓰지 않았습니다:\n${filePath}`, 'error');
+                return false;
+            }
+        } else if (!res?.notFound) {
+            this.showToast(`자동 저장 파일을 읽지 못해 덮어쓰지 않았습니다:\n${filePath}`, 'error');
+            return false;
+        }
+        if (unsavedEmpty) {
+            // 폴더를 고른 흐름은 초기화 때의 연도로 경로를 잡는다 — 보고 있는 연도의 파일일 때만 복원한다
+            const yearPath = await window.electronAPI.getAutoSavePath(this.FileAPI.sampleType, this.selectedYear);
+            if (!records.length || yearPath !== filePath) return false;
+            const prepare = (d) => this.getAdditionalMigrations().reduce((out, m) => m(out) || out, d);
+            if (await this.restoreFromAutoSave(records, prepare)) {
+                this._autoSaveCheckedPath = filePath;
+                this.filterAndRenderLogs();
+                if (this.receptionNumberInput) this.receptionNumberInput.value = this.generateNextReceptionNumber();
+                this.showToast(`자동 저장 파일에서 ${records.length}건을 불러왔습니다.`, 'success');
+            }
+            return false;
+        }
+        // ID 가 있는 접수는 ID 로, 옛 ID 없는 접수는 접수번호로 지금 목록에 있는지 본다
+        const ids = new Set(this.sampleLogs.map(l => String(l?.id)));
+        const numbers = new Set(this.sampleLogs.map(l => String(l?.receptionNumber)));
+        const missing = records.filter(r => r && (r.id != null ? !ids.has(String(r.id)) : !numbers.has(String(r.receptionNumber)))).length;
+        if (missing && !confirm(`선택한 자동 저장 파일에 지금 목록에 없는 접수 ${missing}건이 있습니다.\n${filePath}\n\n`
+            + `[확인] 지금 목록(${this.sampleLogs.length}건)으로 덮어씁니다 — 그 ${missing}건은 파일에서 사라집니다.\n`
+            + '[취소] 파일을 그대로 두고 자동 저장을 끕니다.')) {
+            localStorage.setItem(`${this.moduleKey}AutoSaveEnabled`, 'false');
+            const toggle = /** @type {HTMLInputElement | null} */ (document.getElementById('autoSaveToggle'));
+            if (toggle) toggle.checked = false;
+            window.SampleUtils?.updateAutoSaveStatus?.('inactive');
+            return false;
+        }
+        this._autoSaveCheckedPath = filePath;
+        return true;
     }
 
     /**

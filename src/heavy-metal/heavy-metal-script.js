@@ -622,6 +622,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
     // 자동 저장 수행 (공통 모듈 사용)
     // ========================================
     async autoSaveToFile() {
+        if (!(await this.canWriteAutoSave())) return false; // 빈 목록·남의 백업을 덮지 않게 (SAMPL-1-227)
         return await SampleUtils.performAutoSave({
             FileAPI: this.FileAPI,
             moduleKey: 'heavyMetal',

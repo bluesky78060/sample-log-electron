@@ -594,7 +594,8 @@ function setupAutoSaveToggle(options) {
                 localStorage.setItem(enabledKey, 'true');
                 updateAutoSaveStatus('active');
                 if (autoSaveCallback) await autoSaveCallback();
-                if (showToast) showToast('자동 저장이 활성화되었습니다.', 'success');
+                // 기존 파일을 지키려고 저장 쪽이 자동 저장을 껐으면 켜졌다고 알리지 않는다 (SAMPL-1-227)
+                if (showToast && autoSaveToggle.checked) showToast('자동 저장이 활성화되었습니다.', 'success');
             } else {
                 // Web: 파일 선택 다이얼로그
                 if (!('showSaveFilePicker' in window)) {
