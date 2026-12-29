@@ -78,6 +78,19 @@ describe('canWriteAutoSave', () => {
         expect(localStorage.getItem('testAutoSaveEnabled')).toBe('false')
     })
 
+    it('같은 접수라도 파일 쪽을 더 나중에 고쳤으면 묻고, 지금 목록이 더 새로우면 묻지 않는다', async () => {
+        const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+        const older = setup(fileOf([{ id: 'a', receptionNumber: '1', updatedAt: '2026-03-02T00:00:00.000Z' }]))
+        older.sampleLogs = [{ id: 'a', receptionNumber: '1', updatedAt: '2026-03-01T00:00:00.000Z' }]
+        expect(await older.canWriteAutoSave()).toBe(false)
+        expect(confirm).toHaveBeenCalledOnce()
+
+        const newer = setup(fileOf([{ id: 'a', receptionNumber: '1', updatedAt: '2026-03-01T00:00:00.000Z' }]))
+        newer.sampleLogs = [{ id: 'a', receptionNumber: '1', updatedAt: '2026-03-02T00:00:00.000Z' }]
+        expect(await newer.canWriteAutoSave()).toBe(true)
+        expect(confirm).toHaveBeenCalledOnce()
+    })
+
     it('확인하면 쓰고, 같은 경로는 다시 묻지 않는다', async () => {
         const m = setup(fileOf([{ id: 'other-pc', receptionNumber: '1' }]))
         m.sampleLogs = [{ id: 'this-pc', receptionNumber: '1' }]

@@ -1152,11 +1152,16 @@ class BaseSampleManager {
             }
             return false;
         }
-        // ID 가 있는 접수는 ID 로, 옛 ID 없는 접수는 접수번호로 지금 목록에 있는지 본다
-        const ids = new Set(this.sampleLogs.map(l => String(l?.id)));
+        // ID 가 있는 접수는 ID 로, 옛 ID 없는 접수는 접수번호로 지금 목록에 있는지 본다. 같은 접수라도 파일 쪽을 더 나중에 고쳤으면 잃는 것으로 센다
+        const byId = new Map(this.sampleLogs.map(l => [String(l?.id), l]));
         const numbers = new Set(this.sampleLogs.map(l => String(l?.receptionNumber)));
-        const missing = records.filter(r => r && (r.id != null ? !ids.has(String(r.id)) : !numbers.has(String(r.receptionNumber)))).length;
-        if (missing && !confirm(`선택한 자동 저장 파일에 지금 목록에 없는 접수 ${missing}건이 있습니다.\n${filePath}\n\n`
+        const missing = records.filter(r => {
+            if (!r) return false;
+            if (r.id == null) return !numbers.has(String(r.receptionNumber));
+            const local = byId.get(String(r.id));
+            return !local || (r.updatedAt && local.updatedAt && String(r.updatedAt) > String(local.updatedAt));
+        }).length;
+        if (missing && !confirm(`선택한 자동 저장 파일에 지금 목록에 없거나 더 나중에 고친 접수 ${missing}건이 있습니다.\n${filePath}\n\n`
             + `[확인] 지금 목록(${this.sampleLogs.length}건)으로 덮어씁니다 — 그 ${missing}건은 파일에서 사라집니다.\n`
             + '[취소] 파일을 그대로 두고 자동 저장을 끕니다.')) {
             localStorage.setItem(`${this.moduleKey}AutoSaveEnabled`, 'false');
