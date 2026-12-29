@@ -1,4 +1,3 @@
-// @ts-check
 import { describe, it, expect, beforeAll } from 'vitest'
 
 // SAMPL-1-226: 엑셀 가져오기에서 날짜·면적 값이 바뀌던 결함
