@@ -36,6 +36,7 @@ import '../shared/farmer-registry.js';
 import '../shared/farmer-link.js';
 import '../shared/farmer-form-link.js';
 import '../shared/farmer-candidate-picker.js';
+import '../shared/year-bucket-merge.js';
 import '../shared/BaseSampleManager.js';
 import '../shared/excel-import-manager.js';
 // 검사항목별 분석결과 입력 대상 (SAMPL-1-218) — water-script.js 가 window.WaterTestScope 를 쓴다

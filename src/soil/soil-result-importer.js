@@ -1945,6 +1945,7 @@
             if (toSave.length > 0) {
                 if (typeof mgr.addImportedRecords === 'function') {
                     const res = mgr.addImportedRecords(toSave);
+                    if (res.saveFailed) return; // 저장 실패 안내는 이미 떴다 — 창을 닫지 않아 다시 가져올 수 있다
                     applied += res.added.length;
                     failed += res.failed.length;
                     for (const f of res.failed) logErr('가져오기 레코드 저장 실패:', f.error, f.record);

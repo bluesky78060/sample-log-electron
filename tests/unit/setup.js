@@ -30,3 +30,7 @@ global.localStorage = {
     key: (i) => [..._store.keys()][i] ?? null,
     get length() { return _store.size }
 }
+
+// 연도 대장 3자 병합 (SAMPL-1-217) — BaseSampleManager 가 저장 때 window.YearBucketMerge 를 쓴다.
+// 화면에서는 시료별 entry 가 BaseSampleManager 보다 먼저 import 한다
+await import('../../src/shared/year-bucket-merge.js')

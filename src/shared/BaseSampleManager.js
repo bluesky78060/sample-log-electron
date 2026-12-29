@@ -28,8 +28,11 @@ class BaseSampleManager {
     static SNAPSHOT_ABORT_MESSAGES = {
         'year-changed': '기다리는 동안 연도가 바뀌었습니다. 다시 저장해 주세요.',
         'target-changed': '다른 곳에서 이 접수가 바뀌었습니다. 다시 저장해 주세요.',
-        'stale-window': '다른 창에서 이 접수를 먼저 저장했습니다. 이 창의 목록은 그 전 것이라 저장하지 않았습니다. 창을 다시 연 뒤 수정해 주세요.'
+        'stale-window': '다른 창에서 이 접수를 먼저 저장했습니다. 이 창의 목록은 그 전 것이라 저장하지 않았습니다. 창을 다시 연 뒤 수정해 주세요.',
+        'changed-since-open': '수정 화면을 연 뒤 이 접수가 바뀌었습니다(다른 창의 저장 등). 덮어쓰지 않도록 저장하지 않았습니다. 목록에서 다시 열어 고쳐 주세요.'
     };
+
+    static YEAR_LOADING_MESSAGE = '연도 목록을 아직 다 불러오지 못해 저장하지 않았습니다. 목록이 열린 뒤 다시 해 주세요.';
 
     /**
      * 분석결과 입력/저장 경로 전용 문구 (SAMPL-1-148)
@@ -94,6 +97,17 @@ class BaseSampleManager {
         if (window.createFileAPI) {
             this.FileAPI = window.createFileAPI(this.moduleKey);
         }
+
+        // 다른 창(설정·첫 화면의 캐시 정리)이 이 연도 대장을 지웠거나, 뒤로 가기 캐시에서 돌아왔다 —
+        // 그 뒤의 저장소는 이 창이 알던 대장과 이어지지 않는다(markBucketUnrelated)
+        this._bucketStorageHandler = (e) => {
+            if (e.storageArea && e.storageArea !== window.localStorage) return;
+            const b = this._bucketBase;
+            if (b && (e.key === null || (e.newValue === null && e.key === this.getStorageKey(b.year)))) this.markBucketUnrelated();
+        };
+        this._bucketPageShowHandler = (e) => { if (e.persisted) this.markBucketUnrelated(); };
+        window.addEventListener?.('storage', this._bucketStorageHandler);
+        window.addEventListener?.('pageshow', this._bucketPageShowHandler);
     }
 
     // ========================================
@@ -247,19 +261,31 @@ class BaseSampleManager {
     }
 
     /**
-     * 데이터 저장
+     * 데이터 저장. 저장하지 못했으면 메모리 목록을 마지막으로 저장된 상태로 되돌리고 false 를 돌려준다 —
+     * 호출자는 false 면 성공 안내·입력칸 비우기·클라우드 반영을 하지 않는다 (SAMPL-1-217).
+     * @returns {boolean}
      */
-    async saveLogs() {
-        if (!this.saveLogsLocal()) {
-            this.showToast('저장 공간이 부족합니다. 오래된 연도의 데이터를 정리해 주세요.', 'error');
-            return;
+    saveLogs() {
+        let ok = false;
+        try {
+            ok = this.saveLogsLocal() === true;
+        } catch (e) {
+            (window.logger?.error || console.error)('로컬 저장 실패:', e);
+            this._saveFailure = 'error';
+        }
+        if (!ok) {
+            this.restoreLastSavedLogs();
+            this.notifySaveFailure();
+            return false;
         }
         this.afterLocalSave();
+        this.notifyBucketMerge();
+        return true;
     }
 
     /**
-     * 연도 버킷 로컬 저장만 — 동기 영수증(SAMPL-1-193 §1.7). 용량 초과면 false, 그 밖의 예외는 던진다.
-     * 토스트를 띄우지 않는다(안내는 호출자가 한 번 고른다).
+     * 연도 버킷 로컬 저장만 — 동기 영수증(SAMPL-1-193 §1.7). 용량 초과·다른 창과의 충돌이면 false
+     * (까닭은 this._saveFailure), 그 밖의 예외는 던진다. 토스트를 띄우지 않는다(안내는 호출자가 한 번 고른다).
      * @returns {boolean}
      */
     saveLogsLocal() {
@@ -269,25 +295,205 @@ class BaseSampleManager {
         const processed = this.onBeforeSave(this.sampleLogs);
         if (processed) this.sampleLogs = processed;
 
-        const yearStorageKey = this.getStorageKey(this.selectedYear);
-
-        // ID 생성 (없는 경우)
+        // ID 생성 (없는 경우) — 0 도 ID 다(클라우드 문서 경로 기준 idKey)
+        const unnamed = window.YearBucketMerge.hasUnnamed(this.sampleLogs);
         this.sampleLogs = this.sampleLogs.map(item => ({
             ...item,
-            id: item.id || this.generateId()
+            id: window.YearBucketMerge.idKey(item.id) ? item.id : this.generateId()
         }));
+        return this.writeYearBucket(unnamed);
+    }
 
-        try {
-            localStorage.setItem(yearStorageKey, JSON.stringify(this.sampleLogs));
-            this.log('💾 로컬 저장 완료:', this.sampleLogs.length, '건');
+    /**
+     * 자동저장 파일에서 복원한다. 파일을 기다리는 사이 다른 창이 이 연도 대장을 채웠으면 복원하지 않고 그 대장을 읽는다 —
+     * 같은 접수를 새 무작위 ID 로 한 번 더 넣지 않게. 아니면 곧바로 저장한다(ID 없는 접수는 저장이 ID 를 붙인다).
+     * @param {Array} data @param {(logs: Array) => Array} [prepare] 복원 전 이관 @returns {Promise<boolean>} 목록을 바꿨으면 true
+     */
+    async restoreFromAutoSave(data, prepare = (d) => d) {
+        if (this.readStoredBucket()?.length) {
+            await this.loadYearData(this.selectedYear);
             return true;
+        }
+        this.sampleLogs = prepare(data);
+        return this.saveLogs(); // 못 쓰면 되돌리고 알린다
+    }
+
+    /** 지금 저장소에 있는 이 연도 대장 — 비었거나 못 읽으면 null */
+    readStoredBucket(year = this.selectedYear) {
+        return window.YearBucketMerge.parseStored(localStorage.getItem(this.getStorageKey(year)));
+    }
+
+    /** 다른 창이 먼저 저장한 접수까지 본 이 연도 대장(못 읽으면 빈 배열) — 번호 중복 검사용 */
+    readStoredLogs() {
+        return (this.readStoredBucket() || []).filter(Boolean);
+    }
+
+    /**
+     * 이 창의 목록을 연도 대장에 쓴다. 같은 컴퓨터의 다른 창이 그 사이 저장한 접수·수정·삭제는
+     * 이 창이 마지막으로 읽거나 쓴 상태(markBucketSynced)와 비교해 살린다(YearBucketMerge.merge).
+     * 같은 접수를 양쪽이 바꿨으면 쓰지 않는다 — 덮어쓰지 않고 알리는 쪽이다 (SAMPL-1-217).
+     * @param {boolean} [unnamed] 이 목록에 ID 없이 들어온 접수가 있다(읽은 옛 대장·가져온 파일·자동저장 복원) —
+     *   저장 직전에 ID 를 붙인 호출자는 붙이기 전의 값을 넘긴다
+     * @returns {boolean} 용량 초과·충돌이면 false(this._saveFailure 에 까닭), 그 밖의 예외는 던진다
+     */
+    writeYearBucket(unnamed = window.YearBucketMerge.hasUnnamed(this.sampleLogs)) {
+        this._saveFailure = null;
+        this._lastBucketMerge = null;
+        const year = String(this.selectedYear);
+        const b = this._bucketBase;
+        // 메모리는 다른 연도의 목록이다 — 연도를 바꾸고 아직 다 읽지 못했다. 쓰면 그 연도가 섞인다
+        if (b && b.year !== year) {
+            this._saveFailure = 'year-mismatch';
+            return false;
+        }
+        const explicit = this._explicitIds || null;
+        this._explicitIds = null; // 이번 병합 한 번에만 쓴다(다시 읽으면 markBucketSynced 도 지운다)
+        let result;
+        if (b && (b.unnamed || (unnamed && !b.unrelated))) {
+            // ID 없이 들어온 접수는 다른 창의 사본과 ID 로 견줄 수 없다(다른 창은 같은 접수에 다른 ID 를 붙인다).
+            // 그 사이 대장이 바뀌었으면 합치지 않고 거부한 뒤 다시 읽는다. 그대로면(지워졌어도) 이 창 목록을 쓴다.
+            // b.unnamed: 읽은 대장이 그랬다 — 실패한 저장이 메모리에만 ID 를 남겼어도 본다(토양은 제자리에 붙인다).
+            // unrelated 인 창의 가져오기는 합친다 — 다시 읽으면 이 창에만 남은 접수(캐시 정리 뒤)를 잃는다
+            const now = localStorage.getItem(this.getStorageKey(year));
+            if (now !== null && now !== b.text) {
+                this._saveFailure = 'conflict';
+                this._lastBucketMerge = { logs: [], adopted: [], updatedByOther: [], removedByOther: [], conflicts: [], unnamed: true };
+                return false;
+            }
+            result = { logs: this.sampleLogs, adopted: [], updatedByOther: [], removedByOther: [], conflicts: [] };
+        } else {
+            // 저장소의 ID 없는 접수(이 창의 기준 뒤에 다른 곳이 쓴 것)는 ID 를 붙여 들인다 — 이 쓰기로 곧바로 저장된다
+            const stored = this.readStoredBucket(year);
+            if (stored) window.YearBucketMerge.assignLegacyIds(stored);
+            result = window.YearBucketMerge.merge({ mine: this.sampleLogs, stored, base: b, unrelated: !!b?.unrelated, explicit });
+        }
+        if (result.conflicts.length > 0) {
+            this._saveFailure = 'conflict';
+            this._lastBucketMerge = result;
+            (window.logger?.warn || console.warn)('[연도 대장] 다른 창과 같은 접수를 고쳐 저장하지 않음', result.conflicts.map(c => c.id));
+            return false;
+        }
+        const json = JSON.stringify(result.logs);
+        try {
+            localStorage.setItem(this.getStorageKey(year), json);
         } catch (e) {
             if (e.name === 'QuotaExceededError' || e.code === 22) {
                 (window.logger?.warn || console.warn)('localStorage 용량 초과:', e);
+                this._saveFailure = 'quota';
                 return false;
             }
             throw e;
         }
+        // 들여온 것만 갈아 끼운다 — 이 창의 레코드 객체는 그대로 둔다(토양은 밖에 넘긴 참조를 쓴다)
+        if (result.logs !== this.sampleLogs) this.sampleLogs = result.logs;
+        this._lastBucketMerge = result;
+        this.markBucketSynced({ year, stored: result.logs, json });
+        this.log('💾 로컬 저장 완료:', result.logs.length, '건');
+        return true;
+    }
+
+    /**
+     * 이 창이 연도 대장과 같아진 시점을 기록한다 — 다음 저장에서 「누가 바꿨나」를 가르는 기준이다.
+     * 저장소를 직접 쓰거나 읽어 메모리를 맞춘 곳은 모두 불러야 한다(안 부르면 그 뒤 다른 창의 변경을 이 창의 변경으로 본다).
+     * @param {{ year?: string, stored?: Array, json?: string, text?: string | null }} [opts] year: 메모리 목록의 연도(기본 selectedYear) /
+     *   stored: 그때 저장소의 목록(생략하면 다시 읽는다) / json: 메모리 목록의 JSON(되돌리기용, 방금 쓴 문자열) /
+     *   text: stored 를 읽은 저장소 문자열(stored 를 먼저 읽어 두었으면 넘긴다)
+     */
+    markBucketSynced({ year: y, stored, json, text: given } = {}) {
+        const year = String(y ?? this.selectedYear);
+        const text = given !== undefined ? given : (json ?? localStorage.getItem(this.getStorageKey(year)));
+        // 다시 읽은 저장소에서는 메모리에 있는 ID 만 기준에 넣는다 — 다른 창이 막 끼워 넣은 접수를
+        // 「이 창이 알던 것」으로 잡으면, 메모리에 없으니 다음 저장에서 「이 창이 지웠다」로 읽혀 빠진다
+        const mem = new Set(this.sampleLogs.filter(l => l && l.id != null).map(l => String(l.id)));
+        const all = stored || this.readStoredBucket(year) || [];
+        const storedLogs = stored || all.filter(l => l && mem.has(String(l.id)));
+        const snap = window.YearBucketMerge.snapshot(this.sampleLogs, storedLogs);
+        // unnamed·text: 그때 저장소에 ID 없는 접수가 있었는가, 그때의 저장소 문자열 — writeYearBucket 이
+        // ID 없는 접수를 쓸 때 「그 사이 대장이 바뀌었나」를 본다
+        this._bucketBase = { year, ...snap, json: json ?? JSON.stringify(this.sampleLogs), text, unnamed: window.YearBucketMerge.hasUnnamed(all) };
+        this._explicitIds = null;
+    }
+
+    /** 저장소가 이 창이 알던 대장과 이어지지 않는다 — 다음 저장은 아무것도 빼지 않고 합친다(되돌리기용 json 은 남긴다) */
+    markBucketUnrelated() {
+        if (this._bucketBase) this._bucketBase.unrelated = true;
+    }
+
+    /** 저장 실패 뒤 — 메모리 목록을 마지막으로 저장소와 같았던 상태로 되돌린다(저장 안 된 변경이 화면에 남지 않게) */
+    restoreLastSavedLogs() {
+        const base = this._bucketBase;
+        if (!base) return; // 연도가 달라도 메모리는 base 의 연도 목록이다 — 그 목록으로 되돌린다
+        try {
+            this.sampleLogs = JSON.parse(base.json);
+        } catch {
+            return;
+        }
+        this.listViewStale = true;
+        try {
+            this.filterAndRenderLogs();
+        } catch (e) {
+            (window.logger?.warn || console.warn)('저장 실패 뒤 목록 갱신 실패', e);
+        }
+    }
+
+    /** 저장 실패 안내 — 까닭별로 한 번. 충돌이면 이 연도를 다시 읽어 다음 시도가 최신 목록에서 하게 한다 */
+    notifySaveFailure() {
+        const reason = this._saveFailure;
+        if (reason === 'conflict') {
+            this.showToast(this.bucketConflictMessage(), 'error');
+            this.reloadAfterConflict();
+            return;
+        }
+        if (reason === 'year-mismatch') {
+            this.showToast(BaseSampleManager.YEAR_LOADING_MESSAGE, 'warning');
+            return;
+        }
+        this.showToast(reason === 'quota'
+            ? '저장 공간이 부족해 저장하지 못했습니다. 오래된 연도의 데이터를 정리해 주세요.'
+            : '저장하지 못했습니다. 저장소 접근 상태를 확인한 뒤 다시 시도해 주세요.', 'error');
+    }
+
+    bucketConflictMessage() {
+        if (this._lastBucketMerge?.unnamed) {
+            return '다른 창이 이 연도 대장을 먼저 저장했습니다. 옛 접수(ID 없음)를 두 번 넣지 않도록 저장하지 않았습니다. 목록을 다시 불러왔으니 확인한 뒤 다시 해 주세요.';
+        }
+        const conflicts = this._lastBucketMerge?.conflicts || [];
+        const nums = [...new Set(conflicts.map(c => (c.mine || c.stored)?.receptionNumber).filter(Boolean).map(String))];
+        const which = nums.length ? ` (접수번호 ${nums.slice(0, 5).join('·')}${nums.length > 5 ? ' 외' : ''})` : '';
+        return `다른 창에서 먼저 바꾼 접수${which}를 이 창의 옛 내용으로 덮어쓰지 않도록 저장하지 않았습니다. 목록을 다시 불러왔으니 확인한 뒤 다시 해 주세요.`;
+    }
+
+    /** 충돌로 저장을 멈춘 뒤 이 연도를 다시 읽는다. 고치던 입력칸은 그대로 둔다(loadYearData 는 폼을 비우지 않는다) */
+    reloadAfterConflict() {
+        const year = this.selectedYear;
+        Promise.resolve()
+            .then(() => this.loadYearData(year))
+            .catch(e => (window.logger?.warn || console.warn)('충돌 뒤 다시 읽기 실패', e));
+    }
+
+    /** 저장이 다른 창의 접수를 들이거나 뺐으면 알린다 — 저장 성공 뒤 한 번 */
+    notifyBucketMerge() {
+        const r = this._lastBucketMerge;
+        this._lastBucketMerge = null;
+        if (!r) return;
+        const parts = [];
+        if (r.adopted.length) parts.push(`접수 ${r.adopted.length}건`);
+        if (r.updatedByOther.length) parts.push(`수정 ${r.updatedByOther.length}건`);
+        if (r.removedByOther.length) parts.push(`삭제 ${r.removedByOther.length}건`);
+        if (parts.length) this.showToast(`다른 창에서 저장된 ${parts.join('·')}도 함께 반영했습니다.`, 'info');
+        if (r.adopted.length) {
+            const adopted = new Set(r.adopted);
+            const kept = r.logs.filter(l => !adopted.has(l));
+            const overlap = window.YearBucketMerge.overlappingNumbers(kept, r.adopted, (l) => this.receptionNumberKey(l));
+            if (overlap.length) {
+                this.showToast(`다른 창에서 가져온 접수와 접수번호가 겹칩니다: ${overlap.join('·')}번. 목록에서 확인해 번호를 고쳐 주세요.`, 'warning');
+            }
+        }
+    }
+
+    /** 접수번호 겹침 비교 키 — 토양은 경지구분까지 본다(오버라이드) */
+    receptionNumberKey(log) {
+        return window.YearBucketMerge.numberKey(log);
     }
 
     /** 로컬 저장이 끝난 뒤의 클라우드·자동저장·화면 후속 (saveLogs 후반부) */
@@ -331,7 +537,7 @@ class BaseSampleManager {
 
         // 로컬 삭제 먼저 (UI 블로킹 방지)
         this.sampleLogs = this.sampleLogs.filter(l => String(l.id) !== String(id));
-        await this.saveLogs();
+        if (!this.saveLogs()) return; // 못 지웠다 — 목록은 되돌려졌고 클라우드에서도 지우지 않는다
         this._cancelEditIfDeleted([id]);
         this.filterAndRenderLogs();
         this.showToast('삭제되었습니다.', 'success');
@@ -431,7 +637,8 @@ class BaseSampleManager {
 
                         // L2-P0: 무병합 덮어쓰기 금지 — 미업로드 로컬 항목(syncedAt 없음) 보존
                         // SAMPL-1-80: fromCache(불완전 가능) 읽기에서는 cross-device 삭제를 보류
-                        const localLogs = this.safeParseArray(yearStorageKey);
+                        // ID 없는 옛 접수는 병합 전에 ID 를 붙인다 — 병합은 ID 가 없으면 접수번호로 묶어 같은 번호끼리 합치고, 번호도 없으면 버린다
+                        const localLogs = window.YearBucketMerge.assignLegacyIds(this.safeParseArray(yearStorageKey));
                         const merged = window.SyncUtils?.mergeCloudData
                             ? window.SyncUtils.mergeCloudData(localLogs, firebaseLogs, { fromCache })
                             : { data: this.smartMerge(localLogs, firebaseLogs, { allowDeletions: !fromCache }), localOnly: [] };
@@ -451,7 +658,7 @@ class BaseSampleManager {
                             this._firebaseCache.set(year, { data: JSON.parse(JSON.stringify(firebaseLogs)), fromCache, timestamp: Date.now() });
                         }
 
-                        // 병합 결과를 localStorage에 저장
+                        // 병합 결과를 localStorage에 저장 — 위에서 붙인 ID 도 여기서 함께 쓰인다(올리기 전, localOnly 와 같은 객체)
                         localStorage.setItem(yearStorageKey, JSON.stringify(merged.data));
                         this.log(` Firebase 데이터를 localStorage에 캐싱 (로컬 전용 ${merged.localOnly.length}건 보존)`);
 
@@ -501,6 +708,7 @@ class BaseSampleManager {
             const processed = this.onAfterLoad(this.sampleLogs, year);
             if (processed) this.sampleLogs = processed;
             this._staleTargetIds = null;   // 다시 읽었다 — 다른 창이 먼저 저장한 대상도 이제 최신이다 (markStaleTargets)
+            this.markBucketSynced({ year }); // 다음 저장의 3자 병합 기준 — 위 쓰기·읽기 뒤 await 없이 이어져 저장소와 같다
 
             // UI 업데이트 (기본 필터 적용)
             this.filterAndRenderLogs();
@@ -569,16 +777,14 @@ class BaseSampleManager {
                     if (mergedLogs.length !== currentLogs.length ||
                         this.hasChanges(currentLogs, mergedLogs)) {
 
+                        // 메모리는 이 창이 보고 있는 연도다 — 다른 연도 키에 쓰지 않는다
+                        if (String(year) !== String(this.selectedYear)) return;
                         this.sampleLogs = mergedLogs;
-                        try {
-                            localStorage.setItem(this.getStorageKey(year), JSON.stringify(mergedLogs));
-                        } catch (e) {
-                            if (e.name === 'QuotaExceededError' || e.code === 22) {
-                                (window.logger?.warn || console.warn)('동기화 중 localStorage 용량 초과:', e);
-                                this.sampleLogs = currentLogs;
-                                return;
-                            }
-                            throw e;
+                        // 다른 창이 그 사이 저장한 것을 덮지 않게 병합해 쓴다. 용량 초과·충돌이면 쓰지 않고 되돌린다
+                        if (!this.writeYearBucket()) {
+                            (window.logger?.warn || console.warn)('동기화 결과를 로컬에 쓰지 못함:', this._saveFailure);
+                            this.sampleLogs = currentLogs;
+                            return;
                         }
                         this.log('✅ 클라우드 데이터 병합 완료');
                     }
@@ -948,6 +1154,8 @@ class BaseSampleManager {
      * 리소스 정리 (메모리 누수 방지)
      */
     destroy() {
+        window.removeEventListener?.('storage', this._bucketStorageHandler);
+        window.removeEventListener?.('pageshow', this._bucketPageShowHandler);
         // 이벤트 위임 정리
         if (this.tableDelegator) {
             this.tableDelegator.destroy();
@@ -1125,12 +1333,15 @@ class BaseSampleManager {
     }
 
     /** JSON 가져오기의 setData — 고치던 기록이 바뀔 수 있으면 수정을 취소하고 알린다 */
-    applyImportedLogs(data) {
+    /** @param {Array} data 새 목록 @param {Array} [imported] 그중 파일에서 가져온 접수 — 다음 저장에서 「이 창이 넣은 것」으로 본다 */
+    applyImportedLogs(data, imported = []) {
         if (this.isEditing() && this.importTouchesEdit(data)) {
             this.cancelEditMode();
             this.showToast('가져오기로 고치던 기록이 바뀌어 수정을 취소했습니다.', 'info');
         }
         this.sampleLogs = data;
+        // 기준과 같은 백업이라도 「손대지 않은 접수」가 아니다 — 다른 창이 지웠으면 조용히 빼지 않고 충돌로 알린다
+        this._explicitIds = new Set((imported || []).map(r => window.YearBucketMerge.idKey(r?.id)).filter(Boolean));
     }
 
     /**
@@ -1527,7 +1738,7 @@ class BaseSampleManager {
      */
     captureSaveSnapshot(mode, oldMembers = [], editId = null, groupId = null) {
         const memberPrints = {};
-        for (const m of oldMembers) memberPrints[String(m.id)] = JSON.stringify(m);
+        for (const m of oldMembers) memberPrints[String(m.id)] = window.YearBucketMerge.content(m);
         const memberIds = oldMembers.map(m => String(m.id)).sort();
         return {
             year: String(this.selectedYear), mode,
@@ -1549,7 +1760,8 @@ class BaseSampleManager {
             const list = JSON.parse(localStorage.getItem(this.getStorageKey(this.selectedYear)) || '[]');
             if (!Array.isArray(list)) return null;
             const byId = new Map(list.filter(Boolean).map(l => [String(l.id), l]));
-            const prints = Object.fromEntries([...ids].sort().map(id => [id, byId.has(id) ? JSON.stringify(byId.get(id)) : null]));
+            // 키 순서·동기화 꼬리표만 다른 사본(다른 창이 클라우드에서 다시 쓴 것)은 바뀐 것이 아니다
+            const prints = Object.fromEntries([...ids].sort().map(id => [id, byId.has(id) ? window.YearBucketMerge.content(byId.get(id)) : null]));
             const group = groupId ? list.filter(l => l && l.groupId === groupId).map(l => String(l.id)).sort() : [];
             return { prints, group };
         } catch {
@@ -1569,7 +1781,15 @@ class BaseSampleManager {
         if (snap.editId && !byId.has(snap.editId)) return { ok: false, reason: 'target-missing' };
         for (const id of snap.memberIds) {
             const cur = byId.get(id);
-            if (!cur || JSON.stringify(cur) !== snap.memberPrints[id]) return { ok: false, reason: 'target-changed' };
+            if (!cur || window.YearBucketMerge.content(cur) !== snap.memberPrints[id]) return { ok: false, reason: 'target-changed' };
+        }
+        // 폼을 연 뒤 대상이 바뀌었다(다른 창 수정을 병합해 들였거나 다시 읽음) — 폼의 옛 값으로 그 수정을 되돌리게 된다
+        const origin = this._editOrigin;
+        if (origin && origin.year === snap.year && this.isEditing()) {
+            for (const id of snap.memberIds) {
+                const p = origin.prints.get(id);
+                if (p !== undefined && window.YearBucketMerge.content(byId.get(id)) !== p) return { ok: false, reason: 'changed-since-open' };
+            }
         }
         // 1행 그룹도 대기 중 같은 groupId 멤버가 늘 수 있다 — 모드가 아니라 groupId로 집합을 본다
         if (snap.groupId) {
@@ -1621,8 +1841,9 @@ class BaseSampleManager {
                 try {
                     applyRecords(records);
                     ok = this.saveLogsLocal() === true;
-                    quota = !ok; // saveLogsLocal은 용량 초과만 false, 그 밖은 던진다
+                    quota = !ok && this._saveFailure === 'quota'; // 그 밖의 false 는 다른 창과의 충돌·연도 전환 중이다
                 } catch (e) {
+                    this._saveFailure = 'error';
                     (window.logger?.error || console.error)('[FarmerFormLink] 시료 로컬 저장 실패', { error: e?.name });
                 }
                 if (!ok) {
@@ -1637,6 +1858,17 @@ class BaseSampleManager {
             else if (abortMessage) this.showToast(abortMessage, 'warning');
             else this.showToast(BaseSampleManager.SNAPSHOT_ABORT_MESSAGES[out.aborted]
                 || BaseSampleManager.SNAPSHOT_ABORT_MESSAGES['target-changed'], 'error');
+            return false;
+        }
+        if (!out.localSaved && this._saveFailure === 'year-mismatch') {
+            this.showToast(BaseSampleManager.YEAR_LOADING_MESSAGE, 'warning');
+            return false;
+        }
+        if (!out.localSaved && this._saveFailure === 'conflict') {
+            // 농가 목록은 apply 전에 이미 기록됐다 — 그 사실도 함께 알린다(용량 초과 안내와 같다)
+            const alias = out.masterReceipt?.aliasAdded ? ' 고른 농가에는 새 번호만 기록됐습니다.' : '';
+            this.showToast(this.bucketConflictMessage() + alias, 'error');
+            this.reloadAfterConflict();
             return false;
         }
         if (!out.localSaved) {
@@ -1654,6 +1886,7 @@ class BaseSampleManager {
             (window.logger?.warn || console.warn)('[FarmerFormLink] 저장 후 처리 실패', { error: e?.name });
         }
         this.syncCommittedRecords(applied, removedIds);
+        this.notifyBucketMerge();
         const n = out.result?.notice;
         if (n) this.showToast(n.message, n.type);
         return true;
@@ -1708,10 +1941,12 @@ class BaseSampleManager {
      * soil은 saveLogs가 로컬 전용이므로 firebaseSaveRecords/firebaseDeleteRecords로 오버라이드.
      * @param {Array} newLogs - 신규/갱신 레코드 (기본 구현에서는 saveLogs가 batch 처리하므로 미사용)
      * @param {Array<string>} removedIds - 삭제할 레코드 ID
+     * @returns {boolean} 로컬에 저장됐는가
      */
     persistRecords(newLogs = [], removedIds = []) {
-        this.saveLogs();
+        if (!this.saveLogs()) return false;
         this.deleteCloudRecords(removedIds);
+        return true;
     }
 
     /**
@@ -1905,12 +2140,22 @@ class BaseSampleManager {
      * 편집 모드 UI 진입: navSubmitBtn '수정 완료' 표시 + 폼 뷰 전환
      */
     enterEditModeUI() {
+        this.rememberEditOrigin();
         const navSubmitBtn = this.navSubmitBtn || document.getElementById('navSubmitBtn');
         if (navSubmitBtn) {
             navSubmitBtn.title = '수정 완료';
             navSubmitBtn.classList.add('btn-edit-mode');
         }
         this.switchToEditFormView();
+    }
+
+    /** 수정 폼을 연 때의 대상 내용 — 제출 때 그 사이 바뀌었는지 본다(validateSnapshot) */
+    rememberEditOrigin() {
+        const ids = this.editingGroupIds?.length ? this.editingGroupIds.map(String) : (this.editingId ? [String(this.editingId)] : []);
+        const byId = new Map(this.sampleLogs.map(l => [String(l.id), l]));
+        const prints = new Map();
+        for (const id of ids) if (byId.has(id)) prints.set(id, window.YearBucketMerge.content(byId.get(id)));
+        this._editOrigin = { year: String(this.selectedYear), prints };
     }
 
     /**
@@ -1940,6 +2185,7 @@ class BaseSampleManager {
         // 편집 상태 해제
         this.editingId = null;
         this.editingGroupIds = [];
+        this._editOrigin = null;
 
         // navSubmitBtn 복원
         const navSubmitBtn = this.navSubmitBtn || document.getElementById('navSubmitBtn');

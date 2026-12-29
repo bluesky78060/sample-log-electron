@@ -133,12 +133,30 @@ async function syncAllData() {
             // 모든 연도 동기화 (2020년부터 현재 연도까지)
             for (let year = MIN_YEAR; year <= currentYear; year++) {
                 try {
-                    const cloudData = await window.firestoreDb.getAll(sampleType.type, year);
+                    const db = window.firestoreDb;
+                    let cloudData;
+                    let fromCache = false;
+                    if (typeof db.getAllWithMeta === 'function') {
+                        const res = await db.getAllWithMeta(sampleType.type, year);
+                        cloudData = res?.error ? null : res?.documents;
+                        fromCache = res?.fromCache === true;
+                    } else {
+                        cloudData = await db.getAll(sampleType.type, year);
+                    }
                     const storageKey = `${sampleType.storagePrefix}_${year}`;
 
                     if (cloudData && cloudData.length > 0) {
-                        // Firebase 데이터를 localStorage에 저장
-                        localStorage.setItem(storageKey, JSON.stringify(cloudData));
+                        // 클라우드로 통째로 덮지 않는다 — 아직 올라가지 않은 이 컴퓨터의 접수가 사라진다.
+                        // 시료 화면의 첫 로드와 같은 병합을 쓴다 (SAMPL-1-217)
+                        let local = [];
+                        try {
+                            const parsed = JSON.parse(localStorage.getItem(storageKey) || '[]');
+                            if (Array.isArray(parsed)) local = parsed;
+                        } catch { /* 깨진 로컬은 클라우드로 채운다(예전과 같다) */ }
+                        const merged = window.SyncUtils?.mergeCloudData
+                            ? window.SyncUtils.mergeCloudData(local, cloudData, { fromCache }).data
+                            : cloudData;
+                        localStorage.setItem(storageKey, JSON.stringify(merged));
                         totalLoaded += cloudData.length;
                         yearsWithData.push({ year, count: cloudData.length });
                     }

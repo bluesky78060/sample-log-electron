@@ -185,9 +185,8 @@ test.describe('토양 수정 중 어긋남 (SAMPL-1-205)', () => {
         expect(await page.evaluate(() => /** @type {HTMLInputElement} */ (document.getElementById('receptionNumber')).value)).toBe('700')
     })
 
-    // mergeJSONData 는 id 를 엄격 비교한다 — 기존 숫자 1 과 가져온 문자열 "1" 이 둘 다 남고,
-    // 저장은 String 비교로 찾아 앞에 붙은 가져온 기록을 폼 값으로 덮는다
-    test('③-d 병합으로 같은 id(자료형만 다름)가 들어오면 수정을 취소한다', async ({ page }) => {
+    // 숫자 1 과 문자열 "1" 은 클라우드에서 같은 문서다 — 내용이 다르면 들이지 않고 지금 접수를 둔다 (SAMPL-1-217)
+    test('③-d 병합으로 같은 id(자료형만 다름)·다른 내용이 들어오면 지금 접수를 두고, 수정은 그대로 저장된다', async ({ page }) => {
         await seed(page, [
             mk({ id: 1, groupId: 'ga', receptionNumber: '501', lotAddress: '내성리 1',
                 parcels: [{ id: 'pa', lotAddress: '내성리 1', isMountain: false, subLots: [], crops: [{ name: '고추', area: '1' }], category: '밭', purpose: '무농약', note: '' }] }),
@@ -202,11 +201,13 @@ test.describe('토양 수정 중 어긋남 (SAMPL-1-205)', () => {
             name: 'x.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(imported)),
         })
         await page.waitForTimeout(600)
-        expect(await page.evaluate(() => window.soilManager.isEditing())).toBe(false)
+        expect(await page.evaluate(() => window.soilManager.isEditing())).toBe(true)
         await page.evaluate(() => window.soilManager.form.requestSubmit())
         await page.waitForTimeout(800)
         const after = await stored(page)
-        expect(after.find(x => x.groupId === 'gz')?.name).toBe('가져온이름')   // 가져온 기록이 폼 값으로 덮이지 않는다
+        expect(after.filter(x => String(x.id) === '1')).toHaveLength(1)   // 같은 문서 경로의 두 행이 생기지 않는다
+        expect(after.find(x => x.groupId === 'gz')).toBeUndefined()
+        expect(after.find(x => String(x.id) === '1')?.name).toBe('폼에서고친이름')
     })
 
     test('⑤ 「초기화」 뒤에는 수정 모드와 「수정 완료」 버튼이 남지 않는다', async ({ page }) => {

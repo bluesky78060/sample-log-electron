@@ -553,7 +553,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
         log.isComplete = !log.isComplete;
         log.updatedAt = new Date().toISOString();
         this.listViewStale = true;
-        this.saveLogs();
+        if (!this.saveLogs()) return; // 목록은 되돌려 다시 그렸다
         this.filterAndRenderLogs();
     }
 
@@ -575,7 +575,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
         }
         log.updatedAt = new Date().toISOString();
         this.listViewStale = true;
-        this.saveLogs();
+        if (!this.saveLogs()) return; // 목록은 되돌려 다시 그렸다
         this.filterAndRenderLogs();
     }
 
@@ -1210,7 +1210,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
 
                     this.sampleLogs = this.sampleLogs.filter(l => !selectedIds.includes(String(l.id)));
                     this.listViewStale = true;
-                    this.saveLogs();
+                    if (!this.saveLogs()) return; // 못 지웠다 — 클라우드에서도 지우지 않는다
                     this.filterAndRenderLogs();
                     this._cancelEditIfDeleted(selectedIds);
                     showToast(`${checked.length}건이 삭제되었습니다.`, 'success');
@@ -1261,7 +1261,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
                 });
 
                 this.listViewStale = true;
-                this.saveLogs();
+                if (!this.saveLogs()) return; // 창은 열어 둔다 — 다시 누를 수 있게
                 this.filterAndRenderLogs();
 
                 if (selectAllCheckbox) {
@@ -1424,7 +1424,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
         SampleUtils.setupJSONLoadHandler({
             inputElement: document.getElementById('loadJsonInput'),
             getData: () => this.sampleLogs,
-            setData: (data) => this.applyImportedLogs(data),
+            setData: (data, imported) => this.applyImportedLogs(data, imported),
             saveData: () => this.saveLogs(),
             renderData: () => this.filterAndRenderLogs(),
             showToast: showToast
@@ -1778,7 +1778,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
                     return (a.receptionNumber || '').localeCompare(b.receptionNumber || '');
                 });
                 this.listViewStale = true;
-                this.saveLogs();
+                if (!this.saveLogs()) return false;
                 this.filterAndRenderLogs();
             }
         });
@@ -2053,7 +2053,8 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
 
         // 접수 데이터에 판정 동기화
         log.testResult = result.judgment || '';
-        this.saveLogs();
+        // 결과는 위에서 따로 저장됐다. 접수의 판정만 못 썼으면 창을 닫지 않는다 — 다음 결과 동기화가 다시 맞춘다
+        if (!this.saveLogs()) return;
 
         document.getElementById('heavyMetalAnalysisModal')?.classList.add('hidden');
         this._hmLogId = null;

@@ -423,10 +423,15 @@ test.describe('낡은 클라우드 응답 (SAMPL-1-169 · 독립 리뷰 MAJOR)',
             '홍길동\t010-1111-1111\t봉화읍 내성리 1\t고추\t100\t밭\t일반재배',
         ]);
         expect(await previewNumbers(modal)).toEqual(['1']);
+        // 붙여넣기의 input 이 150ms 뒤 재계산을 예약한다 — 연도를 바꾼 뒤 깨어나면 새 연도로 다시 그려 저장이 정상 진행된다
+        await page.waitForTimeout(400);
 
-        // 재계산을 유발하지 않고 연도만 바꾼 뒤 곧바로 저장을 누른다
-        await page.evaluate(() => { const w = /** @type {any} */ (window);
-            w.soilManager.selectedYear = String(Number(w.soilManager.selectedYear) + 1); });
+        // 재계산을 유발하지 않고 연도만 바꾼 뒤 곧바로 저장을 누른다 — 화면의 연도 변경과 같은 길(목록 읽기는 기다리지 않는다).
+        // selectedYear 만 바꾸면 메모리 목록은 옛 연도 그대로라 저장이 영영 막힌다(SAMPL-1-217 연도 가드)
+        await page.evaluate(() => { const m = /** @type {any} */ (window).soilManager;
+            const next = String(Number(m.selectedYear) + 1);
+            m.syncYearSelects(next);
+            m.loadYearData(next); });
         await modal.locator('[data-act="import"]').click();
 
         // 저장되지 않고 모달이 열려 있어야 한다 — 본 것과 저장되는 것이 달라지면 안 된다
@@ -439,6 +444,8 @@ test.describe('낡은 클라우드 응답 (SAMPL-1-169 · 독립 리뷰 MAJOR)',
         // (기다리지 않고 누르면 '확인 중입니다'로 한 번 더 막힌다 — 의도된 동작이다.)
         await page.waitForFunction(() => /** @type {any} */ (window).SoilResultImporter?._state?.cloudChecked === true,
             { timeout: 10000 });
+        await page.waitForFunction(() => { const m = /** @type {any} */ (window).soilManager;
+            return m._bucketBase?.year === String(m.selectedYear); }, { timeout: 10000 });
         // 다시 누르면 저장된다 (영영 막히면 그것대로 못 쓴다)
         await modal.locator('[data-act="import"]').click();
         await expect(modal).toBeHidden();
