@@ -38,6 +38,8 @@ import '../shared/farmer-form-link.js';
 import '../shared/farmer-candidate-picker.js';
 import '../shared/BaseSampleManager.js';
 import '../shared/excel-import-manager.js';
+// 검사항목별 분석결과 입력 대상 (SAMPL-1-218) — water-script.js 가 window.WaterTestScope 를 쓴다
+import '../shared/water-test-scope.js';
 
 // Data
 // 정적 시·군 데이터 제거 - 자동완성은 juso API 단독

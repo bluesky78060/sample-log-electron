@@ -418,7 +418,8 @@
 }
 
 /* 필터 숨김 */
-.filter-hidden {
+.filter-hidden,
+.filter-hidden-ph {
     display: none !important;
 }
 

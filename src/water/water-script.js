@@ -477,6 +477,9 @@ class WaterSampleManager extends window.BaseSampleManager {
             }
 
             // 목적 선택 (사용자 저장 데이터를 selector에 직접 삽입하지 않도록 value 비교)
+            // 선택지에서 빠진 옛 값(「기타」 등)은 임시 라디오로 되살려, 사용자가 고르지 않는 한 저장 때 그대로 유지한다
+            this.removeLegacyPurposeOptions();
+            this.ensureLegacyPurposeOption(log.purpose);
             const purposeRadio = Array.from(document.querySelectorAll('input[name="purpose"]'))
                 .find(r => r.value === (log.purpose || ''));
             if (purposeRadio) purposeRadio.checked = true;
@@ -503,6 +506,42 @@ class WaterSampleManager extends window.BaseSampleManager {
         }
     }
 
+    /**
+     * 목적 선택지에 없는 저장값(수질은 「기타」를 「글로벌GAP」으로 바꿨다 — SAMPL-1-218)을
+     * 임시 라디오로 추가한다. 없으면 수정 저장 때 폼 기본값(참고용)으로 조용히 바뀐다.
+     */
+    ensureLegacyPurposeOption(purpose) {
+        const value = typeof purpose === 'string' ? purpose.trim() : '';
+        if (!value) return;
+        const exists = Array.from(document.querySelectorAll('input[name="purpose"]')).some(r => r.value === value);
+        if (exists) return;
+        const container = document.querySelector('.purpose-options');
+        if (!container) return;
+
+        const label = document.createElement('label');
+        label.className = 'purpose-option';
+        label.dataset.legacyPurpose = '1';
+        const input = document.createElement('input');
+        input.type = 'radio';
+        input.name = 'purpose';
+        input.value = value;
+        const span = document.createElement('span');
+        span.className = 'purpose-label';
+        const icon = document.createElement('span');
+        icon.className = 'purpose-icon';
+        icon.textContent = '📦';
+        const text = document.createElement('span');
+        text.className = 'purpose-text';
+        text.textContent = value;
+        span.append(icon, text);
+        label.append(input, span);
+        container.appendChild(label);
+    }
+
+    removeLegacyPurposeOptions() {
+        document.querySelectorAll('.purpose-option[data-legacy-purpose]').forEach(el => el.remove());
+    }
+
     // ========================================
     // 오버라이드: 폼 초기화
     // ========================================
@@ -513,6 +552,7 @@ class WaterSampleManager extends window.BaseSampleManager {
 
     // Override: 리셋 후 타입 고유 초기화 (통보방법/법인/검사항목/채취장소)
     onAfterFormReset() {
+        this.removeLegacyPurposeOptions();
         this.receptionMethodBtns.forEach(b => b.classList.remove('active'));
         this.receptionMethodInput.value = '';
 
@@ -966,7 +1006,7 @@ class WaterSampleManager extends window.BaseSampleManager {
             '무농약': 0,
             '유기농': 0,
             'GAP': 0,
-            '기타': 0
+            '글로벌GAP': 0
         };
         this.sampleLogs.forEach(l => {
             const purpose = l.purpose || '미지정';
@@ -1035,7 +1075,7 @@ class WaterSampleManager extends window.BaseSampleManager {
 
         const entries = Object.entries(data).sort((a, b) => b[1] - a[1]);
 
-        const testItemsClassMap = { '생활용수': 'test-living', '농업용수': 'test-agricultural' };
+        const testItemsClassMap = { '생활용수': 'test-living', '농업용수': 'test-agricultural', 'pH': 'test-ph' };
         const waterTypeClassMap = { '지하수': 'water-underground', '하천수': 'water-river', '저수지': 'water-reservoir', '수돗물': 'water-tap' };
 
         container.innerHTML = '';
@@ -1911,8 +1951,8 @@ class WaterSampleManager extends window.BaseSampleManager {
                 const sampleName = getVal('sampleName') || '지하수';
                 const samplingLocation = getVal('samplingLocation') || '';
                 const mainCrop = getVal('mainCrop') || '';
-                const purpose = getVal('purpose') || common.purpose;
-                const testItems = getVal('testItems') || '농업용수';
+                const purpose = window.WaterTestScope.normalizePurpose(getVal('purpose')) || common.purpose;
+                const testItems = window.WaterTestScope.normalizeTestItems(getVal('testItems')) || '농업용수';
                 const receptionMethod = getVal('receptionMethod') || common.method;
                 const note = getVal('note') || '';
 
@@ -2058,15 +2098,14 @@ class WaterSampleManager extends window.BaseSampleManager {
         document.getElementById('analysisLocation').textContent = log.samplingLocation || '-';
 
         const testItemsEl = document.getElementById('analysisTestItems');
-        const testItems = log.testItems || '생활용수';
+        const scope = window.WaterTestScope;
+        const testItems = scope.normalizeTestItems(log.testItems) || '생활용수';
         testItemsEl.textContent = testItems;
-        testItemsEl.style.background = testItems === '농업용수' ? '#F59E0B' : '#0EA5E9';
+        testItemsEl.style.background = testItems === '농업용수' ? '#F59E0B' : testItems === 'pH' ? '#8B5CF6' : '#0EA5E9';
 
-        // 검사항목에 맞는 분석 필드 필터링 (농업용수: livingOnly 제외)
-        const allFields = WaterSampleManager.WATER_QUALITY_FIELDS;
-        const fields = testItems === '농업용수'
-            ? allFields.filter(f => !f.livingOnly)
-            : allFields;
+        // 입력 대상 항목만 보인다 — 대상이 아닌 항목(비글로벌GAP 농업용수의 총대장균군 등)에 저장된 값은
+        // 화면에 내지 않고 그대로 보존한다 (SAMPL-1-218)
+        const fields = scope.applicableFields(WaterSampleManager.WATER_QUALITY_FIELDS, log);
 
         this.renderAnalysisFields(fields, testItems);
 
@@ -2140,8 +2179,7 @@ class WaterSampleManager extends window.BaseSampleManager {
             // 기준 (용도별)
             const tdStandard = document.createElement('td');
             tdStandard.className = 'af-col-standard';
-            const standardVal = testItems === '농업용수' ? field.agri : field.living;
-            tdStandard.textContent = standardVal;
+            tdStandard.textContent = window.WaterTestScope.standardFor(field, testItems);
             tr.appendChild(tdStandard);
 
             // 결과값 입력
@@ -2218,7 +2256,7 @@ class WaterSampleManager extends window.BaseSampleManager {
     checkAnalysisFieldRange(input, field, testItems) {
         const statusEl = document.getElementById(`af_status_${field.key}`);
         const val = input.value.trim();
-        const standard = testItems === '농업용수' ? field.agri : field.living;
+        const standard = window.WaterTestScope.standardFor(field, testItems);
 
         if (!val) {
             input.classList.remove('out-of-range');
@@ -2276,11 +2314,8 @@ class WaterSampleManager extends window.BaseSampleManager {
             return;
         }
 
-        const testItems = log.testItems || '생활용수';
-        const allFields = WaterSampleManager.WATER_QUALITY_FIELDS;
-        const fields = testItems === '농업용수'
-            ? allFields.filter(f => !f.livingOnly)
-            : allFields;
+        // 입력 대상 항목만 저장한다 — 대상이 아닌 항목의 기존 값은 그대로 둔다 (SAMPL-1-218)
+        const fields = window.WaterTestScope.applicableFields(WaterSampleManager.WATER_QUALITY_FIELDS, log);
 
         // waterTestResults_{year} 에서 기존 결과 로드
         const allResults = this.loadAllTestResults();

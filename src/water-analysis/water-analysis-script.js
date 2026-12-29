@@ -391,7 +391,7 @@ class WaterAnalysisManager {
         if (row.log.isComplete) tr.classList.add('row-completed');
 
         const isChecked = this.selectedKeys.has(row.key);
-        const testItems = row.log.testItems || '';
+        const testItems = window.WaterTestScope.normalizeTestItems(row.log.testItems);
 
         // 체크박스
         const tdCheck = document.createElement('td');
@@ -451,7 +451,8 @@ class WaterAnalysisManager {
             else if (this.hiddenFields.has(field)) cssClass += ' hideable-col';
 
             // 농업용수 행에서 생활용수 전용 항목은 비관련 처리
-            const isIrrelevant = testItems === '농업용수' && isLivingOnly;
+            // 검사 대상이 아닌 칸 (SAMPL-1-218): 농업용수의 생활용수 전용·비글로벌GAP 총대장균군, pH 접수의 나머지 항목
+            const isIrrelevant = field !== 'testDate' && field !== 'judgment' && this.isFieldIrrelevant(rowIdx, field);
             if (isIrrelevant) cssClass += ' irrelevant-field';
 
             td.className = cssClass;
@@ -469,6 +470,9 @@ class WaterAnalysisManager {
                     this.cycleJudgment(row.key, td);
                 });
                 td.contentEditable = false;
+            } else if (isIrrelevant) {
+                // 대상이 아닌 칸은 저장된 값이 있어도 「-」만 보인다 (값은 testResults 에 그대로 남는다)
+                td.textContent = window.WaterTestScope.NOT_APPLICABLE_TEXT;
             } else {
                 td.textContent = result[field] || '';
             }
@@ -573,12 +577,10 @@ class WaterAnalysisManager {
     isFieldIrrelevant(rowIdx, field) {
         const row = this.flatRows[rowIdx];
         if (!row) return false;
-        const testItems = row.log.testItems || '';
         const info = this.fieldInfoMap[field];
         if (!info) return false;
-        // 농업용수 행에서 생활용수 전용 항목(벤젠, 톨루엔, 에틸벤젠, 크실렌)은 비관련
-        if (testItems === '농업용수' && info.livingOnly) return true;
-        return false;
+        // 검사항목·목적에 따른 입력 대상 판정은 water-test-scope.js (SAMPL-1-218)
+        return !window.WaterTestScope.isFieldApplicable(info, row.log);
     }
 
     // ========================================
@@ -593,8 +595,14 @@ class WaterAnalysisManager {
         const colIdx = this.resultFields.indexOf(field);
         const cell = this.tableBody?.querySelector(`td[data-row="${rowIdx}"][data-col="${colIdx}"]`);
         const row = this.flatRows[rowIdx];
-        const testItems = row?.log?.testItems || '생활용수';
-        const standard = testItems === '농업용수' ? info.agri : info.living;
+        const testItems = window.WaterTestScope.normalizeTestItems(row?.log?.testItems) || '생활용수';
+        const standard = window.WaterTestScope.standardFor(info, testItems);
+
+        // 검사 대상이 아닌 칸의 기존 값은 보여 주기만 한다 — 기준 경고를 내지 않는다
+        if (rowIdx >= 0 && this.isFieldIrrelevant(rowIdx, field)) {
+            if (cell) cell.classList.remove('out-of-range');
+            return;
+        }
 
         if (!value || value.trim() === '' || !standard || standard === '-') {
             if (cell) cell.classList.remove('out-of-range');
@@ -779,6 +787,20 @@ class WaterAnalysisManager {
             else el.classList.remove('filter-hidden');
         });
 
+        // pH 필터: pH·검사일자·판정 외 항목 열을 숨긴다 (SAMPL-1-218)
+        document.querySelectorAll('[data-field]').forEach(el => {
+            const f = el.getAttribute('data-field');
+            const keep = f === 'testDate' || f === 'judgment' || f === window.WaterTestScope.PH_KEY;
+            el.classList.toggle('filter-hidden-ph', filter === window.WaterTestScope.TEST_ITEM_PH && !keep);
+        });
+        document.querySelectorAll('.header-group-label.group-hazardous, .header-group-label.group-living-only').forEach(el => {
+            el.classList.toggle('filter-hidden-ph', filter === window.WaterTestScope.TEST_ITEM_PH);
+        });
+        const generalGroup = document.querySelector('.header-group-label.group-general');
+        if (generalGroup) {
+            generalGroup.colSpan = filter === window.WaterTestScope.TEST_ITEM_PH ? 1 : 6;
+        }
+
         // hideable 컬럼
         document.querySelectorAll('.hideable-col').forEach(el => {
             if (this.showAllColumns) el.classList.remove('hidden');
@@ -803,9 +825,11 @@ class WaterAnalysisManager {
 
         try {
             const wb = XLSX.utils.book_new();
+            const scope = window.WaterTestScope;
 
             // 생활용수 시트 (19항목)
-            const livingRows = targetRows.filter(r => r.log.testItems === '생활용수' || r.log.testItems === '');
+            const itemOf = r => scope.normalizeTestItems(r.log.testItems);
+            const livingRows = targetRows.filter(r => itemOf(r) === '생활용수' || itemOf(r) === '');
             if (livingRows.length > 0) {
                 const livingFields = WATER_QUALITY_FIELDS; // 전체 19항목
                 const wsData = this.buildWaterSheet(livingRows, livingFields, '생활용수');
@@ -815,13 +839,23 @@ class WaterAnalysisManager {
             }
 
             // 농업용수 시트 (15항목, livingOnly 제외)
-            const agriRows = targetRows.filter(r => r.log.testItems === '농업용수');
+            const agriRows = targetRows.filter(r => itemOf(r) === '농업용수');
             if (agriRows.length > 0) {
                 const agriFields = WATER_QUALITY_FIELDS.filter(f => !f.livingOnly);
                 const wsData = this.buildWaterSheet(agriRows, agriFields, '농업용수');
                 const ws = XLSX.utils.aoa_to_sheet(sanitizeExcelAoa(wsData));
                 this.applyExportStyles(ws, wsData.length, agriFields.length + 7);
                 XLSX.utils.book_append_sheet(wb, ws, '농업용수');
+            }
+
+            // pH 단독 시트 (pH 한 칸)
+            const phRows = targetRows.filter(r => itemOf(r) === scope.TEST_ITEM_PH);
+            if (phRows.length > 0) {
+                const phFields = WATER_QUALITY_FIELDS.filter(f => f.key === scope.PH_KEY);
+                const wsData = this.buildWaterSheet(phRows, phFields, scope.TEST_ITEM_PH);
+                const ws = XLSX.utils.aoa_to_sheet(sanitizeExcelAoa(wsData));
+                this.applyExportStyles(ws, wsData.length, phFields.length + 7);
+                XLSX.utils.book_append_sheet(wb, ws, scope.TEST_ITEM_PH);
             }
 
             const fileName = `수질분석결과_${this.selectedYear}_${new Date().toISOString().slice(0, 10)}.xlsx`;
@@ -838,7 +872,6 @@ class WaterAnalysisManager {
 
     buildWaterSheet(rows, fields, testItems) {
         const data = [];
-        const stdKey = testItems === '농업용수' ? 'agri' : 'living';
 
         // 1행: 헤더
         const header = [
@@ -851,7 +884,7 @@ class WaterAnalysisManager {
         // 2행: 기준값
         const standards = [
             '', '', '', '', '', '',
-            ...fields.map(f => f[stdKey] || '-'),
+            ...fields.map(f => window.WaterTestScope.standardFor(f, testItems)),
             ''
         ];
         data.push(standards);
@@ -866,7 +899,7 @@ class WaterAnalysisManager {
                 row.sampleName || '',
                 row.log.date || '',
                 result.testDate || '',
-                ...fields.map(f => result[f.key] || ''),
+                ...fields.map(f => window.WaterTestScope.resultText(f, row.log, result)),
                 result.judgment === 'pass' ? '적합' : result.judgment === 'fail' ? '부적합' : ''
             ];
             data.push(dataRow);

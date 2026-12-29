@@ -9,15 +9,16 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Inter:wght@300;400;500;600;700&family=Noto+Sans+KR:wght@300;400;500;600;700&display=swap">
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Inter:wght@300;400;500;600;700&family=Noto+Sans+KR:wght@300;400;500;600;700&display=swap">
-  <script type="module" crossorigin src="../assets/waterAnalysis-BWMXQKtL.js"></script>
+  <script type="module" crossorigin src="../assets/waterAnalysis-W1hl1jbt.js"></script>
   <link rel="modulepreload" crossorigin href="../assets/modulepreload-polyfill-B5Qt9EMX.js">
-  <link rel="modulepreload" crossorigin href="../assets/tooltip-CmVH_qpL.js">
+  <link rel="modulepreload" crossorigin href="../assets/tooltip-CLnyjIk9.js">
   <link rel="modulepreload" crossorigin href="../assets/xlsx.min-CvK3Qp9U.js">
   <link rel="modulepreload" crossorigin href="../assets/logger-CIFQ19Pl.js">
   <link rel="modulepreload" crossorigin href="../assets/toast-CYVUzQgW.js">
   <link rel="modulepreload" crossorigin href="../assets/date-field-ZQ413qaJ.js">
-  <link rel="stylesheet" crossorigin href="../assets/tooltip-C7oaMJ2u.css">
-  <link rel="stylesheet" crossorigin href="../assets/waterAnalysis-D-opG7u6.css">
+  <link rel="modulepreload" crossorigin href="../assets/water-test-scope-B3mpniAc.js">
+  <link rel="stylesheet" crossorigin href="../assets/tooltip-C3tu7ILA.css">
+  <link rel="stylesheet" crossorigin href="../assets/waterAnalysis-gatg6iXu.css">
   <link rel="stylesheet" crossorigin href="../assets/tailwind-output-uplGniQ-.css">
 </head>
 
@@ -50,6 +51,7 @@
                     <option value="all">전체</option>
                     <option value="생활용수">생활용수</option>
                     <option value="농업용수">농업용수</option>
+                    <option value="pH">pH</option>
                 </select>
             </div>
             <div class="toolbar-field">
@@ -99,7 +101,7 @@
         <div class="water-analysis-info-bar">
             <span class="info-text">
                 <span class="material-icons-outlined" style="font-size: 16px; vertical-align: middle;">info</span>
-                수질 접수 데이터를 기반으로 분석 결과를 입력합니다. 지하수법 시행규칙 기준 (생활용수 20항목 / 농업용수 15항목).
+                수질 접수 데이터를 기반으로 분석 결과를 입력합니다. 지하수법 시행규칙 기준 (생활용수 20항목 / 농업용수 15항목 / pH 단독 1항목). 총대장균군은 생활용수와 목적이 글로벌GAP인 농업용수만 입력합니다.
             </span>
             <span class="record-count" id="recordCount">0건</span>
         </div>
@@ -125,33 +127,33 @@
                         <th class="col-purpose sticky-col">목적</th>
                         <th class="col-date sticky-col">접수일자</th>
                         <!-- 공통: 검사일자 -->
-                        <th class="col-testdate">검사일자</th>
+                        <th class="col-testdate" data-field="testDate">검사일자</th>
                         <!-- 일반오염물질 5항목 -->
-                        <th class="col-general">pH</th>
-                        <th class="col-general">EC</th>
-                        <th class="col-general">총대장균군</th>
-                        <th class="col-general">질산성질소</th>
-                        <th class="col-general">염소이온</th>
-                        <th class="col-general">카드뮴</th>
+                        <th class="col-general" data-field="pH">pH</th>
+                        <th class="col-general" data-field="ec">EC</th>
+                        <th class="col-general" data-field="totalColiform">총대장균군</th>
+                        <th class="col-general" data-field="nitrate">질산성질소</th>
+                        <th class="col-general" data-field="chloride">염소이온</th>
+                        <th class="col-general" data-field="cadmium">카드뮴</th>
                         <!-- 특정유해물질 11항목 (공통) -->
-                        <th class="col-hazardous">비소</th>
-                        <th class="col-hazardous">시안</th>
-                        <th class="col-hazardous">수은</th>
-                        <th class="col-hazardous">다이아지논</th>
-                        <th class="col-hazardous">파라티온</th>
-                        <th class="col-hazardous">페놀</th>
-                        <th class="col-hazardous">납</th>
-                        <th class="col-hazardous">6가크롬</th>
-                        <th class="col-hazardous">TCE</th>
-                        <th class="col-hazardous">PCE</th>
-                        <th class="col-hazardous">TCA</th>
+                        <th class="col-hazardous" data-field="arsenic">비소</th>
+                        <th class="col-hazardous" data-field="cyanide">시안</th>
+                        <th class="col-hazardous" data-field="mercury">수은</th>
+                        <th class="col-hazardous" data-field="diazinon">다이아지논</th>
+                        <th class="col-hazardous" data-field="parathion">파라티온</th>
+                        <th class="col-hazardous" data-field="phenol">페놀</th>
+                        <th class="col-hazardous" data-field="lead">납</th>
+                        <th class="col-hazardous" data-field="chromium6">6가크롬</th>
+                        <th class="col-hazardous" data-field="tce">TCE</th>
+                        <th class="col-hazardous" data-field="pce">PCE</th>
+                        <th class="col-hazardous" data-field="tca">TCA</th>
                         <!-- 생활용수 전용 4항목 -->
-                        <th class="col-living-only">벤젠</th>
-                        <th class="col-living-only">톨루엔</th>
-                        <th class="col-living-only">에틸벤젠</th>
-                        <th class="col-living-only">크실렌</th>
+                        <th class="col-living-only" data-field="benzene">벤젠</th>
+                        <th class="col-living-only" data-field="toluene">톨루엔</th>
+                        <th class="col-living-only" data-field="ethylbenzene">에틸벤젠</th>
+                        <th class="col-living-only" data-field="xylene">크실렌</th>
                         <!-- 판정 -->
-                        <th class="col-judgment">판정</th>
+                        <th class="col-judgment" data-field="judgment">판정</th>
                     </tr>
                 </thead>
                 <tbody id="tableBody">
