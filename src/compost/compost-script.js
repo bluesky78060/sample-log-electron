@@ -2884,15 +2884,17 @@ class CompostSampleManager extends window.BaseSampleManager {
         const autoJudgment = this.autoJudgeCompost(result, log.animalType || '', log);
         if (!result.judgment) result.judgment = autoJudgment;
 
+        const prev = allResults[logId];
         allResults[logId] = result;
-        this.saveAllCompostTestResults(allResults);
-
-        // 접수 데이터에 함수율/부숙도 동기화
-        if (result.moisture) log.moisture = result.moisture;
-        if (result.maturity) log.maturity = result.maturity;
-        log.testResult = result.judgment || '';
-        // 결과는 위에서 따로 저장됐다. 접수 쪽을 못 썼으면 창을 닫지 않는다 — 다음 결과 동기화가 다시 맞춘다
-        if (!this.saveLogs()) return;
+        // 결과 + 접수의 함수율/부숙도/판정 — 어느 쪽이든 못 쓰면 창을 닫지 않는다 (SAMPL-1-221)
+        const touchLog = () => {
+            if (result.moisture) log.moisture = result.moisture;
+            if (result.maturity) log.maturity = result.maturity;
+            log.testResult = result.judgment || '';
+        };
+        if (!this.commitResultWithLog(`compostTestResults_${this.selectedYear}`, allResults, logId, prev, touchLog)) return;
+        this._cachedCompostResults = allResults;
+        this.syncCompostTestResultsToFirestore(allResults);
 
         document.getElementById('compostAnalysisModal')?.classList.add('hidden');
         this._caLogId = null;
@@ -2918,17 +2920,6 @@ class CompostSampleManager extends window.BaseSampleManager {
         } catch (e) {
             (window.logger?.error || console.error)('퇴·액비 검사 결과 로드 실패:', e);
             return {};
-        }
-    }
-
-    saveAllCompostTestResults(results) {
-        const key = `compostTestResults_${this.selectedYear}`;
-        try {
-            localStorage.setItem(key, JSON.stringify(results));
-            this._cachedCompostResults = results;
-            this.syncCompostTestResultsToFirestore(results);
-        } catch (e) {
-            (window.logger?.error || console.error)('퇴·액비 검사 결과 저장 실패:', e);
         }
     }
 
