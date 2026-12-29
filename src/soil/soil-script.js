@@ -573,10 +573,11 @@ class SoilSampleManager extends window.BaseSampleManager {
 
         // ID 보충은 제자리에서 — 복사본으로 바꾸면 밖에 넘긴 log 참조(runVerificationForModal 등)가
         // 고아가 되어 addressVerified 표시가 유실된다
+        const unnamed = window.YearBucketMerge.hasUnnamed(this.sampleLogs);
         this.sampleLogs.forEach(item => {
             if (!item.id) item.id = this.generateId();
         });
-        return this.writeYearBucket();
+        return this.writeYearBucket(unnamed);
     }
 
     /** 토양 접수번호는 경지구분마다 따로 센다 */

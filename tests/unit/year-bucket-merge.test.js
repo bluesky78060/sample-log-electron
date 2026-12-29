@@ -189,12 +189,13 @@ describe('assignLegacyIds — ID 없는 옛 접수', () => {
         const out = M.merge({ mine: [r('1'), r('2')], stored: [r('2')], base, unrelated: true, explicit: new Set(['1']) })
         expect(out.conflicts.map(c => c.kind)).toEqual(['deleted-by-other'])
     })
-    it('hasMissingIds — 저장소 문자열에 ID 없는 접수가 있는가', () => {
-        expect(M.hasMissingIds(JSON.stringify([{ farmName: '옛' }, r('2')]))).toBe(true)
-        expect(M.hasMissingIds(JSON.stringify([r('2'), r(0)]))).toBe(false)
-        expect(M.hasMissingIds(null)).toBe(false)
-        expect(M.hasMissingIds('{oops')).toBe(false)
+    it('hasUnnamed — 목록에 ID 없는 접수가 있는가', () => {
+        expect(M.hasUnnamed([{ farmName: '옛' }, r('2')])).toBe(true)
+        expect(M.hasUnnamed([{ id: '  ', farmName: '공백 ID' }])).toBe(true)
+        expect(M.hasUnnamed([r('2'), r(0), null])).toBe(false)
+        expect(M.hasUnnamed([])).toBe(false)
     })
+
     it('merge: 기준에 없는 같은 ID 를 두 창이 각각 다른 내용으로 넣었으면 덮지 않고 충돌', () => {
         const base = M.snapshot([r('1')])
         const out = M.merge({ mine: [r('1'), r('9', { farmName: '이 창' })], stored: [r('1'), r('9', { farmName: '다른 창' })], base })
@@ -219,6 +220,9 @@ describe('parseStored', () => {
         expect(M.parseStored('{"a":1}')).toBeNull()
     })
     it('빈 배열은 빈 배열(읽었다)', () => expect(M.parseStored('[]')).toEqual([]))
+    it('저장된 그대로 돌려준다 — ID 없는 접수에 ID 를 붙이지 않는다', () => {
+        expect(M.parseStored(JSON.stringify([{ farmName: '옛' }, r('2')])).map(l => l.id)).toEqual([undefined, '2'])
+    })
 })
 
 describe('overlappingNumbers — 병합으로 들어온 접수와 번호가 겹치는 것', () => {

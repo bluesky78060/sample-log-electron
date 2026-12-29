@@ -840,7 +840,8 @@ function mergeJSONData(currentData, loadedData, deduplicateById) {
 /**
  * 「추가」 가져오기 목록 (SAMPL-1-217). 같은 ID(YearBucketMerge.idKey — 클라우드 문서 경로 기준)가 이미 있으면 들이지 않는다:
  * 내용까지 같으면 이미 있는 접수이고, 내용이 다르면 skipped 로 돌려 알린다 — 사본을 만들면 원본과 함께 열리거나
- * 클라우드 문서 하나에 덮인다. ID 없는 접수는 같은 내용이 이미 있으면(건수만큼) 들이지 않는다 — 같은 백업을 다시 추가해도 늘지 않게.
+ * 클라우드 문서 하나에 덮인다. ID 없는 접수는 같은 접수인지 알 수 없어 예전 그대로(mergeJSONData) 다룬다:
+ * 추가하되, 중복 제거 화면은 지금 목록에도 ID 없는 접수가 있으면 들이지 않는다.
  * @param {Array} currentData @param {Array} loadedData @param {boolean} deduplicateById
  * @returns {{ next: Array, added: Array, skipped: Array }}
  */
@@ -851,22 +852,18 @@ function planJSONAppend(currentData, loadedData, deduplicateById) {
         return { next, added: loadedData.filter(l => next.includes(l)), skipped: [] };
     }
     const known = new Map();
-    const unnamed = new Map(); // 내용 → 아직 짝짓지 않은 기존 접수 수
+    const rawIds = new Set(); // mergeJSONData 의 existingIds — ID 없는 접수에만 쓴다
     for (const item of currentData) {
         if (!item) continue;
+        rawIds.add(item.id);
         const id = M.idKey(item.id);
         if (id) known.set(id, item);
-        const c = M.content(item);
-        unnamed.set(c, (unnamed.get(c) || 0) + 1);
     }
     const added = [], skipped = [];
     for (const item of loadedData) {
         const id = item ? M.idKey(item.id) : '';
         if (id === '') {
-            const c = M.content(item);
-            const left = unnamed.get(c) || 0;
-            if (left > 0) unnamed.set(c, left - 1);
-            else added.push(item);
+            if (!(deduplicateById && rawIds.has(item?.id))) added.push(item);
             continue;
         }
         const prev = known.get(id);
@@ -892,12 +889,10 @@ function applyLoadedJSON(loadedData, options) {
     // 둘째 인자: 그중 파일에서 들인 접수 — 저장 병합이 「이 창이 넣은 것」으로 본다
     if (currentData.length > 0 && confirm(`${loadedData.length}건의 데이터를 불러옵니다. 기존 데이터에 추가하시겠습니까?\n\n(취소 선택 시 기존 데이터를 대체합니다)`)) {
         const plan = planJSONAppend(currentData, loadedData, deduplicateById);
-        window.YearBucketMerge?.assignLegacyIds(plan.next); // ID 없는 접수 — 곧이어 저장한다
         setData(plan.next, plan.added);
         count = plan.added.length;
         skipped = plan.skipped;
     } else {
-        window.YearBucketMerge?.assignLegacyIds(loadedData);
         setData(loadedData, loadedData);
     }
     const saved = saveData();

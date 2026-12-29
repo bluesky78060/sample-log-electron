@@ -85,8 +85,8 @@
     }
 
     /**
-     * ID 없는 접수에 무작위 ID 를 붙인다(제자리, 메모리에서만). 내용 해시로 정하지 않는다 —
-     * 같은 백업을 들인 다른 PC 사본끼리 같은 문서가 된다. 창끼리 맞추는 것은 저장 쪽(missingIds 기준)이 맡는다.
+     * ID 없는 접수에 무작위 ID 를 붙인다(제자리). 곧바로 저장할 목록에만 쓴다 — 읽은 목록에 붙이면 저장되지 않은 ID 가
+     * 내보내기·자동저장 파일로 나가고, 다시 읽으면 다른 ID 가 된다. 내용 해시로 정하지 않는다(다른 PC 사본과 같은 문서가 된다).
      * @param {Array<any>} logs @returns {Array<any>}
      */
     function assignLegacyIds(logs) {
@@ -94,23 +94,17 @@
         return logs;
     }
 
-    /** 저장소 문자열에 ID 없는 접수가 있는가 @param {string | null} text */
-    function hasMissingIds(text) {
-        if (!text) return false;
-        try {
-            const v = JSON.parse(text);
-            return Array.isArray(v) && v.some(l => l && typeof l === 'object' && idKey(l.id) === '');
-        } catch {
-            return false;
-        }
+    /** ID 없는 접수가 있는가 @param {Array<any>} logs */
+    function hasUnnamed(logs) {
+        return logs.some(l => l && typeof l === 'object' && idKey(l.id) === '');
     }
 
-    /** @param {string | null} text @returns {Array<any> | null} 못 읽으면 null. ID 없는 접수엔 메모리에서 ID 를 붙인다 */
+    /** @param {string | null} text @returns {Array<any> | null} 못 읽으면 null. 저장된 그대로 돌려준다(ID 를 붙이지 않는다) */
     function parseStored(text) {
         if (text === null || text === undefined || text === '') return null;
         try {
             const v = JSON.parse(text);
-            return Array.isArray(v) ? assignLegacyIds(v) : null;
+            return Array.isArray(v) ? v : null;
         } catch {
             return null;
         }
@@ -212,7 +206,7 @@
         return [...dup].sort((a, b) => a.localeCompare(b, 'ko', { numeric: true }));
     }
 
-    const YearBucketMerge = { print, content, same, snapshot, idKey, parseStored, hasMissingIds, assignLegacyIds, merge, numberKey, overlappingNumbers };
+    const YearBucketMerge = { print, content, same, snapshot, idKey, parseStored, hasUnnamed, assignLegacyIds, merge, numberKey, overlappingNumbers };
     if (typeof window !== 'undefined') /** @type {any} */ (window).YearBucketMerge = YearBucketMerge;
     if (typeof module !== 'undefined' && module.exports) module.exports = YearBucketMerge;
 })();

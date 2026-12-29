@@ -296,16 +296,17 @@ class BaseSampleManager {
         if (processed) this.sampleLogs = processed;
 
         // ID 생성 (없는 경우) — 0 도 ID 다(클라우드 문서 경로 기준 idKey)
+        const unnamed = window.YearBucketMerge.hasUnnamed(this.sampleLogs);
         this.sampleLogs = this.sampleLogs.map(item => ({
             ...item,
             id: window.YearBucketMerge.idKey(item.id) ? item.id : this.generateId()
         }));
-        return this.writeYearBucket();
+        return this.writeYearBucket(unnamed);
     }
 
     /**
      * 자동저장 파일에서 복원한다. 파일을 기다리는 사이 다른 창이 이 연도 대장을 채웠으면 복원하지 않고 그 대장을 읽는다 —
-     * 같은 접수를 새 무작위 ID 로 한 번 더 넣지 않게. 아니면 ID 를 붙여 곧바로 저장한다.
+     * 같은 접수를 새 무작위 ID 로 한 번 더 넣지 않게. 아니면 곧바로 저장한다(ID 없는 접수는 저장이 ID 를 붙인다).
      * @param {Array} data @param {(logs: Array) => Array} [prepare] 복원 전 이관 @returns {Promise<boolean>} 목록을 바꿨으면 true
      */
     async restoreFromAutoSave(data, prepare = (d) => d) {
@@ -313,7 +314,7 @@ class BaseSampleManager {
             await this.loadYearData(this.selectedYear);
             return true;
         }
-        this.sampleLogs = prepare(window.YearBucketMerge.assignLegacyIds(data));
+        this.sampleLogs = prepare(data);
         return this.saveLogs(); // 못 쓰면 되돌리고 알린다
     }
 
@@ -331,9 +332,11 @@ class BaseSampleManager {
      * 이 창의 목록을 연도 대장에 쓴다. 같은 컴퓨터의 다른 창이 그 사이 저장한 접수·수정·삭제는
      * 이 창이 마지막으로 읽거나 쓴 상태(markBucketSynced)와 비교해 살린다(YearBucketMerge.merge).
      * 같은 접수를 양쪽이 바꿨으면 쓰지 않는다 — 덮어쓰지 않고 알리는 쪽이다 (SAMPL-1-217).
+     * @param {boolean} [unnamed] 이 목록에 ID 없이 들어온 접수가 있다(읽은 옛 대장·가져온 파일·자동저장 복원) —
+     *   저장 직전에 ID 를 붙인 호출자는 붙이기 전의 값을 넘긴다
      * @returns {boolean} 용량 초과·충돌이면 false(this._saveFailure 에 까닭), 그 밖의 예외는 던진다
      */
-    writeYearBucket() {
+    writeYearBucket(unnamed = window.YearBucketMerge.hasUnnamed(this.sampleLogs)) {
         this._saveFailure = null;
         this._lastBucketMerge = null;
         const year = String(this.selectedYear);
@@ -346,19 +349,23 @@ class BaseSampleManager {
         const explicit = this._explicitIds || null;
         this._explicitIds = null; // 이번 병합 한 번에만 쓴다(다시 읽으면 markBucketSynced 도 지운다)
         let result;
-        if (b?.missingIds) {
-            // 읽은 대장에 ID 없는 접수가 있어 이 창만의 ID 를 붙였다 — 다른 창은 같은 접수를 다른 ID 로 가진다.
-            // 그 사이 대장이 바뀌었으면 합칠 수 없어 거부하고 다시 읽는다. 그대로면(지워졌어도) 이 창 목록을 쓴다
+        if (b && (b.unnamed || (unnamed && !b.unrelated))) {
+            // ID 없이 들어온 접수는 다른 창의 사본과 ID 로 견줄 수 없다(다른 창은 같은 접수에 다른 ID 를 붙인다).
+            // 그 사이 대장이 바뀌었으면 합치지 않고 거부한 뒤 다시 읽는다. 그대로면(지워졌어도) 이 창 목록을 쓴다.
+            // b.unnamed: 읽은 대장이 그랬다 — 실패한 저장이 메모리에만 ID 를 남겼어도 본다(토양은 제자리에 붙인다).
+            // unrelated 인 창의 가져오기는 합친다 — 다시 읽으면 이 창에만 남은 접수(캐시 정리 뒤)를 잃는다
             const now = localStorage.getItem(this.getStorageKey(year));
             if (now !== null && now !== b.text) {
                 this._saveFailure = 'conflict';
-                this._lastBucketMerge = { logs: [], adopted: [], updatedByOther: [], removedByOther: [], conflicts: [], missingIds: true };
+                this._lastBucketMerge = { logs: [], adopted: [], updatedByOther: [], removedByOther: [], conflicts: [], unnamed: true };
                 return false;
             }
             result = { logs: this.sampleLogs, adopted: [], updatedByOther: [], removedByOther: [], conflicts: [] };
         } else {
-            result = window.YearBucketMerge.merge({ mine: this.sampleLogs, stored: this.readStoredBucket(year),
-                base: b, unrelated: !!b?.unrelated, explicit });
+            // 저장소의 ID 없는 접수(이 창의 기준 뒤에 다른 곳이 쓴 것)는 ID 를 붙여 들인다 — 이 쓰기로 곧바로 저장된다
+            const stored = this.readStoredBucket(year);
+            if (stored) window.YearBucketMerge.assignLegacyIds(stored);
+            result = window.YearBucketMerge.merge({ mine: this.sampleLogs, stored, base: b, unrelated: !!b?.unrelated, explicit });
         }
         if (result.conflicts.length > 0) {
             this._saveFailure = 'conflict';
@@ -398,10 +405,12 @@ class BaseSampleManager {
         // 다시 읽은 저장소에서는 메모리에 있는 ID 만 기준에 넣는다 — 다른 창이 막 끼워 넣은 접수를
         // 「이 창이 알던 것」으로 잡으면, 메모리에 없으니 다음 저장에서 「이 창이 지웠다」로 읽혀 빠진다
         const mem = new Set(this.sampleLogs.filter(l => l && l.id != null).map(l => String(l.id)));
-        const storedLogs = stored || (this.readStoredBucket(year) || []).filter(l => l && mem.has(String(l.id)));
+        const all = stored || this.readStoredBucket(year) || [];
+        const storedLogs = stored || all.filter(l => l && mem.has(String(l.id)));
         const snap = window.YearBucketMerge.snapshot(this.sampleLogs, storedLogs);
-        const missingIds = window.YearBucketMerge.hasMissingIds(text);
-        this._bucketBase = { year, ...snap, json: json ?? JSON.stringify(this.sampleLogs), missingIds, text: missingIds ? text : null };
+        // unnamed·text: 그때 저장소에 ID 없는 접수가 있었는가, 그때의 저장소 문자열 — writeYearBucket 이
+        // ID 없는 접수를 쓸 때 「그 사이 대장이 바뀌었나」를 본다
+        this._bucketBase = { year, ...snap, json: json ?? JSON.stringify(this.sampleLogs), text, unnamed: window.YearBucketMerge.hasUnnamed(all) };
         this._explicitIds = null;
     }
 
@@ -445,8 +454,8 @@ class BaseSampleManager {
     }
 
     bucketConflictMessage() {
-        if (this._lastBucketMerge?.missingIds) {
-            return '다른 창이 이 연도 대장을 먼저 저장했습니다. 옛 접수(ID 없음)를 두 번 넣지 않도록 저장하지 않았습니다. 목록을 다시 불러왔으니 다시 해 주세요.';
+        if (this._lastBucketMerge?.unnamed) {
+            return '다른 창이 이 연도 대장을 먼저 저장했습니다. 옛 접수(ID 없음)를 두 번 넣지 않도록 저장하지 않았습니다. 목록을 다시 불러왔으니 확인한 뒤 다시 해 주세요.';
         }
         const conflicts = this._lastBucketMerge?.conflicts || [];
         const nums = [...new Set(conflicts.map(c => (c.mine || c.stored)?.receptionNumber).filter(Boolean).map(String))];
@@ -628,7 +637,7 @@ class BaseSampleManager {
 
                         // L2-P0: 무병합 덮어쓰기 금지 — 미업로드 로컬 항목(syncedAt 없음) 보존
                         // SAMPL-1-80: fromCache(불완전 가능) 읽기에서는 cross-device 삭제를 보류
-                        // ID 없는 옛 접수는 병합 전에 메모리 ID 를 붙인다 — 병합은 ID 가 없으면 접수번호로 묶어 같은 번호끼리 합치고, 번호도 없으면 버린다
+                        // ID 없는 옛 접수는 병합 전에 ID 를 붙인다 — 병합은 ID 가 없으면 접수번호로 묶어 같은 번호끼리 합치고, 번호도 없으면 버린다
                         const localLogs = window.YearBucketMerge.assignLegacyIds(this.safeParseArray(yearStorageKey));
                         const merged = window.SyncUtils?.mergeCloudData
                             ? window.SyncUtils.mergeCloudData(localLogs, firebaseLogs, { fromCache })
@@ -685,8 +694,6 @@ class BaseSampleManager {
             }
 
             this.log(` 최종 sampleLogs 설정:`, this.sampleLogs.length, '건');
-            // ID 없는 옛 접수 — 메모리에서만 붙인다. 첫 저장까지 창마다 다른 ID 다(writeYearBucket 의 missingIds)
-            window.YearBucketMerge.assignLegacyIds(this.sampleLogs);
             // 공통 마이그레이션 적용
             this.sampleLogs = this.migrateCompletedField(this.sampleLogs);
 
@@ -1332,7 +1339,7 @@ class BaseSampleManager {
             this.cancelEditMode();
             this.showToast('가져오기로 고치던 기록이 바뀌어 수정을 취소했습니다.', 'info');
         }
-        this.sampleLogs = window.YearBucketMerge.assignLegacyIds(data); // 곧이어 저장해 다른 창과 ID 를 맞춘다
+        this.sampleLogs = data;
         // 기준과 같은 백업이라도 「손대지 않은 접수」가 아니다 — 다른 창이 지웠으면 조용히 빼지 않고 충돌로 알린다
         this._explicitIds = new Set((imported || []).map(r => window.YearBucketMerge.idKey(r?.id)).filter(Boolean));
     }
