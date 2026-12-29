@@ -295,9 +295,10 @@ class BaseSampleManager {
     commitResultWithLog(storageKey, results, resultKey, prev, touchLog) {
         if (!window.ResultStore.write(storageKey, results)) return false;
         if (!touchLog) return true;
+        const written = JSON.stringify(results[resultKey]);
         touchLog();
         if (this.saveLogs()) return true; // 못 쓰면 saveLogs 가 접수 목록을 되돌리고 알렸다
-        window.ResultStore.revertOne(storageKey, resultKey, prev);
+        window.ResultStore.revertOne(storageKey, resultKey, prev, written);
         return false;
     }
 

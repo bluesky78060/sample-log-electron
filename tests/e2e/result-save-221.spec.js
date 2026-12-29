@@ -123,6 +123,34 @@ for (const t of MODALS) {
             expect(await page.evaluate((m) => window[m].sampleLogs[0].testResult, t.mgr)).toBeUndefined();
         });
 
+        test('접수를 못 쓴 사이 다른 창이 같은 결과를 저장했으면 되돌리지 않고 알린다', async ({ context }) => {
+            await seed(context, seedItems());
+            const page = await context.newPage();
+            await open(page, t.path, t.mgr);
+            await openModal(page);
+            const theirs = { testDate: `${YEAR}-03-09`, judgment: 'fail', by: 'other-window' };
+            // 이 창의 결과 쓰기 뒤·되돌리기 전에 다른 창이 같은 키를 저장한 것처럼 끼워 넣고, 이 창의 접수 쓰기는 실패시킨다
+            await page.evaluate(({ logs, results, rk, v }) => {
+                const orig = Storage.prototype.setItem;
+                Storage.prototype.setItem = function (k, val) {
+                    if (String(k).startsWith(logs)) {
+                        const key = Object.keys(localStorage).find(x => x.startsWith(results)) || results;
+                        const map = JSON.parse(localStorage.getItem(key) || '{}');
+                        map[rk] = v;
+                        orig.call(this, key, JSON.stringify(map));
+                        throw new DOMException('quota', 'QuotaExceededError');
+                    }
+                    return orig.call(this, k, val);
+                };
+            }, { logs: t.logs, results: t.results, rk: t.resultKey, v: theirs });
+            await page.click(t.save);
+
+            await expect(toast(page, '그 사이 다른 창이 이 분석결과를 저장해').first()).toBeVisible();
+            await expect(toast(page, '분석결과가 저장되었습니다')).toHaveCount(0);
+            await expect(page.locator(t.modal)).toBeVisible();
+            expect((await read(page, RESULTS))[t.resultKey]).toEqual(theirs);
+        });
+
         test('둘 다 쓰면 창을 닫고 성공을 알린다', async ({ context }) => {
             await seed(context, seedItems());
             const page = await context.newPage();
@@ -199,4 +227,36 @@ test.describe('흙토람 결과 입력 (SAMPL-1-221)', () => {
         await expect(toast(page, '2건에 일괄 적용했습니다').first()).toBeVisible();
         await expect(toast(page, '분석결과를 저장하지 못했습니다')).toHaveCount(0);
     });
+});
+
+test('흙토람 가져오기 — 저장을 기다리는 사이 다시 연 창은 이전 저장이 끝나도 닫지 않는다 (SAMPL-1-221)', async ({ context }) => {
+    const logs = [{ ...base, id: 's-1', receptionNumber: '1', parcels: [] }];
+    await seed(context, { [`soilSampleLogs_${YEAR}`]: logs, heuktoram_year: YEAR });
+    const page = await context.newPage();
+    page.on('dialog', (d) => d.accept().catch(() => {}));
+    await page.goto('/heuktoram/');
+    await page.waitForFunction(() => (/** @type {any} */ (window)).heuktoramManager?.flatRows?.length > 0);
+    // 저장이 끝나지 않게 붙잡아 둔다
+    await page.evaluate(() => {
+        const w = /** @type {any} */ (window);
+        w.heuktoramManager.saveTestResults = () => new Promise((r) => { w.__finishSave = r; });
+    });
+    const modal = page.locator('#resultImporterModal');
+    const pasteAndSave = async (tsv) => {
+        await page.locator('#importResultBtn').click();
+        await expect(modal).not.toHaveClass(/hidden/);
+        await page.locator('input[name="importerMode"][value="paste"]').check();
+        await page.locator('#importerTextarea').fill(tsv);
+        await page.locator('#autoMapImporterBtn').click();
+    };
+    await pasteAndSave('시료번호\tpH\n1\t6.5');
+    await page.locator('#saveResultImporterBtn').click();
+    await page.evaluate(() => (/** @type {any} */ (window)).heuktoramManager.resultImporter.close());
+    await expect(modal).toHaveClass(/hidden/);
+
+    await pasteAndSave('시료번호\tpH\n1\t7.1');
+    await page.evaluate(() => (/** @type {any} */ (window)).__finishSave(true));
+    await expect(toast(page, '셀 저장 완료').first()).toBeVisible();
+    await expect(modal).not.toHaveClass(/hidden/);
+    await expect(page.locator('#importerTextarea')).toHaveValue('시료번호\tpH\n1\t7.1');
 });

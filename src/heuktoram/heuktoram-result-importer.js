@@ -1132,6 +1132,7 @@
             }
             const saved = save();
             this.cfg.rerender?.();
+            const session = this._state; // open() 이 새로 갈아 끼운다 — 기다리는 사이 다시 연 창은 닫지 않는다
 
             // 저장하지 못했으면(false — 안내는 저장 쪽이 띄웠다) 창을 닫지 않는다 (SAMPL-1-221)
             const done = (/** @type {unknown} */ ok) => {
@@ -1139,7 +1140,7 @@
                 if (ok === false) return;
                 window.showToast?.(`✅ ${applied}셀 저장 완료${p.stats.unmatchedRows > 0 ? ` (미매칭 ${p.stats.unmatchedRows}건)` : ''}`,
                     'success');
-                this.close();
+                if (this._state === session) this.close();
             };
             if (saved && typeof saved.then === 'function') { this._committing = true; saved.then(done); } else done(saved);
         }
