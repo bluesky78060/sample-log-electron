@@ -105,3 +105,22 @@ describe('토양 — 가져오기(감사 10)', () => {
         expect(t.cloud.docs.has('2')).toBe(false)
     })
 })
+
+describe('토양 — 주소 검증 결과(PR #88 리뷰 ③)', () => {
+    const t = useTwoPcCloud()
+
+    it('주소 검증 결과의 업로드가 실패하면 온라인 복귀 재시도가 올린다', async () => {
+        const A = t.makePC()
+        t.cloud.put(rec('1', { lotAddress: '경상북도 봉화군 봉화읍 1' }))
+        await t.open(A, Soil)
+        A.m.validateParcelAddress = async () => false
+        t.cloud.state.writesFail = true
+        await t.on(A, m => m.validateAndMarkLogs([m.sampleLogs.find(l => l.id === '1')]))
+        expect(t.field(A, '1', 'addressVerified')).toBe(false)
+        t.cloud.state.writesFail = false
+        await t.on(A, () => { window.dispatchEvent(new Event('online')) })
+        await t.on(A, () => {})
+        expect(t.cloud.docs.get('1').addressVerified).toBe(false)
+    })
+})
+

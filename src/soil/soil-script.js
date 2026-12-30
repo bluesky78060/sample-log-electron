@@ -6183,6 +6183,7 @@ class SoilSampleManager extends window.BaseSampleManager {
             // localStorage + Firebase 개별 저장 (addressVerified 영속화)
             let saved = false;
             try {
+                this.markChangedRecords(); // 바뀐 판에 새 시각 — 업로드가 실패해도 재시도가 올릴 것으로 알아본다
                 saved = this.writeYearBucket(); // 다른 창의 저장분을 덮지 않게 병합해 쓴다. 실패해도 표시만 남는다
                 if (!saved && this._saveFailure === 'conflict') this.reloadAfterConflict();
             } catch { /* 저장 실패 시 무시 */ }
