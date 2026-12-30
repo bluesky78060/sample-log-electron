@@ -20,7 +20,6 @@ import '../shared/address-parser.js';
 import '../shared/autocomplete-manager.js';
 import '../shared/juso-service.js';
 import '../shared/search-filter.js';
-import '../shared/form-validator.js';
 import '../shared/theme.js';
 import '../shared/tooltip.js';
 import '../shared/logger.js';
