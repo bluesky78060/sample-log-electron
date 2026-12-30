@@ -165,8 +165,10 @@
             const ps = raw(s);
             const otherChanged = !same(s, ps, sb) && !same(s, ps, mb);
             const receipt = s.syncedAt && (s.updatedAt == null || raw(s.syncedAt) === raw(s.updatedAt));
-            // 같은 내용을 저장소 쪽이 올렸다 — 그 시각·표시를 이어받는다. 서버 시각으로 다시 받은 사본은 updatedAt 표기가 달라 아래 이어받기가 안 된다
-            if (receipt && same(m, pm, ps)) {
+            // 같은 내용을 저장소 쪽이 이 판 이후에 올렸다 — 그 시각·표시를 이어받는다. 서버 시각으로 다시 받은 사본은 updatedAt 표기가 달라
+            // 아래 이어받기가 안 된다. 이 판이 더 나중이면 이어받지 않는다(그 사이 다른 PC 의 수정에 지고 안 올라간다)
+            const ts = window.SyncUtils?.getTimestamp;
+            if (receipt && ts && same(m, pm, ps) && ts(s.updatedAt) >= ts(m.updatedAt)) {
                 m.updatedAt = s.updatedAt;
                 m.syncedAt = s.syncedAt;
                 out.logs.push(m);

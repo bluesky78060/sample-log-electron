@@ -438,4 +438,35 @@ describe('4라운드', () => {
         await t.reload(A2)
         expect(t.cloud.docs.has('3')).toBe(false)
     })
+
+    it('㉶ 같은 내용이라도 이 창의 나중 수정에 다른 창의 옛 업로드 표시를 붙이지 않는다 — 그 사이 다른 PC 의 수정에 지지 않고 올라간다', async () => {
+        const A = t.makePC(), B = t.makePC()
+        const A2 = t.sameWindow(A)
+        await t.open(A); await t.open(A2); await t.open(B)
+        await t.edit(A, '1', { farmName: 'X' })            // T1 올라감
+        await t.edit(B, '1', { farmName: 'Y' })            // T2 다른 PC
+        t.cloud.state.writesFail = true
+        await t.edit(A2, '1', { farmName: 'X' })           // T3 둘째 창 — 업로드 실패
+        t.cloud.state.writesFail = false
+        expect(SyncUtils.isPendingUpload(A2.m.sampleLogs.find(l => l.id === '1'))).toBe(true)
+        await t.reload(A2)
+        expect(t.cloud.docs.get('1').farmName).toBe('X')
+    })
+
+    it('㉷ 읽을 때 정규화(isComplete 보충)한 뒤 저장돼도 업로드 표시가 붙는다 — 다른 PC 가 지운 새 접수를 다시 열 때 되살리지 않는다', async () => {
+        const A = t.makePC(), B = t.makePC()
+        A.storage.setItem(`testSampleLogs_${YEAR}`, JSON.stringify([rec('3', { updatedAt: new Date().toISOString() })]))
+        let release
+        t.cloud.state.gate = new Promise(r => { release = r })
+        await t.open(A)                                    // 3 업로드 — 응답 대기
+        await t.edit(A, '1', { farmName: '다른 접수' })     // 정규화된 3 도 대장에 쓰인다
+        await t.on(A, () => { t.cloud.state.gate = null; release() })
+        expect(t.cloud.docs.has('3')).toBe(true)
+        expect(JSON.parse(A.storage.getItem(`testSampleLogs_${YEAR}`)).find(l => l.id === '3').syncedAt).toBeTruthy()
+        await t.open(B)
+        await t.on(B, m => m.deleteSample('3'))
+        t.tick()
+        await t.open(A)
+        expect(t.cloud.docs.has('3')).toBe(false)
+    })
 })

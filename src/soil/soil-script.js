@@ -612,7 +612,7 @@ class SoilSampleManager extends window.BaseSampleManager {
         if (!window.firestoreDb?.isEnabled()) return;
         const arr = (Array.isArray(logs) ? logs : [logs]).filter(log => log.id);
         const year = parseInt(forYear, 10);
-        const sent = arr.map(log => ({ id: log.id, print: this.uploadPrint(log) }));
+        const sent = arr.map(log => ({ id: log.id, updatedAt: log.updatedAt }));
         const promises = arr.map(log => window.firestoreDb.save('soil', year, String(log.id), log));
         Promise.allSettled(promises).then(results => {
             // firestoreDb.save는 실패 시 throw가 아닌 false resolve → value 검사 필수
