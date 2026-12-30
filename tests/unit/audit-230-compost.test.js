@@ -75,3 +75,22 @@ describe('면적 소수 (리뷰 MAJOR)', () => {
         expect(m().formatNumberWithCommas('')).toBe('')
     })
 })
+
+describe('목록에서 부숙도를 고치면 분석결과도 같은 값 (리뷰 MAJOR)', () => {
+    it('저장된 분석결과의 부숙도를 함께 바꾼다', () => {
+        localStorage.clear()
+        const log = { id: 'L1', maturity: '부숙중기' }
+        localStorage.setItem('compostTestResults_2027', JSON.stringify({ L1: { id: 'L1', maturity: '부숙중기', salinity: '1' } }))
+        const x = m()
+        Object.assign(x, {
+            selectedYear: '2027', findLog: () => log, saveLogs: () => true, log: () => {},
+            syncCompostTestResultsToFirestore: () => {}, filterAndRenderLogs: () => {},
+            commitResultWithLog(key, results, k, prev, touch) {
+                localStorage.setItem(key, JSON.stringify(results)); touch?.(); return this.saveLogs()
+            }
+        })
+        x.updateMaturity('L1', '부숙후기')
+        expect(log.maturity).toBe('부숙후기')
+        expect(JSON.parse(localStorage.getItem('compostTestResults_2027')).L1).toMatchObject({ maturity: '부숙후기', salinity: '1' })
+    })
+})

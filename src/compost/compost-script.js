@@ -1429,9 +1429,22 @@ class CompostSampleManager extends window.BaseSampleManager {
             this.notifyEditTargetMissing('updateMaturity', { requestedId: id });
             return;
         }
-        logItem.maturity = value;
-        logItem.updatedAt = new Date().toISOString();
-        if (!this.saveLogs()) return; // 칸은 저장된 값으로 다시 그렸다
+        // 저장된 분석결과도 같은 값으로 — 결과 창·검정결과 내보내기는 결과의 부숙도를 먼저 읽는다 (SAMPL-1-230)
+        const results = this.loadAllCompostTestResults();
+        const prev = results[id];
+        const touch = () => { logItem.maturity = value; logItem.updatedAt = new Date().toISOString(); };
+        if (prev) {
+            results[id] = { ...prev, maturity: value, updatedAt: new Date().toISOString() };
+            if (!this.commitResultWithLog(`compostTestResults_${this.selectedYear}`, results, id, prev, touch)) {
+                this.filterAndRenderLogs(); // 칸을 저장된 값으로 되돌린다
+                return;
+            }
+            this._cachedCompostResults = results;
+            this.syncCompostTestResultsToFirestore(results);
+        } else {
+            touch();
+            if (!this.saveLogs()) return; // 칸은 저장된 값으로 다시 그렸다
+        }
         this.log('부숙도 업데이트:', id, value);
     }
 
