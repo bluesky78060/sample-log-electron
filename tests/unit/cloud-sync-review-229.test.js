@@ -240,3 +240,88 @@ describe('2라운드 리뷰 지적', () => {
         expect(r.toUpload).toEqual([])
     })
 })
+
+describe('3라운드', () => {
+    const t = useTwoPcCloud()
+
+    it('㉮ 가져온 기록(옛 syncedAt 이 붙어 있고 클라우드에 없다)이 업로드 실패 뒤 재시도에서 지워지지 않고 올라간다', async () => {
+        const A = t.makePC()
+        await t.open(A)
+        t.cloud.state.writesFail = true
+        const old = { seconds: 1700000000, nanoseconds: 0 }
+        await t.on(A, m => { m.sampleLogs.push(rec('7', { updatedAt: old, syncedAt: old })); return m.saveLogs() })
+        t.cloud.state.writesFail = false
+        await t.on(A, () => { window.dispatchEvent(new Event('online')) })
+        await t.on(A, () => {})
+        expect(t.localIds(A)).toContain('7')
+        expect(t.cloud.docs.has('7')).toBe(true)
+    })
+
+    it('㉯ 서버 시각이 아직 없는 캐시 사본(SDK 의 대기 중 쓰기)으로 이 PC 수정의 시각을 지우지 않는다 — 그 쓰기가 끝내 안 올라가도 수정이 남는다', async () => {
+        const A = t.makePC()
+        await t.open(A)
+        t.cloud.state.writesFail = true
+        await t.edit(A, '1', { farmName: 'A 수정' })
+        const mine = JSON.parse(A.storage.getItem(`testSampleLogs_${YEAR}`)).find(l => l.id === '1')
+        t.cloud.state.cacheOnly = (docs) => docs.map(d => d.id === '1' ? { ...mine, updatedAt: null, syncedAt: null } : d)
+        await t.reload(A)
+        t.cloud.state.cacheOnly = null
+        t.cloud.state.writesFail = false
+        await t.reload(A)
+        expect(t.field(A, '1', 'farmName')).toBe('A 수정')
+        expect(t.cloud.docs.get('1').farmName).toBe('A 수정')
+    })
+
+    it('㉰ 온라인 복귀 읽기가 SDK 캐시였으면 재시도를 다시 건다', async () => {
+        const A = t.makePC()
+        await t.open(A)
+        t.cloud.state.writesFail = true
+        await t.edit(A, '1', { farmName: 'A 수정' })
+        t.cloud.state.writesFail = false
+        const stale = JSON.parse(JSON.stringify([...t.cloud.docs.values()]))
+        t.cloud.state.cacheOnly = () => stale
+        await t.on(A, () => { window.dispatchEvent(new Event('online')) })
+        await t.on(A, () => {})
+        t.cloud.state.cacheOnly = null
+        await t.on(A, () => { window.dispatchEvent(new Event('online')) })
+        await t.on(A, () => {})
+        expect(t.cloud.docs.get('1').farmName).toBe('A 수정')
+    })
+
+    it('㉰-b 온라인 복귀 읽기가 실패했으면 재시도를 다시 건다', async () => {
+        const A = t.makePC()
+        await t.open(A)
+        t.cloud.state.writesFail = true
+        await t.edit(A, '1', { farmName: 'A 수정' })
+        t.cloud.state.writesFail = false
+        t.cloud.state.offline = true
+        await t.on(A, () => { window.dispatchEvent(new Event('online')) })
+        await t.on(A, () => {})
+        t.cloud.state.offline = false
+        await t.on(A, () => { window.dispatchEvent(new Event('online')) })
+        await t.on(A, () => {})
+        expect(t.cloud.docs.get('1').farmName).toBe('A 수정')
+    })
+
+    it('㉱ updatedAt 없는 새 접수(엑셀 가져오기)의 업로드 표시도 다른 창의 저장이 지우지 않는다', async () => {
+        const A = t.makePC(), B = t.makePC()
+        const A2 = t.sameWindow(A)
+        await t.open(A)
+        let release
+        t.cloud.state.gate = new Promise(r => { release = r })
+        globalThis.localStorage = A.storage
+        A.m.sampleLogs.push(rec('3'))
+        A.m.saveLogs()
+        t.cloud.state.offline = true
+        await t.open(A2)
+        t.cloud.state.offline = false
+        await t.on(A, () => { t.cloud.state.gate = null; release() })
+        await t.edit(A2, '1', { farmName: '둘째 창' })
+        const s3 = JSON.parse(A.storage.getItem(`testSampleLogs_${YEAR}`)).find(l => l.id === '3')
+        expect(s3.syncedAt).toBeTruthy()
+        await t.open(B)
+        await t.on(B, m => m.deleteSample('3'))
+        await t.reload(A2)
+        expect(t.cloud.docs.has('3')).toBe(false)
+    })
+})

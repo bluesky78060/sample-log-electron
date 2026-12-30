@@ -368,6 +368,8 @@ class BaseSampleManager {
             if (prev !== undefined && window.YearBucketMerge.same(l, JSON.stringify(l), prev)) return false;
             let prevAt;
             try { prevAt = prev === undefined ? undefined : JSON.parse(prev).updatedAt; } catch { prevAt = undefined; }
+            // 이 창에 새로 들어온 기록(가져오기·복원)의 옛 업로드 표시는 뗀다 — 두면 업로드가 실패한 뒤 다시 읽을 때 「다른 PC 가 지웠다」로 읽혀 사라진다
+            if (prev === undefined) delete l.syncedAt;
             // 앞 판과 updatedAt 이 같으면 새로 둔다 — 앞 판의 업로드 성공 표시(markUploaded)가 이 판에 붙지 않게.
             // 시계는 앞으로 밀지 않는다(미래 시각은 다른 PC 의 나중 수정을 이긴다) — 같은 밀리초만 피한다
             if (!pending(l) || (prev !== undefined && ts(prevAt) === ts(l.updatedAt))) {
@@ -791,6 +793,8 @@ class BaseSampleManager {
                         // 병합이 이 PC 사본을 고른 미업로드 기록만 올린다(전체가 아니다 — 전체를 올리면 다른 PC 의 수정을 옛 사본으로 덮는다).
                         // 30초 캐시·SDK 캐시(fromCache)로 병합했으면 올리지 않는다 — 그 사이 다른 PC 가 고친 것을 못 봤을 수 있다. 다음 읽기에서 올린다
                         if (!cacheValid && !fromCache) this.uploadAfterLoad(year, merged.toUpload || []);
+                        // SDK 캐시로 읽어 못 올렸다 — 온라인 복귀 때 다시 읽게 건다(안 걸면 이 연도를 다시 열 때까지 안 올라간다)
+                        else if (!cacheValid && (merged.toUpload || []).length) this._handleCloudSyncFailure();
                     } else {
                         this.log(` Firebase에 데이터 없음, localStorage 확인`);
                         // Firebase에 데이터가 없으면 localStorage 확인
@@ -799,6 +803,8 @@ class BaseSampleManager {
                         // ID 없는 옛 접수는 저장이 ID 를 붙인 뒤에 올라간다(여기서 올리면 클라우드가 다른 ID 를 붙인다)
                         if (!cacheValid && !readError && !fromCache) {
                             this.uploadAfterLoad(year, this.sampleLogs.filter(l => l && !l.syncedAt && window.YearBucketMerge.idKey(l.id)));
+                        } else if (!cacheValid && this.sampleLogs.some(l => window.SyncUtils?.isPendingUpload?.(l))) {
+                            this._handleCloudSyncFailure(); // 읽지 못해 못 올렸다 — 위와 같다
                         }
                     }
                 } catch (error) {
