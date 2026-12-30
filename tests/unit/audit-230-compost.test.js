@@ -153,19 +153,25 @@ describe('평 환산은 반올림 전 값으로 판정 (재리뷰)', () => {
 })
 
 describe('목록 수정 — 값이 그대로면 아무것도 안 함·바뀐 필드만 업로드·판정 버튼 (3차 리뷰)', () => {
-    let saves
+    let saves, toasts
     const setup = (log, result, cloudHas = true) => {
         localStorage.clear()
         localStorage.setItem('compostTestResults_2027', JSON.stringify({ L1: result }))
         saves = []
+        toasts = []
         W.firestoreDb = {
             isEnabled: () => true,
-            get: async () => (cloudHas ? { id: 'L1' } : null),
-            save: async (type, year, id, data) => { saves.push({ id, data }); return true },
+            // update: 문서가 없으면 not-found (Firestore update 와 같다)
+            update: async (type, year, id, data) => {
+                if (!cloudHas) throw Object.assign(new Error('No document to update'), { code: 'not-found' })
+                saves.push({ op: 'update', id, data })
+            },
+            save: async (type, year, id, data) => { saves.push({ op: 'save', id, data }); return true },
         }
         const x = m()
         Object.assign(x, {
-            selectedYear: '2027', findLog: () => log, saveLogs: vi.fn(() => true), log: () => {}, showToast: () => {},
+            selectedYear: '2027', findLog: () => log, saveLogs: vi.fn(() => true), log: () => {},
+            showToast: (msg, type) => toasts.push({ msg, type }),
             filterAndRenderLogs: () => {},
             commitResultWithLog(key, results, k, prev, touch) {
                 localStorage.setItem(key, JSON.stringify(results)); touch?.(); return this.saveLogs()
@@ -193,6 +199,7 @@ describe('목록 수정 — 값이 그대로면 아무것도 안 함·바뀐 필
         x.updateMoisture('L1', '60')
         await flush()
         expect(saves).toHaveLength(1)
+        expect(saves[0].op).toBe('update')
         expect(Object.keys(saves[0].data).sort()).toEqual(['_resultKey', 'id', 'moisture', 'updatedAt'])
         expect(saves[0].data.moisture).toBe('60')
     })
@@ -207,17 +214,26 @@ describe('목록 수정 — 값이 그대로면 아무것도 안 함·바뀐 필
         const x = setup({ ...cattle(), testResult: 'pass' }, { ...manualFail(), judgment: 'pass' }, false)
         x.updateMoisture('L1', '60')
         await flush()
+        expect(saves).toHaveLength(1)
+        expect(saves[0].op).toBe('save')
         expect(saves[0].data).toMatchObject({ moisture: '60', maturity: '부숙완료', salinity: '1', judgment: 'pass' })
+        expect(toasts.filter(t => t.type === 'warning' && /클라우드/.test(t.msg))).toEqual([])
     })
-    it('존재 확인 조회가 실패하면 결과 전체를 올리지 않는다 (확인된 문서 없음만 전체)', async () => {
+    it('not-found 가 아닌 이유로 못 올리면 전체를 올리지 않고 화면에 경고한다', async () => {
         const x = setup({ ...cattle(), testResult: 'pass' }, { ...manualFail(), judgment: 'pass' })
-        let opts
-        W.firestoreDb.get = async (t, y, id, o) => { opts = o; if (o?.strict) throw new Error('unavailable'); return null }
+        W.firestoreDb.update = async () => { throw Object.assign(new Error('unavailable'), { code: 'unavailable' }) }
         x.updateMoisture('L1', '60')
         await flush()
-        expect(opts).toEqual({ strict: true })
         expect(saves).toEqual([])
         expect(stored().moisture).toBe('60')   // 이 PC에는 저장된다
+        expect(toasts).toContainEqual({ msg: '클라우드에 반영되지 않았습니다. 분석결과 창에서 다시 저장하세요.', type: 'warning' })
+    })
+    it('문서가 없어 전체를 올리는데 그것도 실패하면 화면에 경고한다', async () => {
+        const x = setup({ ...cattle(), testResult: 'pass' }, { ...manualFail(), judgment: 'pass' }, false)
+        W.firestoreDb.save = async () => false
+        x.updateMoisture('L1', '60')
+        await flush()
+        expect(toasts).toContainEqual({ msg: '클라우드에 반영되지 않았습니다. 분석결과 창에서 다시 저장하세요.', type: 'warning' })
     })
     it('목록 판정 버튼은 저장된 결과의 판정도 바꾸고 자동 판정으로 덮지 않는다', async () => {
         const log = { ...cattle(), testResult: 'pass' }

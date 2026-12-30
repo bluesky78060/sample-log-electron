@@ -129,25 +129,36 @@ async function saveDocument(sampleType, year, docId, data) {
 }
 
 /**
+ * 있는 문서의 필드만 고친다. 문서가 없으면 code 'not-found' 로 실패한다(반쪽 문서를 만들지 않는다).
+ * save 와 달리 실패를 삼키지 않고 던진다 — 호출자가 not-found 와 다른 실패를 구별해야 한다 (SAMPL-1-230)
+ */
+async function updateDocument(sampleType, year, docId, data) {
+    const db = window.firebaseConfig?.isEnabled() && window.firebaseConfig.getDb();
+    if (!db) throw new Error('Firestore 연결 없음');
+    const collectionName = getCollectionName(sampleType, year);
+    await db.collection(collectionName).doc(docId).update({
+        ...data,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+        syncedAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    logFirestore(`필드 수정 완료: ${collectionName}/${docId}`);
+}
+
+/**
  * 단일 문서 조회 (compat 버전)
  * @param {string} sampleType - 시료 타입
  * @param {number} year - 연도
  * @param {string} docId - 문서 ID
- * @param {{strict?: boolean}} [options] strict: 조회 실패를 null 대신 던진다 — null 은 확인된 「문서 없음」만 (SAMPL-1-230)
  * @returns {Promise<Object|null>} 문서 데이터 또는 null
  */
-async function getDocument(sampleType, year, docId, options = {}) {
+async function getDocument(sampleType, year, docId) {
     if (!window.firebaseConfig?.isEnabled()) {
-        if (options.strict) throw new Error('Firestore 비활성');
         return null;
     }
 
     try {
         const db = window.firebaseConfig.getDb();
-        if (!db) {
-            if (options.strict) throw new Error('Firestore 연결 없음');
-            return null;
-        }
+        if (!db) return null;
 
         const collectionName = getCollectionName(sampleType, year);
         const docSnap = await db.collection(collectionName).doc(docId).get();
@@ -158,7 +169,6 @@ async function getDocument(sampleType, year, docId, options = {}) {
         return null;
     } catch (error) {
         (window.logger?.error || console.error)('Firestore 조회 실패:', error);
-        if (options.strict) throw error;
         return null;
     }
 }
@@ -551,6 +561,7 @@ window.firestoreDb = {
         return true;
     },
     save: saveDocument,
+    update: updateDocument,
     get: getDocument,
     getAll: getAllDocuments,
     getAllWithMeta: getAllDocumentsWithMeta,

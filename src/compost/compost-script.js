@@ -2982,20 +2982,23 @@ class CompostSampleManager extends window.BaseSampleManager {
 
     /**
      * 결과 한 건의 바뀐 필드만 올린다 — 이 PC의 옛 값이 다른 PC가 고친 필드를 덮지 않게.
-     * 클라우드에 그 문서가 없다고 확인될 때만 반쪽 문서 대신 결과 전체를 올린다.
-     * 확인이 실패하면 올리지 않는다 — 전체를 올리면 다른 PC가 고친 필드를 옛 값으로 덮는다.
-     * 충돌 해결은 하지 않는다(동기화는 SAMPL-1-229).
+     * update 는 문서가 없으면 not-found 로 실패하므로 그때만 결과 전체를 올린다.
+     * 그 밖의 실패는 재전송하지 않고 화면에 알린다(동기화·충돌 해결은 SAMPL-1-229).
+     * 오프라인이면 SDK 가 쓰기를 대기열에 두고 이 await 는 다시 연결될 때까지 끝나지 않는다.
      */
     async syncCompostResultFields(id, fields, full) {
         if (!window.firestoreDb?.isEnabled()) return;
+        const year = parseInt(this.selectedYear, 10);
+        const docId = String(id);
+        const keys = { id: docId, _resultKey: docId };
         try {
-            const year = parseInt(this.selectedYear, 10);
-            const docId = String(id);
-            const exists = await window.firestoreDb.get('compostTestResults', year, docId, { strict: true }); // 실패면 던져 아래 catch로
-            await window.firestoreDb.save('compostTestResults', year, docId, { ...(exists ? fields : full), id: docId, _resultKey: docId });
+            await window.firestoreDb.update('compostTestResults', year, docId, { ...fields, ...keys });
+            return;
         } catch (e) {
+            if (e?.code === 'not-found' && await window.firestoreDb.save('compostTestResults', year, docId, { ...full, ...keys })) return;
             (window.logger?.error || console.error)('퇴·액비 Firestore 동기화 실패:', e);
         }
+        this.showToast('클라우드에 반영되지 않았습니다. 분석결과 창에서 다시 저장하세요.', 'warning');
     }
 
     async syncCompostTestResultsFromFirestore() {
