@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-// SAMPL-1-230 감사 20(부숙후기, 환경부고시 제2025-165호)
+// SAMPL-1-230 감사 20(부숙후기, 환경부고시 제2025-165호) + 퇴비 엑셀 가져오기 면적
 let M
 beforeAll(() => {
     const src = readFileSync(resolve(process.cwd(), 'src/compost/compost-script.js'), 'utf8')
@@ -39,5 +39,24 @@ describe('부숙도 기준', () => {
             const opts = m().getFieldsForSample(type, '소').find(f => f.key === 'maturity').options
             expect(opts.slice(opts.indexOf('부숙중기'), opts.indexOf('부숙완료') + 1)).toEqual(['부숙중기', '부숙후기', '부숙완료'])
         }
+    })
+})
+
+describe('퇴비 엑셀 가져오기 면적', () => {
+    let cfg
+    beforeAll(() => {
+        globalThis.SampleUtils = { generateUUID: () => 'u' }
+        globalThis.ExcelImportManager = class { constructor(c) { cfg = c } init() {} }
+        m().setupExcelImport()
+    })
+    const build = (vals) => cfg.buildRecord((k) => vals[k] ?? '', () => '', { date: 'd', now: 'n' }, 0)
+    it('면적 칸을 읽는다 (쉼표·평)', () => {
+        expect(build({ farmArea: '2,000' })).toMatchObject({ farmArea: '2000', farmAreaUnit: 'm2' })
+        expect(build({ farmArea: '600평' })).toMatchObject({ farmArea: '600', farmAreaUnit: 'pyeong' })
+        expect(cfg.autoMapRules['농장면적']).toBe('farmArea')
+        expect(cfg.templateConfig.headers).toContain('농장면적')
+    })
+    it('면적이 없으면 0이 아니라 빈 값', () => {
+        expect(build({}).farmArea).toBe('')
     })
 })

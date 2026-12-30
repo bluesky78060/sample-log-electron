@@ -2388,6 +2388,7 @@ class CompostSampleManager extends window.BaseSampleManager {
                 { key: 'phoneNumber', label: '전화번호' },
                 { key: 'address', label: '주소' },
                 { key: 'farmAddress', label: '농장주소' },
+                { key: 'farmArea', label: '농장면적' },
                 { key: 'sampleType', label: '시료종류' },
                 { key: 'animalType', label: '축종' },
                 { key: 'rawMaterials', label: '원료(부재료)' },
@@ -2404,6 +2405,7 @@ class CompostSampleManager extends window.BaseSampleManager {
                 '전화번호': 'phoneNumber', '연락처': 'phoneNumber', '전화': 'phoneNumber',
                 '주소': 'address', '의뢰인주소': 'address',
                 '농장주소': 'farmAddress', '농장소재지': 'farmAddress',
+                '농장면적': 'farmArea', '면적': 'farmArea', '살포면적': 'farmArea',
                 '시료종류': 'sampleType', '시료': 'sampleType', '퇴비종류': 'sampleType',
                 '축종': 'animalType', '가축': 'animalType',
                 '원료': 'rawMaterials', '부재료': 'rawMaterials', '원료(부재료)': 'rawMaterials',
@@ -2413,10 +2415,10 @@ class CompostSampleManager extends window.BaseSampleManager {
                 '비고': 'note', '메모': 'note'
             },
             templateConfig: {
-                headers: ['접수번호', '농장명', '대표자', '시료종류', '축종', '원료(부재료)', '생산일', '검사목적', '비고'],
-                sampleRow: ['1', '봉화농장', '홍길동', '가축분퇴비', '소', '톱밥, 왕겨', '2026-01-15', '비료공정규격', ''],
+                headers: ['접수번호', '농장명', '대표자', '농장면적', '시료종류', '축종', '원료(부재료)', '생산일', '검사목적', '비고'],
+                sampleRow: ['1', '봉화농장', '홍길동', '2000', '가축분퇴비', '소', '톱밥, 왕겨', '2026-01-15', '비료공정규격', ''],
                 colWidths: [
-                    { wch: 10 }, { wch: 15 }, { wch: 10 }, { wch: 14 },
+                    { wch: 10 }, { wch: 15 }, { wch: 10 }, { wch: 10 }, { wch: 14 },
                     { wch: 10 }, { wch: 20 }, { wch: 12 }, { wch: 14 }, { wch: 20 }
                 ],
                 sheetName: '퇴액비시료',
@@ -2450,6 +2452,9 @@ class CompostSampleManager extends window.BaseSampleManager {
                 const phoneNumber = getVal('phoneNumber') || common.phone;
                 const address = getVal('address') || common.address;
                 const farmAddress = getVal('farmAddress') || '';
+                // 면적이 0이면 1,500㎡ 기준이 낮게 잡힌다 (SAMPL-1-230). 「평」이 붙으면 평으로 둔다
+                const areaRaw = String(getVal('farmArea') ?? '');
+                const farmArea = String(parseFloat(areaRaw.replace(/,/g, '')) || '');
                 const sampleType = getVal('sampleType') || '가축분퇴비';
                 const animalType = getVal('animalType') || '';
                 const rawMaterials = getVal('rawMaterials') || '';
@@ -2474,8 +2479,8 @@ class CompostSampleManager extends window.BaseSampleManager {
                     addressRoad: address,
                     addressDetail: '',
                     farmAddress,
-                    farmArea: 0,
-                    farmAreaUnit: 'm2',
+                    farmArea,
+                    farmAreaUnit: /평/.test(areaRaw) ? 'pyeong' : 'm2',
                     sampleType,
                     animalType,
                     productionDate,
