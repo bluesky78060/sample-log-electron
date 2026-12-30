@@ -323,7 +323,7 @@ class CompostSampleManager extends window.BaseSampleManager {
         const selectMaturity = document.createElement('select');
         selectMaturity.className = 'maturity-select';
         selectMaturity.dataset.id = this.rowRef(logItem);
-        const maturityOptions = ['', '미부숙', '부숙초기', '부숙중기', '부숙완료', '완전부숙'];
+        const maturityOptions = ['', '미부숙', '부숙초기', '부숙중기', '부숙후기', '부숙완료', '완전부숙'];
         maturityOptions.forEach(opt => {
             const option = document.createElement('option');
             option.value = opt;
@@ -2549,7 +2549,7 @@ class CompostSampleManager extends window.BaseSampleManager {
         // === 퇴비 (가축분퇴비) ===
         compost_common: [
             { key: 'moisture', label: '함수율', unit: '%', standard: '70 이하' },
-            { key: 'maturity', label: '부숙도', unit: '', type: 'select', options: ['', '미부숙', '부숙초기', '부숙중기', '부숙완료', '완전부숙'], standard: '부숙중기 이상' },
+            { key: 'maturity', label: '부숙도', unit: '', type: 'select', options: ['', '미부숙', '부숙초기', '부숙중기', '부숙후기', '부숙완료', '완전부숙'], standard: '부숙중기 이상' },
         ],
         compost_cattle: [
             { key: 'salinity', label: '염분', unit: '%', standard: '2.5 이하' },
@@ -2561,7 +2561,7 @@ class CompostSampleManager extends window.BaseSampleManager {
         // === 액비 (가축분뇨발효액) ===
         liquid_common: [
             { key: 'moisture', label: '함수율', unit: '%', standard: '95 이하' },
-            { key: 'maturity', label: '부숙도', unit: '', type: 'select', options: ['', '미부숙', '부숙초기', '부숙중기', '부숙완료', '완전부숙'], standard: '부숙중기 이상' },
+            { key: 'maturity', label: '부숙도', unit: '', type: 'select', options: ['', '미부숙', '부숙초기', '부숙중기', '부숙후기', '부숙완료', '완전부숙'], standard: '부숙중기 이상' },
         ],
         liquid_pig: [
             { key: 'copper', label: '구리(Cu)', unit: 'mg/kg', standard: '70 이하' },
@@ -2631,7 +2631,7 @@ class CompostSampleManager extends window.BaseSampleManager {
         // 면적 기반 부숙도 기준 동적 설정
         const sampleType = log.sampleType || '가축분퇴비';
         const areaSqm = this.getAreaInSqm(log.farmArea, log.farmAreaUnit);
-        const maturityStandard = areaSqm >= 1500 ? '부숙완료 이상' : '부숙중기 이상';
+        const maturityStandard = areaSqm >= 1500 ? '부숙후기 이상' : '부숙중기 이상';
 
         // 시료종류+축종별 분석 항목 렌더
         const fields = this.getFieldsForSample(sampleType, animalType);
@@ -2754,8 +2754,8 @@ class CompostSampleManager extends window.BaseSampleManager {
         });
     }
 
-    /** 부숙도 순서 (높을수록 잘 부숙됨) */
-    static MATURITY_ORDER = { '미부숙': 0, '부숙초기': 1, '부숙중기': 2, '부숙완료': 3, '완전부숙': 4 };
+    /** 부숙도 순서 (높을수록 잘 부숙됨). 1,500㎡ 이상은 3(부숙후기) 이상 — 환경부고시 제2025-165호 「부숙후기 또는 부숙완료」 (SAMPL-1-230 감사 20) */
+    static MATURITY_ORDER = { '미부숙': 0, '부숙초기': 1, '부숙중기': 2, '부숙후기': 3, '부숙완료': 4, '완전부숙': 5 };
 
     /**
      * 면적을 ㎡로 환산
@@ -2834,7 +2834,7 @@ class CompostSampleManager extends window.BaseSampleManager {
         let isOk = true;
 
         if (field.key === 'maturity') {
-            // 면적 기준: 1500㎡ 이상 → 부숙완료(3) 이상, 미만 → 부숙중기(2) 이상
+            // 면적 기준: 1500㎡ 이상 → 부숙후기(3) 이상, 미만 → 부숙중기(2) 이상
             const order = CompostSampleManager.MATURITY_ORDER[value];
             const requiredLevel = (this._caAreaSqm && this._caAreaSqm >= 1500) ? 3 : 2;
             isOk = order !== undefined && order >= requiredLevel;
