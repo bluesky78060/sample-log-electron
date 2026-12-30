@@ -54,6 +54,25 @@ function getItemId(item) {
     return normalizeId(item.id) || normalizeId(item.receptionNumber);
 }
 
+// 동기화가 붙이는 꼬리표 — 내용 비교에서 뺀다(year-bucket-merge.js 의 SYNC_META 와 같다)
+const SYNC_META = ['updatedAt', 'syncedAt', 'createdAt', 'id'];
+
+/**
+ * 꼬리표와 키 순서를 빼고 같은 내용인가
+ * @param {any} a @param {any} b @returns {boolean}
+ */
+function sameContent(a, b) {
+    /** @param {any} top */
+    const print = (top) => JSON.stringify(top, function (_k, v) {
+        if (!v || typeof v !== 'object' || Array.isArray(v)) return v;
+        /** @type {Record<string, unknown>} */
+        const out = {};
+        for (const k of Object.keys(v).sort()) if (v !== top || !SYNC_META.includes(k)) out[k] = v[k];
+        return out;
+    });
+    return print(a) === print(b);
+}
+
 // ========================================
 // 스마트 병합
 // ========================================
@@ -116,6 +135,10 @@ function smartMerge(localData, cloudData, options = {}) {
                 merged.push(cloudItem);
                 updated++;
                 hasChanges = true;
+            } else if (!localItem.syncedAt && sameContent(localItem, cloudItem)) {
+                // 올렸는지 모르는 이 PC 사본이 클라우드와 같다 — 클라우드 사본(syncedAt 있음)을 쓴다.
+                // 이 PC 사본을 두면 「올릴 것」으로 남아, 다른 PC 가 지운 뒤 다시 올린다 (SAMPL-1-229)
+                merged.push(cloudItem);
             } else {
                 // 로컬이 더 최신이거나 동일
                 merged.push({ ...localItem });
@@ -205,12 +228,25 @@ function findReceptionConflicts(records) {
 }
 
 /**
- * 클라우드 로드 시 안전 병합 — smartMerge 결과에 로컬 전용(미업로드) 항목 목록을 추가로 반환
+ * 이 PC 에서 바뀌고 아직 클라우드에 올라가지 않은 기록인가 — 올린 적이 없거나(syncedAt 없음) 올린 뒤 고쳤다.
+ * 클라우드 사본은 updatedAt 과 syncedAt 을 같은 서버 시각으로 받으므로 올릴 것이 아니다.
+ * @param {any} item
+ * @returns {boolean}
+ */
+function isPendingUpload(item) {
+    if (!item) return false;
+    if (!item.syncedAt) return true;
+    return getTimestamp(item.updatedAt) > getTimestamp(item.syncedAt);
+}
+
+/**
+ * 클라우드 로드 시 안전 병합 — smartMerge 결과에 올려야 할 이 PC 의 기록 목록을 추가로 반환
  * loadYearData의 무병합 덮어쓰기(데이터 유실)를 대체하기 위한 함수
  * @param {Array} localData - 로컬 데이터 배열
  * @param {Array} cloudData - 클라우드 데이터 배열
- * @returns {Object} { data, hasChanges, updated, added, deleted, localOnly }
- *   localOnly: 클라우드에 없어서 재업로드가 필요한 로컬 항목 배열
+ * @returns {Object} { data, hasChanges, updated, added, deleted, toUpload }
+ *   toUpload: 병합이 이 PC 사본을 고른 미업로드 기록(isPendingUpload). 클라우드에 없는데 올린 적 있는 기록은
+ *   다른 PC 가 지웠거나 캐시 읽기가 빠뜨린 것이라 넣지 않는다 — 올리면 지운 건이 되살아난다 (SAMPL-1-229)
  */
 function mergeCloudData(localData, cloudData, options = {}) {
     // SAMPL-1-80: fromCache(비신뢰 읽기)면 cross-device 삭제를 적용하지 않는다.
@@ -224,12 +260,12 @@ function mergeCloudData(localData, cloudData, options = {}) {
         if (id) cloudIds.add(id);
     });
 
-    const localOnly = result.data.filter(item => {
+    const toUpload = result.data.filter(item => {
         const id = getItemId(item);
-        return id && !cloudIds.has(id);
+        return id && isPendingUpload(item) && (cloudIds.has(id) || !item.syncedAt);
     });
 
-    return { ...result, localOnly };
+    return { ...result, toUpload };
 }
 
 // ========================================
@@ -239,6 +275,7 @@ function mergeCloudData(localData, cloudData, options = {}) {
 const SyncUtilsAPI = {
     smartMerge,
     mergeCloudData,
+    isPendingUpload,
     getTimestamp,
     normalizeId,
     getItemId,

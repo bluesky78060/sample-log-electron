@@ -1,0 +1,68 @@
+// SAMPL-1-229 감사 11 — 토양: 오프라인에서 고친 기록이 다시 연결된 뒤에도 올라가지 않았다
+import { describe, it, expect, beforeAll } from 'vitest'
+import { useTwoPcCloud } from './helpers/two-pc-cloud.js'
+
+let Soil
+beforeAll(async () => {
+    window.SampleUtils = { safeParseJSON: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } } }
+    globalThis.SampleUtils = window.SampleUtils
+    await import('../../src/shared/sync-utils.js')
+    await import('../../src/shared/BaseSampleManager.js')
+    for (const p of ['shared/farmer-id.js', 'shared/farmer-registry.js', 'shared/farmer-link.js', 'shared/farmer-form-link.js',
+        'soil/soil-log-record.js', 'soil/sublot-identity.js', 'soil/sample-bundle.js', 'soil/soil-result-rekey.js']) {
+        await import(`../../src/${p}`)
+    }
+    const init = window.BaseSampleManager.prototype.init
+    window.BaseSampleManager.prototype.init = function () { Soil = this.constructor; return new Promise(() => {}) }
+    await import('../../src/soil/soil-script.js')
+    document.dispatchEvent(new Event('DOMContentLoaded'))
+    window.BaseSampleManager.prototype.init = init
+    expect(Soil?.name).toBe('SoilSampleManager')
+})
+
+describe('토양 — 오프라인 수정·다른 PC 삭제', () => {
+    const t = useTwoPcCloud()
+    /** 토양 화면의 수정처럼 고친 기록만 저장·개별 업로드한다(persistRecords) */
+    const soilEdit = (pc, id, fields) => t.on(pc, m => {
+        t.tick()
+        const l = m.sampleLogs.find(x => x.id === id)
+        Object.assign(l, fields, { updatedAt: new Date().toISOString() })
+        return m.persistRecords([l])
+    })
+
+    it('오프라인에서 고친 1번이 다시 열 때 올라가 B 에 보인다', async () => {
+        const A = t.makePC(), B = t.makePC()
+        await t.open(A, Soil); await t.open(B, Soil)
+        t.cloud.state.offline = true
+        await soilEdit(A, '1', { farmName: '오프라인 수정' })
+        t.cloud.state.offline = false
+        await t.reload(A)
+        expect(t.cloud.docs.get('1').farmName).toBe('오프라인 수정')
+        await t.reload(B)
+        expect(t.field(B, '1', 'farmName')).toBe('오프라인 수정')
+    })
+
+    it('온라인 복귀 재시도가 그해 전체를 올리지 않는다 — B 가 지운 2번이 되살아나지 않는다', async () => {
+        const A = t.makePC(), B = t.makePC()
+        await t.open(A, Soil); await t.open(B, Soil)
+        t.cloud.state.offline = true
+        await soilEdit(A, '1', { farmName: '오프라인 수정' })
+        t.cloud.state.offline = false
+        await t.on(B, m => m.firebaseDeleteRecords(['2']))
+        await t.on(A, () => { window.dispatchEvent(new Event('online')) })
+        await t.on(A, () => {})
+        expect(t.cloud.docs.has('2')).toBe(false)
+        expect(t.cloud.docs.get('1').farmName).toBe('오프라인 수정')
+    })
+
+    it('올린 기록에 syncedAt 을 남겨, B 가 지운 뒤 A 가 다시 열어도 되살리지 않는다', async () => {
+        const A = t.makePC(), B = t.makePC()
+        await t.open(A, Soil)
+        await soilEdit(A, '1', { farmName: 'A 수정' })
+        await t.open(B, Soil)
+        await t.on(B, m => m.firebaseDeleteRecords(['1']))
+        await t.reload(A)
+        expect(t.cloud.docs.has('1')).toBe(false)
+        expect(t.localIds(A)).toEqual(['2'])
+    })
+})

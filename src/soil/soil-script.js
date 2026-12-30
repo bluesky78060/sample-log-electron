@@ -608,14 +608,14 @@ class SoilSampleManager extends window.BaseSampleManager {
      */
     firebaseSaveRecords(logs, forYear = this.selectedYear) {
         if (!window.firestoreDb?.isEnabled()) return;
-        const arr = Array.isArray(logs) ? logs : [logs];
+        const arr = (Array.isArray(logs) ? logs : [logs]).filter(log => log.id);
         const year = parseInt(forYear, 10);
-        const promises = arr
-            .filter(log => log.id)
-            .map(log => window.firestoreDb.save('soil', year, String(log.id), log));
+        const sent = arr.map(log => ({ id: log.id, updatedAt: log.updatedAt }));
+        const promises = arr.map(log => window.firestoreDb.save('soil', year, String(log.id), log));
         Promise.allSettled(promises).then(results => {
             // firestoreDb.save는 실패 시 throw가 아닌 false resolve → value 검사 필수
             const failed = results.filter(r => r.status === 'rejected' || r.value === false);
+            this.markUploaded(String(forYear), sent.filter((_, i) => results[i].status === 'fulfilled' && results[i].value !== false));
             if (failed.length > 0) {
                 (window.logger?.error || console.error)('Firebase 저장 실패:', failed.length, '건');
                 this._handleCloudSyncFailure();
@@ -646,29 +646,7 @@ class SoilSampleManager extends window.BaseSampleManager {
      */
     firebaseBatchSync() {
         if (!window.firestoreDb?.isEnabled()) return;
-        const snapshot = [...this.sampleLogs]; // 레이스 컨디션 방지: 현재 시점 스냅샷
-        if (snapshot.length === 0) return; // 빈 배열은 batchSave가 false를 반환하므로 호출 생략
-        window.firestoreDb.batchSave('soil', parseInt(this.selectedYear, 10), snapshot)
-            .then(ok => {
-                if (ok) {
-                    this._clearCloudSyncFailure();
-                    this.log('Firebase 전체 동기화 완료:', snapshot.length, '건');
-                } else {
-                    this._handleCloudSyncFailure();
-                }
-            })
-            .catch(err => {
-                (window.logger?.error || console.error)('Firebase 전체 동기화 실패:', err);
-                this._handleCloudSyncFailure();
-            });
-    }
-
-    /**
-     * L2: soil의 saveLogs는 로컬 전용이므로 online 복귀 재시도는 전체 동기화로 수행
-     */
-    _retryCloudSyncAction() {
-        if (!this.saveLogs()) return; // 로컬 상태 저장 (멱등)
-        this.firebaseBatchSync();     // 클라우드 전체 동기화
+        this.uploadRecords(this.sampleLogs);
     }
 
     /**
