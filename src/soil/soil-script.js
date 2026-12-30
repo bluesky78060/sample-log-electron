@@ -571,8 +571,10 @@ class SoilSampleManager extends window.BaseSampleManager {
         this.sampleLogs.forEach(item => {
             if (!item.id) item.id = this.assignSavedId(item, renamed);
         });
+        const changed = this.markChangedRecords();
         const ok = this.writeYearBucket(unnamed);
         if (ok) this.renameRowRefs(renamed);
+        this._changedOnSave = ok ? changed : [];
         return ok;
     }
 
@@ -642,11 +644,13 @@ class SoilSampleManager extends window.BaseSampleManager {
     }
 
     /**
-     * 전체 데이터를 Firestore에 동기화 (대량 import 전용)
+     * 방금 저장(saveLogs)으로 바뀐 기록을 한 번에 올린다 (대량 import 전용 — 그해 전체가 아니다, SAMPL-1-229)
      */
     firebaseBatchSync() {
+        const changed = this._changedOnSave || [];
+        this._changedOnSave = null;
         if (!window.firestoreDb?.isEnabled()) return;
-        this.uploadRecords(this.sampleLogs);
+        this.uploadRecords(changed);
     }
 
     /**

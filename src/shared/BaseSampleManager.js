@@ -344,9 +344,31 @@ class BaseSampleManager {
             ...item,
             id: window.YearBucketMerge.idKey(item.id) ? item.id : this.assignSavedId(item, renamed)
         }));
+        const changed = this.markChangedRecords();
         const ok = this.writeYearBucket(unnamed);
         if (ok) this.renameRowRefs(renamed);
+        this._changedOnSave = ok ? changed : [];
         return ok;
+    }
+
+    /**
+     * 이 창이 마지막으로 읽거나 쓴 뒤 내용이 바뀐 기록 — 저장 뒤 클라우드에 올릴 것이다(그해 전체가 아니다, SAMPL-1-229).
+     * 바뀌었는데 updatedAt 을 올리지 않은 기록(분석결과 판정 옮기기 등)은 올린다 — 업로드가 실패해도 다음 병합이 「올릴 것」으로 알아본다.
+     * 기준이 없으면(이 연도를 읽은 적 없음) 아직 올리지 않은 기록만 고른다.
+     * @returns {Array}
+     */
+    markChangedRecords() {
+        const b = this._bucketBase?.year === String(this.selectedYear) ? this._bucketBase : null;
+        const pending = window.SyncUtils?.isPendingUpload || (() => true);
+        const now = new Date().toISOString();
+        return this.sampleLogs.filter(l => {
+            if (!l || typeof l !== 'object') return false;
+            if (!b) return pending(l);
+            const prev = b.memPrints.get(window.YearBucketMerge.idKey(l.id));
+            if (prev !== undefined && window.YearBucketMerge.same(l, JSON.stringify(l), prev)) return false;
+            if (!pending(l)) l.updatedAt = now;
+            return true;
+        });
     }
 
     /**
@@ -546,7 +568,9 @@ class BaseSampleManager {
         // Firebase 백그라운드 동기화 (UI 비블로킹 — 실패 시 토스트 + online 재시도)
         // 주의: batchSave는 실패 시 throw가 아닌 false 반환 → 반환값 검사 필수
         // 빈 배열은 batchSave가 false를 반환하므로 호출 생략
-        if (window.firestoreDb?.isEnabled() && this.sampleLogs.length > 0) this.uploadRecords(this.sampleLogs);
+        const changed = this._changedOnSave || [];
+        this._changedOnSave = null;
+        if (window.firestoreDb?.isEnabled() && changed.length > 0) this.uploadRecords(changed);
 
         // 자동 저장 트리거
         this.triggerAutoSave();

@@ -1,6 +1,6 @@
 // SAMPL-1-229 감사 11 — 토양: 오프라인에서 고친 기록이 다시 연결된 뒤에도 올라가지 않았다
 import { describe, it, expect, beforeAll } from 'vitest'
-import { useTwoPcCloud } from './helpers/two-pc-cloud.js'
+import { useTwoPcCloud, rec } from './helpers/two-pc-cloud.js'
 
 let Soil
 beforeAll(async () => {
@@ -64,5 +64,28 @@ describe('토양 — 오프라인 수정·다른 PC 삭제', () => {
         await t.reload(A)
         expect(t.cloud.docs.has('1')).toBe(false)
         expect(t.localIds(A)).toEqual(['2'])
+    })
+})
+
+describe('토양 — 가져오기(감사 10)', () => {
+    const t = useTwoPcCloud()
+
+    it('가져오기 뒤 일괄 업로드가 그해 전체를 올리지 않는다 — B 의 수정·삭제가 남는다', async () => {
+        const A = t.makePC(), B = t.makePC()
+        await t.open(A, Soil); await t.open(B, Soil)
+        await t.on(B, m => {
+            t.tick()
+            const l = m.sampleLogs.find(x => x.id === '1')
+            Object.assign(l, { farmName: 'B가 고침', updatedAt: new Date().toISOString() })
+            return m.persistRecords([l], [])
+        })
+        await t.on(B, m => m.firebaseDeleteRecords(['2']))
+        await t.on(A, m => { // 엑셀 가져오기 onImportComplete 와 같은 순서
+            m.sampleLogs.push(rec('3', { updatedAt: new Date().toISOString() }))
+            if (m.saveLogs()) m.firebaseBatchSync()
+        })
+        expect(t.cloud.state.uploads.at(-1)).toEqual(['3'])
+        expect(t.cloud.docs.get('1').farmName).toBe('B가 고침')
+        expect(t.cloud.docs.has('2')).toBe(false)
     })
 })
