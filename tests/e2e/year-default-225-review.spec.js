@@ -94,9 +94,11 @@ test('heavy-metal: 접수일자를 비운 채 상단 저장 버튼 — 오늘(20
     expect(await dates(page, 'heavyMetalSampleLogs_2026')).toHaveLength(1)
 })
 
-test.describe('연도 없는 옛 저장 키 — 이미 옮긴 자료는 새해에 다시 복사하지 않고, 아직 안 옮긴 자료는 잃지 않는다', () => {
+test.describe('연도 없는 옛 저장 키 — 옮겼는지는 표식으로 기억한다: 수정·삭제 뒤에도 새해에 다시 복사하지 않고, 아직 안 옮긴 자료는 잃지 않는다', () => {
     const legacyRow = (n) => ({ id: `old-${n}`, receptionNumber: String(n), date: '2019-05-0' + n, name: `옛${n}` })
     const LEGACY = [legacyRow(1), legacyRow(2)]
+    const OTHER = [{ id: 'n1', receptionNumber: '9', date: '2025-12-30', name: '무관' }]
+    const JAN2 = '2027-01-02T10:00:00+09:00'
     const types = [
         { type: 'soil', key: 'soilSampleLogs', mgr: 'soilManager' },
         { type: 'compost', key: 'compostSampleLogs', mgr: 'compostManager' },
@@ -104,34 +106,57 @@ test.describe('연도 없는 옛 저장 키 — 이미 옮긴 자료는 새해�
         { type: 'heavy-metal', key: 'heavyMetalSampleLogs', mgr: 'heavyMetalManager' },
     ]
     const count = (page, k) => page.evaluate(x => { const v = localStorage.getItem(x); return v === null ? null : JSON.parse(v).length }, k)
+    const marked = (page, k) => page.evaluate(x => !!localStorage.getItem(`${x}_migrated`), k)
+    const shown = (page, mgr) => page.evaluate(m => /** @type {any} */ (window)[m].sampleLogs.length, mgr)
     for (const t of types) {
         test(`${t.type}: 작년 대장으로 옮겨진 옛 자료(접수 하나는 지움)는 1월 2일에 올해 대장으로 다시 복사되지 않는다`, async ({ page }) => {
-            await openWith(page, `/${t.type}/`, t.mgr, '2027-01-02T10:00:00+09:00', {
-                [t.key]: LEGACY,
-                [`${t.key}_2026`]: [LEGACY[1]],
-            })
+            await openWith(page, `/${t.type}/`, t.mgr, JAN2, { [t.key]: LEGACY, [`${t.key}_2026`]: [LEGACY[1]] })
             expect(await count(page, `${t.key}_2027`)).toBeNull()
             expect(await count(page, t.key)).toBe(2)
             expect(await count(page, `${t.key}_2026`)).toBe(1)
-            expect(await page.evaluate(m => /** @type {any} */ (window)[m].sampleLogs.length, t.mgr)).toBe(0)
+            expect(await shown(page, t.mgr)).toBe(0)
+            expect(await marked(page, t.key)).toBe(true)
         })
 
-        test(`${t.type}: 작년 대장이 비었거나 무관한 자료뿐이면 옛 자료는 올해 대장으로 옮겨져 보인다`, async ({ page }) => {
-            await openWith(page, `/${t.type}/`, t.mgr, '2027-01-02T10:00:00+09:00', {
-                [t.key]: LEGACY,
-                [`${t.key}_2026`]: [{ id: 'n1', receptionNumber: '9', date: '2026-12-30', name: '작년' }],
-                [`${t.key}_2025`]: [],
+        test(`${t.type}: 재현 A — 옮긴 접수의 이름을 고쳐 새 ID 가 붙었어도 수정 전 원본이 올해 대장에 다시 들어오지 않는다`, async ({ page }) => {
+            await openWith(page, `/${t.type}/`, t.mgr, JAN2, {
+                [t.key]: [{ receptionNumber: '1', date: '2019-05-01', name: '옛1' }],
+                [`${t.key}_2026`]: [{ id: 'new-uuid', receptionNumber: '1', date: '2019-05-01', name: '고친이름' }],
             })
+            expect(await count(page, `${t.key}_2027`)).toBeNull()
+            expect(await shown(page, t.mgr)).toBe(0)
+            expect(await marked(page, t.key)).toBe(true)
+        })
+
+        test(`${t.type}: 재현 B — 옮긴 대장을 모두 비우고 다른 해에 무관한 접수만 남았어도 지운 접수가 되살아나지 않는다`, async ({ page }) => {
+            await openWith(page, `/${t.type}/`, t.mgr, JAN2, { [t.key]: LEGACY, [`${t.key}_2026`]: [], [`${t.key}_2025`]: OTHER })
+            expect(await count(page, `${t.key}_2027`)).toBeNull()
+            expect(await count(page, `${t.key}_2025`)).toBe(1)
+            expect(await shown(page, t.mgr)).toBe(0)
+        })
+
+        test(`${t.type}: 표식이 있으면 대장이 전부 비어 있어도 옮기지 않는다(옮긴 뒤 전부 지운 다음 해)`, async ({ page }) => {
+            await openWith(page, `/${t.type}/`, t.mgr, JAN2, { [t.key]: LEGACY, [`${t.key}_2026`]: [], [`${t.key}_migrated`]: 1 })
+            expect(await count(page, `${t.key}_2027`)).toBeNull()
+            expect(await shown(page, t.mgr)).toBe(0)
+        })
+
+        test(`${t.type}: 빈 대장만 있으면 옛 자료는 올해 대장으로 옮겨지고, 다시 열어도 한 번만 옮겨져 있다`, async ({ page }) => {
+            await openWith(page, `/${t.type}/`, t.mgr, JAN2, { [t.key]: LEGACY, [`${t.key}_2026`]: [], [`${t.key}_2025`]: [] })
             expect(await count(page, `${t.key}_2027`)).toBe(2)
             expect(await count(page, t.key)).toBe(2)
-            expect(await count(page, `${t.key}_2026`)).toBe(1)
+            expect(await marked(page, t.key)).toBe(true)
+            await page.reload()
+            await page.waitForFunction(m => (/** @type {any} */ (window))[m]?.sampleLogs?.length === 2, t.mgr)
+            expect(await count(page, `${t.key}_2027`)).toBe(2)
         })
     }
 
     test('soil: 연도별 저장소가 하나도 없는 옛 사용자는 열린 대장으로 옛 자료가 옮겨진다', async ({ page }) => {
-        await openWith(page, '/soil/', 'soilManager', '2027-01-02T10:00:00+09:00', { soilSampleLogs: [legacyRow(1)] })
+        await openWith(page, '/soil/', 'soilManager', JAN2, { soilSampleLogs: [legacyRow(1)] })
         expect(await count(page, 'soilSampleLogs_2027')).toBe(1)
         expect(await count(page, 'soilSampleLogs')).toBe(1)
+        expect(await marked(page, 'soilSampleLogs')).toBe(true)
     })
 })
 

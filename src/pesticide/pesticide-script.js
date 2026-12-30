@@ -246,7 +246,7 @@ class PesticideSampleManager extends window.BaseSampleManager {
             this.dateInput.value = window.BaseSampleManager.today();
         }
 
-        // 년도 없는 옛 저장 키 → 년도별 저장소 (연도별 저장소가 아직 없을 때만, Base)
+        // 년도 없는 옛 저장 키 → 년도별 저장소 (한 번만, Base)
         this.migrateYearlessData();
 
         // 리스트 뷰 제목 업데이트

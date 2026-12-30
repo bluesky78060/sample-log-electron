@@ -249,60 +249,137 @@ describe('연도 없는 옛 저장 키 마이그레이션 (migrateYearlessData)'
         { id: 'old1', receptionNumber: '1', date: '2019-05-01', name: '옛1' },
         { id: 'old2', receptionNumber: '2', date: '2019-05-02', name: '옛2' },
     ]
-    const keys = () => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)).filter(k => k.startsWith('testSampleLogs')).sort()
+    const other = [{ id: 'n1', receptionNumber: '9', date: '2025-12-30', name: '무관' }]
+    const MARK = 'testSampleLogs_migrated'
     const put = (k, v) => localStorage.setItem(k, JSON.stringify(v))
     const get = (k) => JSON.parse(localStorage.getItem(k))
-    function open2027(seed) {
-        at('2027-01-02T10:00:00+09:00')
+    const raw = (k) => localStorage.getItem(k)
+    /** 그 날짜에 화면을 연 것처럼 이전을 한 번 돌린다 */
+    function open(now, seed = {}) {
+        at(now)
         for (const [k, v] of Object.entries(seed)) put(k, v)
         const m = createManager()
-        m.selectedYear = '2027'
+        m.selectedYear = String(new Date().getFullYear())
         m.migrateYearlessData()
         return m
     }
+    const open2026 = (seed) => open('2026-12-30T10:00:00+09:00', seed)
+    const open2027 = (seed) => open('2027-01-02T10:00:00+09:00', seed)
+    afterEach(() => vi.restoreAllMocks())
 
-    it('연도별 저장소가 하나도 없으면 옛 자료를 선택 연도로 옮긴다(옛 키는 남긴다)', () => {
+    it('연도별 저장소가 하나도 없으면 옛 자료를 선택 연도로 옮기고 표식을 남긴다(옛 키는 남긴다)', () => {
         open2027({ testSampleLogs: legacy })
         expect(get('testSampleLogs_2027')).toEqual(legacy)
         expect(get('testSampleLogs')).toEqual(legacy)
+        expect(raw(MARK)).toBeTruthy()
     })
 
-    it('이미 작년 대장으로 옮겨진 옛 자료는 새해에 올해 대장으로 다시 복사하지 않는다', () => {
-        open2027({ testSampleLogs: legacy, testSampleLogs_2026: legacy })
-        expect(keys()).toEqual(['testSampleLogs', 'testSampleLogs_2026'])
+    it('재현 A — 옮긴 접수의 이름을 고쳐 새 ID 가 붙었어도 새해에 수정 전 원본이 다시 들어오지 않는다', () => {
+        const noId = [{ receptionNumber: '1', date: '2019-05-01', name: '옛1' }]
+        open2027({ testSampleLogs: noId, testSampleLogs_2026: [{ id: 'new-uuid', receptionNumber: '1', date: '2019-05-01', name: '고친이름' }] })
+        expect(raw('testSampleLogs_2027')).toBeNull()
+        expect(raw(MARK)).toBeTruthy()
     })
 
-    it('옮긴 뒤 접수 하나를 지웠어도 지운 접수가 되살아나지 않는다', () => {
-        open2027({ testSampleLogs: legacy, testSampleLogs_2026: [legacy[1]] })
-        expect(localStorage.getItem('testSampleLogs_2027')).toBeNull()
+    it('재현 B — 옮긴 대장을 모두 비웠고 다른 해에 무관한 접수만 남았어도 새해에 지운 접수가 되살아나지 않는다', () => {
+        open2027({ testSampleLogs: legacy, testSampleLogs_2026: [], testSampleLogs_2025: other })
+        expect(raw('testSampleLogs_2027')).toBeNull()
+        expect(get('testSampleLogs_2025')).toEqual(other)
+        expect(raw(MARK)).toBeTruthy()
     })
 
-    it('ID 없는 옛 자료도 번호·날짜·이름이 같은 접수가 대장에 있으면 옮겨진 것이다', () => {
-        const noId = legacy.map(({ id, ...r }) => r)
-        open2027({ testSampleLogs: noId, testSampleLogs_2026: legacy })
-        expect(localStorage.getItem('testSampleLogs_2027')).toBeNull()
+    it('한 번 옮긴 뒤에는 대장을 전부 비워도, 해가 바뀌어도 다시 옮기지 않는다', () => {
+        open2026({ testSampleLogs: legacy })
+        expect(get('testSampleLogs_2026')).toEqual(legacy)
+        put('testSampleLogs_2026', [])
+        open2027()
+        expect(raw('testSampleLogs_2027')).toBeNull()
+        expect(get('testSampleLogs_2026')).toEqual([])
     })
 
-    it('다른 연도 대장이 비어 있으면 옛 자료는 아직 어느 대장에도 없으니 옮긴다', () => {
-        open2027({ testSampleLogs: legacy, testSampleLogs_2026: [] })
+    it('표식이 있으면 연도 대장이 하나도 없어도 옮기지 않는다', () => {
+        localStorage.setItem(MARK, '1')
+        open2027({ testSampleLogs: legacy })
+        expect(raw('testSampleLogs_2027')).toBeNull()
+    })
+
+    it('표식은 시료 종류마다 따로다 — 다른 종류의 표식은 막지 않는다', () => {
+        localStorage.setItem('otherSampleLogs_migrated', '1')
+        open2027({ testSampleLogs: legacy })
         expect(get('testSampleLogs_2027')).toEqual(legacy)
     })
 
-    it('다른 연도 대장이 옛 자료와 무관한 자료뿐이어도 옛 자료는 옮긴다(안 보이게 되면 안 된다)', () => {
-        const other = [{ id: 'n1', receptionNumber: '9', date: '2026-12-30', name: '작년' }]
+    it('빈 대장만 있으면(다른 해) 옛 자료는 아직 어느 대장에도 없으니 옮긴다', () => {
+        open2027({ testSampleLogs: legacy, testSampleLogs_2026: [], testSampleLogs_2025: [] })
+        expect(get('testSampleLogs_2027')).toEqual(legacy)
+        expect(raw(MARK)).toBeTruthy()
+    })
+
+    it('연도 4자리가 아닌 키(표식·백업 등)는 대장으로 세지 않는다', () => {
+        open2027({ testSampleLogs: legacy, testSampleLogs_backup: other })
+        expect(get('testSampleLogs_2027')).toEqual(legacy)
+    })
+
+    it('내용 있는 연도 대장이 있으면 이미 옮긴 것으로 보고 표식만 남긴다', () => {
         open2027({ testSampleLogs: legacy, testSampleLogs_2026: other })
-        expect(get('testSampleLogs_2027')).toEqual(legacy)
+        expect(raw('testSampleLogs_2027')).toBeNull()
         expect(get('testSampleLogs_2026')).toEqual(other)
-        expect(get('testSampleLogs')).toEqual(legacy)
+        expect(raw(MARK)).toBeTruthy()
     })
 
-    it('이 연도 대장이 이미 있으면(빈 배열이라도) 건드리지 않는다', () => {
+    it('이 연도 대장이 이미 있으면(빈 배열이라도) 덮어쓰지 않고, 옮기지 않았으니 표식도 남기지 않는다', () => {
         open2027({ testSampleLogs: legacy, testSampleLogs_2027: [] })
         expect(get('testSampleLogs_2027')).toEqual([])
+        expect(raw(MARK)).toBeNull()
     })
 
-    it('옛 키가 비었거나 없으면 아무것도 만들지 않는다', () => {
+    it('이 연도 대장이 손상된 JSON 이어도 덮어쓰지 않는다', () => {
+        localStorage.setItem('testSampleLogs_2027', '{손상')
+        open2027({ testSampleLogs: legacy })
+        expect(raw('testSampleLogs_2027')).toBe('{손상')
+        expect(raw(MARK)).toBeNull()
+    })
+
+    it('옛 키가 없거나 비었거나 손상됐으면 아무것도 만들지 않는다(표식도)', () => {
         open2027({})
-        expect(keys()).toEqual([])
+        open2027({ testSampleLogs: [] })
+        localStorage.setItem('testSampleLogs', '{손상')
+        open2027()
+        expect(raw('testSampleLogs_2027')).toBeNull()
+        expect(raw(MARK)).toBeNull()
+    })
+
+    /** 지정한 키의 저장만 용량 초과로 실패시킨다 */
+    function failWrites(match) {
+        const real = localStorage.setItem
+        return vi.spyOn(localStorage, 'setItem').mockImplementation((k, v) => {
+            if (match(k)) throw new DOMException('quota', 'QuotaExceededError')
+            real(k, v)
+        })
+    }
+
+    it('저장 실패 — 대장에 못 쓰면 표식을 남기지 않고 옛 자료도 그대로라, 다음 실행에 옮겨진다', () => {
+        const spy = failWrites(k => k === 'testSampleLogs_2027')
+        expect(() => open2027({ testSampleLogs: legacy })).toThrow()
+        expect(raw('testSampleLogs_2027')).toBeNull()
+        expect(raw(MARK)).toBeNull()
+        expect(get('testSampleLogs')).toEqual(legacy)
+        spy.mockRestore()
+        open2027()
+        expect(get('testSampleLogs_2027')).toEqual(legacy)
+        expect(raw(MARK)).toBeTruthy()
+    })
+
+    it('일부 저장 실패 — 대장은 썼는데 표식을 못 써도 멈추지 않고, 다음 실행에 두 번 옮기지 않고 표식만 남긴다', () => {
+        const spy = failWrites(k => k === MARK)
+        expect(() => open2026({ testSampleLogs: legacy })).not.toThrow()
+        expect(get('testSampleLogs_2026')).toEqual(legacy)
+        expect(raw(MARK)).toBeNull()
+        spy.mockRestore()
+        put('testSampleLogs_2026', [legacy[1]]) // 그 사이 한 건을 지웠다
+        open2027()
+        expect(raw('testSampleLogs_2027')).toBeNull()
+        expect(get('testSampleLogs_2026')).toEqual([legacy[1]])
+        expect(raw(MARK)).toBeTruthy()
     })
 })

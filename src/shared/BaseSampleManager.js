@@ -209,36 +209,35 @@ class BaseSampleManager {
     }
 
     /**
-     * 연도 없는 옛 저장 키({storageKey})의 자료를 선택 연도 저장소로 옮긴다 — 아직 옮겨지지 않았을 때만 (5종 공용).
-     * 항상 올해로 열면(SAMPL-1-225) 1월 1일에 올해 키가 없어, 이미 옮긴 옛 자료(지운 접수 포함)가 새 대장에 또 복사된다.
-     * 옮겨졌는지는 다른 연도 저장소에 옛 자료가 들어 있는지로 본다 — 다른 연도 키가 있다는 것만으로는 끝으로 치지 않는다
-     * (비었거나 무관한 대장뿐이면 옛 자료는 어느 대장에도 안 보인다). 옛 키는 지우지 않는다.
-     * 모르는 것: 옮긴 뒤 그 대장의 접수를 전부 지웠다면 옮겨졌다는 흔적이 없어 한 번 더 옮겨진다
+     * 연도 없는 옛 저장 키({storageKey})의 자료를 선택 연도 저장소로 한 번만 옮긴다 (Base 공용 — 수질은 부르지 않는다). 옛 키는 지우지 않는다.
+     * 옮겼는지는 표식({storageKey}_migrated)으로 기억한다 — 접수 내용으로 추정하면 수정·삭제 뒤 옛 원본이 새해 대장에 되살아난다.
+     * 표식 없는 기존 설치는 내용 있는 연도 대장이 있으면 이미 옮긴 것이다(연도별 키를 들인 v1.3.0 부터 첫 실행에 이전이 돌았다).
+     * 선택 연도 키가 이미 있으면(비었거나 손상) 덮어쓰지 않고 표식도 안 남긴다. 복사가 실패하면 던지고 표식은 없다.
+     * 표식은 옛 키와 접두사가 같아 캐시 정리(cache-manager)가 둘을 함께 지운다 — 표식 이름을 바꾸면 이 짝이 깨진다
      */
     migrateYearlessData() {
+        const markKey = `${this.storageKey}_migrated`;
+        if (localStorage.getItem(markKey)) return;
         const oldData = this.safeParseArray(this.storageKey);
         if (oldData.length === 0) return;
-        if (localStorage.getItem(this.getStorageKey(this.selectedYear))) return; // 이 연도 대장이 이미 있다
-        if (this.yearlessAlreadyMoved(oldData)) return;
-        localStorage.setItem(this.getStorageKey(this.selectedYear), JSON.stringify(oldData));
-        this.log('기존 데이터를 년도별 저장소로 마이그레이션:', oldData.length, '건');
+        if (!this.hasYearData()) {
+            const yearKey = this.getStorageKey(this.selectedYear);
+            if (localStorage.getItem(yearKey) !== null) return;
+            localStorage.setItem(yearKey, JSON.stringify(oldData));
+            this.log('기존 데이터를 년도별 저장소로 마이그레이션:', oldData.length, '건');
+        }
+        // 표식을 못 써도 초기화를 멈추지 않는다 — 다음 실행에 「내용 있는 대장」 갈래에서 표식만 남는다
+        try { localStorage.setItem(markKey, '1'); } catch (e) { this.log('옛 키 이전 표식 저장 실패:', e?.message); }
     }
 
-    /** 옛 자료의 접수가 하나라도 어느 연도 저장소에 들어 있으면 이미 옮겨진 것이다 (ID 없는 옛 접수는 번호·날짜·이름으로 맞춘다) */
-    yearlessAlreadyMoved(oldData) {
+    /** 내용이 있는 연도 대장({storageKey}_YYYY)이 하나라도 있는가 */
+    hasYearData() {
         const prefix = `${this.storageKey}_`;
-        const ids = new Set();
-        const prints = new Set();
-        const print = (r) => `${r?.receptionNumber}|${r?.date}|${r?.name}`;
         for (let i = 0; i < localStorage.length; i++) {
             const k = localStorage.key(i);
-            if (!k || !k.startsWith(prefix) || !/^\d{4}$/.test(k.slice(prefix.length))) continue;
-            for (const r of this.safeParseArray(k)) {
-                if (r?.id != null) ids.add(String(r.id));
-                prints.add(print(r));
-            }
+            if (k && k.startsWith(prefix) && /^\d{4}$/.test(k.slice(prefix.length)) && this.safeParseArray(k).length > 0) return true;
         }
-        return oldData.some(r => (r?.id != null && ids.has(String(r.id))) || prints.has(print(r)));
+        return false;
     }
 
     /**

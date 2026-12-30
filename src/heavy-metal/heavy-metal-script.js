@@ -1024,7 +1024,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
         if (dateInput && !dateInput.value) dateInput.value = today;
         if (samplingDateInput && !samplingDateInput.value) samplingDateInput.value = today;
 
-        // 년도 없는 옛 저장 키 → 년도별 저장소 (아직 옮겨지지 않았을 때만, Base)
+        // 년도 없는 옛 저장 키 → 년도별 저장소 (한 번만, Base)
         this.migrateYearlessData();
 
         // 빈 상태에서 폼으로 이동
