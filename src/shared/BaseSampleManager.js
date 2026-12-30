@@ -353,14 +353,14 @@ class BaseSampleManager {
 
     /**
      * 이 창이 마지막으로 읽거나 쓴 뒤 내용이 바뀐 기록 — 저장 뒤 클라우드에 올릴 것이다(그해 전체가 아니다, SAMPL-1-229).
-     * 바뀌었는데 updatedAt 을 올리지 않은 기록(분석결과 판정 옮기기 등)은 올린다 — 업로드가 실패해도 다음 병합이 「올릴 것」으로 알아본다.
+     * 바뀌었는데 updatedAt 을 새로 두지 않은 기록(분석결과 판정 옮기기 등)은 지금 시각으로 둔다 — 업로드가 실패해도 다음 병합이 「올릴 것」으로 알아본다.
      * 기준이 없으면(이 연도를 읽은 적 없음) 아직 올리지 않은 기록만 고른다.
      * @returns {Array}
      */
     markChangedRecords() {
         const b = this._bucketBase?.year === String(this.selectedYear) ? this._bucketBase : null;
         const pending = window.SyncUtils?.isPendingUpload || (() => true);
-        const ts = window.SyncUtils?.getTimestamp || (() => 0);
+        const ts = window.SyncUtils?.getTimestamp || (() => NaN);
         return this.sampleLogs.filter(l => {
             if (!l || typeof l !== 'object') return false;
             if (!b) return pending(l);
@@ -368,10 +368,12 @@ class BaseSampleManager {
             if (prev !== undefined && window.YearBucketMerge.same(l, JSON.stringify(l), prev)) return false;
             let prevAt;
             try { prevAt = prev === undefined ? undefined : JSON.parse(prev).updatedAt; } catch { prevAt = undefined; }
-            // 앞 판과 updatedAt 이 같으면 올린다 — 앞 판의 업로드 성공 표시(markUploaded)가 이 판에 붙지 않게.
-            // syncedAt(서버 시각)보다 뒤로 둔다 — PC 시계가 늦어도 올릴 것으로 남게
-            if (!pending(l) || (prev !== undefined && JSON.stringify(prevAt) === JSON.stringify(l.updatedAt))) {
-                l.updatedAt = new Date(Math.max(Date.now(), ts(l.syncedAt) + 1, ts(prevAt) + 1)).toISOString();
+            // 앞 판과 updatedAt 이 같으면 새로 둔다 — 앞 판의 업로드 성공 표시(markUploaded)가 이 판에 붙지 않게.
+            // 시계는 앞으로 밀지 않는다(미래 시각은 다른 PC 의 나중 수정을 이긴다) — 같은 밀리초만 피한다
+            if (!pending(l) || (prev !== undefined && ts(prevAt) === ts(l.updatedAt))) {
+                let t = Date.now();
+                while (t === ts(l.syncedAt) || t === ts(prevAt)) t += 1;
+                l.updatedAt = new Date(t).toISOString();
             }
             return true;
         });
@@ -613,10 +615,11 @@ class BaseSampleManager {
     /**
      * 올린 판에 syncedAt 을 붙인다(메모리와 그 연도 대장) — 다음 병합이 「올린 적 있다」로 보고, 클라우드에 없으면 다른 PC 가 지운 것으로 읽는다.
      * 그 사이 또 고친 기록(updatedAt 이 다르다)은 그대로 둔다 — 아직 올릴 것이다. 대장에는 표시만 더한다(다른 창의 저장분을 들이거나 덮지 않는다).
-     * 올릴 것이 더 없으면 실패 상태를 푼다 — 다른 기록의 성공이 실패한 기록의 재시도를 지우지 않게.
+     * 성공해도 온라인 복귀 재시도는 남긴다 — 다른 기록(다른 연도)의 성공이 실패한 기록의 재시도를 지우지 않게. 다음 실패는 다시 알린다.
      * @param {string} year @param {Array<{ id: any, updatedAt?: any }>} sent
      */
     markUploaded(year, sent) {
+        this._cloudSyncFailed = false;
         const y = String(year);
         const at = new Map(sent.map(s => [String(s.id), JSON.stringify(s.updatedAt ?? null)]));
         const now = new Date().toISOString();
@@ -632,6 +635,7 @@ class BaseSampleManager {
             const list = window.YearBucketMerge.parseStored(text);
             if (list && list.filter(stamp).length) {
                 const json = JSON.stringify(list);
+                if (localStorage.getItem(key) !== text) return; // 그 사이 다른 창이 썼다 — 덮지 않는다(표시는 다음 업로드·병합이 다시 붙인다)
                 localStorage.setItem(key, json);
                 const b = this._bucketBase;
                 if (b && b.year === y && b.text === text) b.text = json; // 표시만 더했다 — 「그 사이 대장이 바뀌었다」로 보지 않게
@@ -639,8 +643,6 @@ class BaseSampleManager {
         } catch (e) {
             (window.logger?.warn || console.warn)('업로드 표시 저장 실패', e);
         }
-        const pending = window.SyncUtils?.isPendingUpload;
-        if (y === String(this.selectedYear) && pending && !this.sampleLogs.some(l => pending(l))) this._clearCloudSyncFailure();
     }
 
     /**

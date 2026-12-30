@@ -1,5 +1,5 @@
 // SAMPL-1-229 독립 리뷰(codex) 지적 8건의 재현 — 업로드 표시(syncedAt)·시계·캐시 읽기·창 사이 병합·재시도
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect, beforeAll, vi } from 'vitest'
 import { useTwoPcCloud, rec, YEAR } from './helpers/two-pc-cloud.js'
 
 let SyncUtils
@@ -142,5 +142,101 @@ describe('리뷰 지적 — 재시도', () => {
         await t.on(A, () => { window.dispatchEvent(new Event('online')) })
         await t.on(A, () => {})
         expect(t.cloud.docs.get('1').farmName).toBe('실패한 수정')
+    })
+})
+
+describe('2라운드 리뷰 지적', () => {
+    const t = useTwoPcCloud()
+
+    it('Ⓐ 업로드 표시를 쓰기 직전 대장이 바뀌었으면 쓰지 않는다 — 다른 창의 새 접수를 지우지 않는다', async () => {
+        const A = t.makePC()
+        await t.open(A)
+        const key = `testSampleLogs_${YEAR}`
+        const real = A.storage.getItem
+        let armed = false
+        A.storage.getItem = (k) => {
+            const v = real(k)
+            // 업로드 표시를 붙이려 읽은 바로 뒤 다른 창이 새 접수 9 를 저장한다
+            if (k === key && armed) { armed = false; A.storage.setItem(key, JSON.stringify([...JSON.parse(v), rec('9')])) }
+            return v
+        }
+        await t.on(A, m => { m.sampleLogs.find(l => l.id === '1').testResult = '적합'; m.saveLogs(); armed = true })
+        A.storage.getItem = real
+        expect(JSON.parse(A.storage.getItem(key)).map(l => l.id)).toContain('9')
+    })
+
+    it('Ⓑ PC 시계가 빨랐다가 바로잡혀도, 그 뒤 수정이 미래 시각을 받아 다른 PC 의 나중 수정을 덮지 않는다', async () => {
+        const A = t.makePC(), B = t.makePC()
+        await t.open(A); await t.open(B)
+        t.cloud.state.skewMs = -600000                     // A 시계가 서버보다 10분 빠르다
+        await t.edit(A, '1', { farmName: 'A 첫 수정' })     // 올라감 — A 사본의 syncedAt 은 A 시계
+        t.cloud.state.skewMs = 0                           // 시계를 바로잡는다(A 시계 = 서버)
+        vi.setSystemTime(Date.now() - 600000 + 1000)
+        t.cloud.state.writesFail = true
+        await t.on(A, m => {                               // updatedAt 없이 고친다(분석결과 판정 옮기기처럼)
+            m.sampleLogs.find(l => l.id === '1').testResult = 'A 둘째'
+            return m.saveLogs()
+        })
+        t.cloud.state.writesFail = false
+        vi.setSystemTime(Date.now() + 60000)
+        await t.on(B, m => {
+            const l = m.sampleLogs.find(x => x.id === '1')
+            Object.assign(l, { farmName: 'B 나중', updatedAt: new Date().toISOString() })
+            return m.saveLogs()
+        })
+        vi.setSystemTime(Date.now() + 1000)
+        await t.on(A, m => { m._firebaseCache.clear(); return m.loadYearData(YEAR) })
+        expect(t.cloud.docs.get('1').farmName).toBe('B 나중')
+    })
+
+    it('Ⓒ 다른 창의 옛 업로드 표시(T0)가 새 표시(T1)를 되돌리지 않는다', async () => {
+        const A = t.makePC()
+        const A2 = t.sameWindow(A)
+        await t.open(A)
+        let release
+        t.cloud.state.gate = new Promise(r => { release = r })
+        globalThis.localStorage = A.storage
+        t.tick()
+        Object.assign(A.m.sampleLogs.find(l => l.id === '1'), { farmName: 'A 수정', updatedAt: new Date().toISOString() })
+        A.m.saveLogs()                                     // 업로드 응답 대기
+        t.cloud.state.offline = true
+        await t.open(A2)                                   // 둘째 창은 1 을 옛 syncedAt 으로 읽는다
+        t.cloud.state.offline = false
+        await t.on(A, () => { t.cloud.state.gate = null; release() })
+        await t.edit(A2, '2', { farmName: '둘째 창' })
+        const s1 = JSON.parse(A.storage.getItem(`testSampleLogs_${YEAR}`)).find(l => l.id === '1')
+        expect(SyncUtils.isPendingUpload(s1)).toBe(false)
+    })
+
+    it('Ⓓ 다른 연도의 업로드 성공이 이 연도의 실패 재시도를 지우지 않는다', async () => {
+        const A = t.makePC()
+        await t.open(A)
+        t.cloud.state.writesFail = true
+        await t.edit(A, '1', { farmName: '2026 실패' })
+        t.cloud.state.writesFail = false
+        await t.on(A, async m => { m.selectedYear = '2025'; await m.loadYearData('2025') })
+        await t.on(A, m => { m.sampleLogs.push(rec('x', { updatedAt: new Date().toISOString() })); return m.saveLogs() })
+        await t.on(A, async m => { m.selectedYear = YEAR; await m.loadYearData(YEAR) })
+        // 2026 으로 돌아와 다시 읽으면 올라간다 — 재시도 리스너도 남아 있어야 한다
+        expect(t.cloud.docs.get('1').farmName).toBe('2026 실패')
+    })
+
+    it('Ⓓ-b 다른 기록의 성공 뒤에도 온라인 복귀 재시도 리스너가 남는다', async () => {
+        const A = t.makePC()
+        await t.open(A)
+        t.cloud.state.writesFail = true
+        await t.edit(A, '1', { farmName: '실패' })
+        t.cloud.state.writesFail = false
+        await t.on(A, async m => { m.selectedYear = '2025'; await m.loadYearData('2025') })
+        await t.on(A, m => { m.sampleLogs.push(rec('x', { updatedAt: new Date().toISOString() })); return m.saveLogs() })
+        expect(A.m._retryCloudSyncHandler).toBeTruthy()
+    })
+
+    it('Ⓔ 같은 밀리초 안의 서버 시각 차이(나노초)도 나중 쪽이 이긴다', () => {
+        const r = SyncUtils.mergeCloudData(
+            [{ id: '1', farmName: '옛', updatedAt: new Date(100100).toISOString(), syncedAt: { seconds: 99, nanoseconds: 0 } }],
+            [{ id: '1', farmName: '새', updatedAt: { seconds: 100, nanoseconds: 100900000 }, syncedAt: { seconds: 100, nanoseconds: 100900000 } }])
+        expect(r.data[0].farmName).toBe('새')
+        expect(r.toUpload).toEqual([])
     })
 })

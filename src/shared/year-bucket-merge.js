@@ -165,8 +165,9 @@
             const ps = raw(s);
             const otherChanged = !same(s, ps, sb) && !same(s, ps, mb);
             if (!otherChanged || same(m, pm, ps)) {
-                // 다른 창이 클라우드 업로드 표시(syncedAt)만 붙였다 — 같은 판이면 이어받는다. 지우면 다른 PC 가 지운 기록을 다시 올린다 (SAMPL-1-229)
-                if (!m.syncedAt && s.syncedAt && raw(m.updatedAt) === raw(s.updatedAt)) m.syncedAt = s.syncedAt;
+                // 다른 창이 이 판의 업로드 표시(syncedAt = updatedAt)를 붙였다 — 이어받는다. 옛 표시로 되돌리면 올린 판을 다시 올리거나
+                // 다른 PC 가 지운 기록을 되살린다 (SAMPL-1-229)
+                if (raw(m.updatedAt) === raw(s.updatedAt) && raw(s.syncedAt) === raw(s.updatedAt)) m.syncedAt = s.syncedAt;
                 out.logs.push(m);
                 continue;
             }

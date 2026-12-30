@@ -16,7 +16,7 @@
 function getTimestamp(updatedAt) {
     if (!updatedAt) return 0;
     // Firestore Timestamp 객체 — 소수 초(nanoseconds)를 버리면 같은 초 안의 나중 기록을 옛 것으로 본다
-    if (updatedAt.seconds) return updatedAt.seconds * 1000 + Math.floor((updatedAt.nanoseconds || 0) / 1e6);
+    if (updatedAt.seconds) return updatedAt.seconds * 1000 + (updatedAt.nanoseconds || 0) / 1e6;
     // ISO 문자열
     if (typeof updatedAt === 'string') return new Date(updatedAt).getTime();
     // 숫자
@@ -129,18 +129,18 @@ function smartMerge(localData, cloudData, options = {}) {
             // 양쪽에 있는 데이터 - updatedAt 비교
             const cloudTime = getTimestamp(cloudItem.updatedAt);
             const localTime = getTimestamp(localItem.updatedAt);
-            // 이 PC 가 받은(올린) 판 뒤로 클라우드 사본이 그대로다 — 이 PC 의 미업로드 수정이 이긴다(PC 시계가 늦어도) (SAMPL-1-229)
+            // 이 PC 가 받은 판 그대로가 클라우드에 있다(그 뒤 아무도 안 올렸다) — 이 PC 의 미업로드 수정이 이긴다(PC 시계가 늦어도) (SAMPL-1-229)
             const cloudUnchanged = isPendingUpload(localItem) && !!localItem.syncedAt
-                && cloudTime <= getTimestamp(localItem.syncedAt);
+                && cloudTime === getTimestamp(localItem.syncedAt);
 
             if (!cloudUnchanged && cloudTime > localTime) {
                 // 클라우드가 더 최신
                 merged.push(cloudItem);
                 updated++;
                 hasChanges = true;
-            } else if (!localItem.syncedAt && sameContent(localItem, cloudItem)) {
-                // 올렸는지 모르는 이 PC 사본이 클라우드와 같다 — 클라우드 사본(syncedAt 있음)을 쓴다.
-                // 이 PC 사본을 두면 「올릴 것」으로 남아, 다른 PC 가 지운 뒤 다시 올린다 (SAMPL-1-229)
+            } else if (isPendingUpload(localItem) && sameContent(localItem, cloudItem)) {
+                // 올릴 것으로 보이는 이 PC 사본이 클라우드와 내용이 같다(예전 판이 올렸지만 표시가 없다) — 클라우드 사본을 쓴다.
+                // 이 PC 사본을 두면 같은 내용을 또 올리거나, 다른 PC 가 지운 뒤 다시 올린다 (SAMPL-1-229)
                 merged.push(cloudItem);
             } else {
                 // 로컬이 더 최신이거나 동일
@@ -231,15 +231,16 @@ function findReceptionConflicts(records) {
 }
 
 /**
- * 이 PC 에서 바뀌고 아직 클라우드에 올라가지 않은 기록인가 — 올린 적이 없거나(syncedAt 없음) 올린 뒤 고쳤다.
- * 클라우드 사본은 updatedAt 과 syncedAt 을 같은 서버 시각으로 받으므로 올릴 것이 아니다.
+ * 이 PC 에서 바뀌고 아직 클라우드에 올라가지 않은 기록인가 — 올린 적이 없거나(syncedAt 없음) 올린 판과 updatedAt 이 다르다.
+ * 클라우드 사본은 updatedAt 과 syncedAt 을 같은 서버 시각으로, 올린 판은 syncedAt 을 그 updatedAt 으로 받는다(markUploaded).
+ * 앞뒤가 아니라 같은지를 본다 — PC 시계와 서버 시계가 어긋나도 판정이 바뀌지 않게.
  * @param {any} item
  * @returns {boolean}
  */
 function isPendingUpload(item) {
     if (!item) return false;
     if (!item.syncedAt) return true;
-    return getTimestamp(item.updatedAt) > getTimestamp(item.syncedAt);
+    return item.updatedAt != null && getTimestamp(item.updatedAt) !== getTimestamp(item.syncedAt);
 }
 
 /**
