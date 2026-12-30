@@ -53,6 +53,7 @@ describe('퇴비 엑셀 가져오기 면적', () => {
     it('면적 칸을 읽는다 (쉼표·평)', () => {
         expect(build({ farmArea: '2,000' })).toMatchObject({ farmArea: '2000', farmAreaUnit: 'm2' })
         expect(build({ farmArea: '600평' })).toMatchObject({ farmArea: '600', farmAreaUnit: 'pyeong' })
+        expect(build({ farmArea: '1499.5' }).farmArea).toBe('1499')
         expect(cfg.autoMapRules['농장면적']).toBe('farmArea')
         expect(cfg.templateConfig.headers).toContain('농장면적')
     })

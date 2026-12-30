@@ -2454,7 +2454,8 @@ class CompostSampleManager extends window.BaseSampleManager {
                 const farmAddress = getVal('farmAddress') || '';
                 // 면적이 0이면 1,500㎡ 기준이 낮게 잡힌다 (SAMPL-1-230). 「평」이 붙으면 평으로 둔다
                 const areaRaw = String(getVal('farmArea') ?? '');
-                const farmArea = String(parseFloat(areaRaw.replace(/,/g, '')) || '');
+                // 정수로 — 수정 화면 입력칸이 소수점을 버려 1499.5가 14995로 저장된다. 내림이라 1,500㎡ 경계는 그대로다
+                const farmArea = String(Math.floor(parseFloat(areaRaw.replace(/,/g, ''))) || '');
                 const sampleType = getVal('sampleType') || '가축분퇴비';
                 const animalType = getVal('animalType') || '';
                 const rawMaterials = getVal('rawMaterials') || '';
