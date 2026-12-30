@@ -1114,12 +1114,13 @@ class BaseSampleManager {
         if (localStorage.getItem(`${this.moduleKey}AutoSaveEnabled`) !== 'true') return null;
         for (let attempt = 0; attempt < 3; attempt++) {
             const year = String(this.selectedYear);
-            // 메모리 목록이 아직 이 연도의 것이 아니다(연도를 바꾸고 읽는 중) — 읽기를 마치면 다시 저장된다
-            if (this._bucketBase?.year !== year) return null;
+            // 메모리 목록이 이 연도의 것인가 — 연도를 바꾸고(되돌아온 경우도) 아직 읽는 중이면 아니다. 읽기를 마치면 다시 저장된다
+            const ours = () => String(this.selectedYear) === year && this._bucketBase?.year === year;
+            if (!ours()) return null;
             if (window.isElectron && this.FileAPI) {
                 // 폴더를 고른 흐름은 초기화 때의 연도로 경로를 잡는다 — 보고 있는 연도의 파일로 맞춘다
                 const yearPath = await window.electronAPI.getAutoSavePath(this.FileAPI.sampleType, year);
-                if (String(this.selectedYear) !== year) continue;
+                if (!ours()) continue;
                 this.FileAPI.autoSavePath = yearPath;
             }
             if (!(await this.canWriteAutoSave())) return null;
@@ -1155,7 +1156,8 @@ class BaseSampleManager {
     async _checkAutoSaveFile(filePath, unsavedEmpty) {
         // 응답을 기다리는 사이 연도·경로가 바뀌면 이 확인은 버린다 — 바뀐 쪽은 다음 저장이 따로 확인한다
         const year = String(this.selectedYear);
-        const moved = () => String(this.selectedYear) !== year || this.FileAPI?.autoSavePath !== filePath;
+        const bucketYear = this._bucketBase?.year;
+        const moved = () => String(this.selectedYear) !== year || this.FileAPI?.autoSavePath !== filePath || this._bucketBase?.year !== bucketYear;
         const res = await window.electronAPI.readFile(filePath).catch(() => null);
         if (moved()) return false;
         let records = [];

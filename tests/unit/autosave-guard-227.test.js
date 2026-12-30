@@ -301,6 +301,43 @@ describe('자동 저장 — 확인 응답이 늦을 때', () => {
         expect(files[P26]).toEqual([{ id: 'a', receptionNumber: '1' }])
     })
 
+    it('경로를 묻는 사이 2027 로 갔다가 2026 으로 돌아왔는데 2026 을 아직 다 읽지 못했으면(메모리는 2027 목록) 2026 파일에 쓰지 않는다', async () => {
+        const files = { [P26]: [{ id: 'a', receptionNumber: '1' }] }
+        const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+        const { m, gates } = harness('2026', files)
+        localStorage.setItem(m.getStorageKey('2026'), JSON.stringify([{ id: 'a', receptionNumber: '1' }]))
+        localStorage.setItem(m.getStorageKey('2027'), JSON.stringify([{ id: 'c', receptionNumber: '1' }]))
+        m.sampleLogs = m.safeParseArray(m.getStorageKey('2026'))
+        gates.path = deferred()
+        const saving = m.performAutoSave()
+        await vi.waitFor(() => expect(window.electronAPI.getAutoSavePath).toHaveBeenCalledWith('test', '2026'))
+        switchYear(m, '2027')
+        m.selectedYear = '2026' // 다시 2026 — loadYearData 가 아직 읽는 중이라 목록·기준·경로는 2027 그대로
+        gates.path.resolve()
+        await saving
+        expect(confirm).not.toHaveBeenCalled() // 2026 파일을 2027 목록과 견주어 묻지 않는다
+        expect(files).toEqual({ [P26]: [{ id: 'a', receptionNumber: '1' }] })
+    })
+
+    it('2026 파일을 확인하는 사이 2027 로 갔다가 2026 으로 돌아왔는데 아직 다 읽지 못했으면 쓰지 않는다', async () => {
+        const files = { [P26]: [{ id: 'a', receptionNumber: '1' }] }
+        const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+        const { m, gates } = harness('2026', files)
+        localStorage.setItem(m.getStorageKey('2026'), JSON.stringify([{ id: 'a', receptionNumber: '1' }]))
+        localStorage.setItem(m.getStorageKey('2027'), JSON.stringify([{ id: 'c', receptionNumber: '1' }]))
+        m.sampleLogs = m.safeParseArray(m.getStorageKey('2026'))
+        gates[P26] = deferred()
+        const saving = m.performAutoSave()
+        await vi.waitFor(() => expect(window.electronAPI.readFile).toHaveBeenCalledWith(P26))
+        switchYear(m, '2027')
+        m.selectedYear = '2026'
+        m.FileAPI.autoSavePath = P26 // 경로까지 먼저 돌아왔다 — 목록·기준은 아직 2027
+        gates[P26].resolve()
+        await saving
+        expect(confirm).not.toHaveBeenCalled() // 2026 파일을 2027 목록과 견주어 묻지 않는다
+        expect(files).toEqual({ [P26]: [{ id: 'a', receptionNumber: '1' }] })
+    })
+
     it('새해 첫 실행(빈 올해 대장)은 올해 파일을 만들지 않고, 2026↔2027 을 오가며 늦은 응답이 와도 각 해의 파일에 그 해 목록만 쓴다', async () => {
         const files = { [P26]: [{ id: 'a', receptionNumber: '1' }] }
         const { m, gates } = harness('2027', files) // 2027-01-01 첫 실행 — 올해 대장 키가 없다
