@@ -209,6 +209,16 @@ describe('목록 수정 — 값이 그대로면 아무것도 안 함·바뀐 필
         await flush()
         expect(saves[0].data).toMatchObject({ moisture: '60', maturity: '부숙완료', salinity: '1', judgment: 'pass' })
     })
+    it('존재 확인 조회가 실패하면 결과 전체를 올리지 않는다 (확인된 문서 없음만 전체)', async () => {
+        const x = setup({ ...cattle(), testResult: 'pass' }, { ...manualFail(), judgment: 'pass' })
+        let opts
+        W.firestoreDb.get = async (t, y, id, o) => { opts = o; if (o?.strict) throw new Error('unavailable'); return null }
+        x.updateMoisture('L1', '60')
+        await flush()
+        expect(opts).toEqual({ strict: true })
+        expect(saves).toEqual([])
+        expect(stored().moisture).toBe('60')   // 이 PC에는 저장된다
+    })
     it('목록 판정 버튼은 저장된 결과의 판정도 바꾸고 자동 판정으로 덮지 않는다', async () => {
         const log = { ...cattle(), testResult: 'pass' }
         const x = setup(log, { ...manualFail(), judgment: 'pass' })

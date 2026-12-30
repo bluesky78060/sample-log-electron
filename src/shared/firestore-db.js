@@ -133,16 +133,21 @@ async function saveDocument(sampleType, year, docId, data) {
  * @param {string} sampleType - 시료 타입
  * @param {number} year - 연도
  * @param {string} docId - 문서 ID
+ * @param {{strict?: boolean}} [options] strict: 조회 실패를 null 대신 던진다 — null 은 확인된 「문서 없음」만 (SAMPL-1-230)
  * @returns {Promise<Object|null>} 문서 데이터 또는 null
  */
-async function getDocument(sampleType, year, docId) {
+async function getDocument(sampleType, year, docId, options = {}) {
     if (!window.firebaseConfig?.isEnabled()) {
+        if (options.strict) throw new Error('Firestore 비활성');
         return null;
     }
 
     try {
         const db = window.firebaseConfig.getDb();
-        if (!db) return null;
+        if (!db) {
+            if (options.strict) throw new Error('Firestore 연결 없음');
+            return null;
+        }
 
         const collectionName = getCollectionName(sampleType, year);
         const docSnap = await db.collection(collectionName).doc(docId).get();
@@ -153,6 +158,7 @@ async function getDocument(sampleType, year, docId) {
         return null;
     } catch (error) {
         (window.logger?.error || console.error)('Firestore 조회 실패:', error);
+        if (options.strict) throw error;
         return null;
     }
 }

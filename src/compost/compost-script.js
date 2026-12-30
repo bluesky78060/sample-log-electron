@@ -2982,7 +2982,8 @@ class CompostSampleManager extends window.BaseSampleManager {
 
     /**
      * 결과 한 건의 바뀐 필드만 올린다 — 이 PC의 옛 값이 다른 PC가 고친 필드를 덮지 않게.
-     * 클라우드에 그 문서가 없으면 반쪽 문서가 생기지 않게 결과 전체를 올린다.
+     * 클라우드에 그 문서가 없다고 확인될 때만 반쪽 문서 대신 결과 전체를 올린다.
+     * 확인이 실패하면 올리지 않는다 — 전체를 올리면 다른 PC가 고친 필드를 옛 값으로 덮는다.
      * 충돌 해결은 하지 않는다(동기화는 SAMPL-1-229).
      */
     async syncCompostResultFields(id, fields, full) {
@@ -2990,7 +2991,7 @@ class CompostSampleManager extends window.BaseSampleManager {
         try {
             const year = parseInt(this.selectedYear, 10);
             const docId = String(id);
-            const exists = await window.firestoreDb.get('compostTestResults', year, docId);
+            const exists = await window.firestoreDb.get('compostTestResults', year, docId, { strict: true }); // 실패면 던져 아래 catch로
             await window.firestoreDb.save('compostTestResults', year, docId, { ...(exists ? fields : full), id: docId, _resultKey: docId });
         } catch (e) {
             (window.logger?.error || console.error)('퇴·액비 Firestore 동기화 실패:', e);
