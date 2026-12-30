@@ -7,12 +7,16 @@ export const rec = (id, extra = {}) => ({ id, receptionNumber: id, farmName: `�
 const flush = () => new Promise(r => setTimeout(r, 0))
 const copy = (v) => JSON.parse(JSON.stringify(v))
 
-/** 서버 시각을 붙여 문서를 쓴다. offline 이면 쓰기는 false, 읽기는 오류. cacheOnly(docs) 를 두면 그 결과를 캐시 읽기로 돌려준다 */
+/**
+ * 서버 시각(skewMs 만큼 PC 시계와 어긋남)을 붙여 문서를 쓴다. offline 이면 쓰기는 false, 읽기는 오류.
+ * writesFail 이면 쓰기만 false. gate(Promise)를 두면 쓰기가 그것을 기다린다. cacheOnly(docs) 를 두면 그 결과를 캐시 읽기로 돌려준다
+ */
 function fakeCloud() {
     const docs = new Map()
-    const state = { offline: false, cacheOnly: null, uploads: [] }
+    const state = { offline: false, writesFail: false, gate: null, skewMs: 0, cacheOnly: null, uploads: [] }
     const put = (d) => {
-        const t = { seconds: Math.floor(Date.now() / 1000), nanoseconds: 0 }
+        const ms = Date.now() + state.skewMs
+        const t = { seconds: Math.floor(ms / 1000), nanoseconds: (ms % 1000) * 1e6 }
         docs.set(String(d.id), copy({ ...d, id: String(d.id), updatedAt: t, syncedAt: t }))
     }
     const db = {
@@ -23,13 +27,15 @@ function fakeCloud() {
             return { documents: copy([...docs.values()]), fromCache: false }
         },
         async batchSave(_t, _y, list) {
-            if (state.offline) return false
+            if (state.gate) await state.gate
+            if (state.offline || state.writesFail) return false
             state.uploads.push(list.map(d => String(d.id)))
             list.forEach(put)
             return true
         },
         async save(_t, _y, _id, d) {
-            if (state.offline) return false
+            if (state.gate) await state.gate
+            if (state.offline || state.writesFail) return false
             state.uploads.push([String(d.id)])
             put(d)
             return true
@@ -94,6 +100,8 @@ export function useTwoPcCloud() {
             globalThis.localStorage = savedStorage
         }
     }
+    /** 같은 PC 의 창 하나 더(저장소를 함께 쓴다) */
+    t.sameWindow = (pc) => ({ storage: pc.storage, m: null })
     t.open = (pc, Manager = window.BaseSampleManager) => t.on(pc, async () => {
         const m = new Manager({ moduleKey: 'test', moduleName: '테스트', storageKey: 'testSampleLogs', autoSaveFile: 'x.json' })
         m.selectedYear = YEAR

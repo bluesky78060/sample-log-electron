@@ -15,8 +15,8 @@
  */
 function getTimestamp(updatedAt) {
     if (!updatedAt) return 0;
-    // Firestore Timestamp 객체
-    if (updatedAt.seconds) return updatedAt.seconds * 1000;
+    // Firestore Timestamp 객체 — 소수 초(nanoseconds)를 버리면 같은 초 안의 나중 기록을 옛 것으로 본다
+    if (updatedAt.seconds) return updatedAt.seconds * 1000 + Math.floor((updatedAt.nanoseconds || 0) / 1e6);
     // ISO 문자열
     if (typeof updatedAt === 'string') return new Date(updatedAt).getTime();
     // 숫자
@@ -129,8 +129,11 @@ function smartMerge(localData, cloudData, options = {}) {
             // 양쪽에 있는 데이터 - updatedAt 비교
             const cloudTime = getTimestamp(cloudItem.updatedAt);
             const localTime = getTimestamp(localItem.updatedAt);
+            // 이 PC 가 받은(올린) 판 뒤로 클라우드 사본이 그대로다 — 이 PC 의 미업로드 수정이 이긴다(PC 시계가 늦어도) (SAMPL-1-229)
+            const cloudUnchanged = isPendingUpload(localItem) && !!localItem.syncedAt
+                && cloudTime <= getTimestamp(localItem.syncedAt);
 
-            if (cloudTime > localTime) {
+            if (!cloudUnchanged && cloudTime > localTime) {
                 // 클라우드가 더 최신
                 merged.push(cloudItem);
                 updated++;

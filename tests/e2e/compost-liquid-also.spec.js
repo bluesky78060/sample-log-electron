@@ -428,7 +428,8 @@ test.describe('액비도 함께 접수 (SAMPL-1-216)', () => {
         expect(await page.evaluate(() => window.compostManager.sampleLogs.length)).toBe(0);
     });
 
-    test('클라우드 배치 경계(450건)에서 퇴비와 액비가 갈라지지 않는다 — 기존 449건', async ({ page }) => {
+    // 배치 경계(450건)에서 짝이 갈라지지 않는 것은 batch-chunks.test.js 가 본다 — 저장은 이제 바뀐 기록만 올린다 (SAMPL-1-229)
+    test('기존 449건이 있어도 새 퇴비·액비 2건만 한 배치로 올라간다', async ({ page }) => {
         const seed = Array.from({ length: 449 }, (_, i) => seedLog(i + 1));
         await open(page, { seed });
         await fillFarm(page);
@@ -451,7 +452,7 @@ test.describe('액비도 함께 접수 (SAMPL-1-216)', () => {
         });
         await page.click('#navSubmitBtn');
         await expect(page.locator('#registrationResultModal')).toBeVisible();
-        await page.waitForFunction(() => /** @type {any} */ (window).__batches.flat().length === 451);
+        await page.waitForFunction(() => /** @type {any} */ (window).__batches.flat().length === 2);
         const result = await page.evaluate(() => {
             const w = /** @type {any} */ (window);
             const logs = w.compostManager.sampleLogs;
@@ -460,7 +461,7 @@ test.describe('액비도 함께 접수 (SAMPL-1-216)', () => {
         });
         expect(result.pair).toHaveLength(2);
         expect(result.together).toBe(true);
-        expect(Math.max(...result.batches)).toBeLessThanOrEqual(450);
+        expect(result.batches).toEqual([2]);
     });
 
     test('후보 선택을 기다리는 동안 N+1 을 다른 접수가 가져가면 쓰기 직전에 막는다', async ({ page }) => {

@@ -164,7 +164,12 @@
             }
             const ps = raw(s);
             const otherChanged = !same(s, ps, sb) && !same(s, ps, mb);
-            if (!otherChanged || same(m, pm, ps)) { out.logs.push(m); continue; }
+            if (!otherChanged || same(m, pm, ps)) {
+                // 다른 창이 클라우드 업로드 표시(syncedAt)만 붙였다 — 같은 판이면 이어받는다. 지우면 다른 PC 가 지운 기록을 다시 올린다 (SAMPL-1-229)
+                if (!m.syncedAt && s.syncedAt && raw(m.updatedAt) === raw(s.updatedAt)) m.syncedAt = s.syncedAt;
+                out.logs.push(m);
+                continue;
+            }
             if (!mineChanged) { out.updatedByOther.push(s); out.logs.push(s); continue; }
             out.conflicts.push({ id, kind: 'both-changed', mine: m, stored: s });
             out.logs.push(m);
