@@ -489,12 +489,13 @@ async function loadFromAutoSaveFile(FileAPI, log = console.log) {
  * @param {Object} options.FileAPI - 파일 API 인스턴스
  * @param {string} options.moduleKey - 모듈 키
  * @param {Array} options.data - 저장할 데이터
+ * @param {string} [options.path] - 쓸 경로(기본: FileAPI.autoSavePath)
  * @param {Object} [options.webFileHandle] - Web File System API 파일 핸들
  * @param {Function} [options.log] - 로그 함수
  * @returns {Promise<boolean>} 성공 여부
  */
 async function performAutoSave(options) {
-    const { FileAPI, moduleKey, data, webFileHandle, log = console.log } = options;
+    const { FileAPI, moduleKey, data, path = FileAPI?.autoSavePath, webFileHandle, log = console.log } = options;
     const enabledKey = `${moduleKey}AutoSaveEnabled`;
 
     if (localStorage.getItem(enabledKey) !== 'true') return false;
@@ -511,11 +512,11 @@ async function performAutoSave(options) {
 
         if (window.isElectron) {
             // Electron 환경
-            if (!FileAPI.autoSavePath) {
+            if (!path) {
                 updateAutoSaveStatus('error');
                 return false;
             }
-            const success = await FileAPI.autoSave(saveData);
+            const success = await FileAPI.autoSave(saveData, path);
             if (success) {
                 log('💾 자동 저장 완료');
                 updateAutoSaveStatus('active');
@@ -594,7 +595,8 @@ function setupAutoSaveToggle(options) {
                 localStorage.setItem(enabledKey, 'true');
                 updateAutoSaveStatus('active');
                 if (autoSaveCallback) await autoSaveCallback();
-                if (showToast) showToast('자동 저장이 활성화되었습니다.', 'success');
+                // 기존 파일을 지키려고 저장 쪽이 자동 저장을 껐으면 켜졌다고 알리지 않는다 (SAMPL-1-227)
+                if (showToast && autoSaveToggle.checked) showToast('자동 저장이 활성화되었습니다.', 'success');
             } else {
                 // Web: 파일 선택 다이얼로그
                 if (!('showSaveFilePicker' in window)) {

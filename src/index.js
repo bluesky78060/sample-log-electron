@@ -85,7 +85,11 @@ autoUpdater.setFeedURL({
 });
 
 // Windows 설치/제거 시 바로가기 생성/삭제 처리
-if (require('electron-squirrel-startup')) {
+const isSquirrelEvent = require('electron-squirrel-startup');
+// 두 번째 실행은 첫 창을 앞으로 가져오고 끝난다 — 두 창이 같은 localStorage 를 서로 덮어 입력이 사라졌다 (SAMPL-1-227).
+// 잠금은 userData 폴더 단위다. 설치 이벤트로 뜬 프로세스는 잠그지 않는다(곧 끝나며, 그사이 사용자의 실행을 막지 않게)
+const isPrimaryInstance = !isSquirrelEvent && app.requestSingleInstanceLock();
+if (!isPrimaryInstance) {
   app.quit();
 }
 
@@ -432,6 +436,7 @@ const createWindow = () => {
 
 // Electron 초기화 완료 후 브라우저 창 생성 준비
 app.whenReady().then(() => {
+  if (!isPrimaryInstance) return; // 끝나는 중인 프로세스는 창을 만들지 않는다
   // CSP (Content-Security-Policy) 및 보안 헤더 설정
   // file:// 프로토콜에만 적용 (외부 URL은 가로채지 않음)
   session.defaultSession.webRequest.onHeadersReceived(
@@ -493,6 +498,14 @@ app.whenReady().then(() => {
     }
   });
 });
+
+// 첫 실행이 아직 준비 전이어도 버리지 않는다 — 위 whenReady 가 먼저 등록돼 창을 만든 뒤에 돈다
+app.on('second-instance', () => app.whenReady().then(() => {
+  if (!mainWindow || mainWindow.isDestroyed()) { createWindow(); return; }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}));
 
 // ========================================
 // 자동 업데이트 이벤트 핸들러
@@ -828,6 +841,8 @@ ipcMain.handle('read-file', async (event, filePath) => {
         const content = await fs.promises.readFile(validation.resolvedPath, 'utf8');
         return { success: true, content };
     } catch (error) {
+        // 없는 파일과 못 읽은 파일을 가른다 — 못 읽은 자동저장 파일은 덮지 않는다 (SAMPL-1-227)
+        if (error.code === 'ENOENT') return { success: false, notFound: true, error: '파일이 없습니다.' };
         console.error('[read-file] 오류:', error.message);
         return { success: false, error: '파일 읽기 중 오류가 발생했습니다.' };
     }

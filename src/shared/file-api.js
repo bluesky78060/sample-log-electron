@@ -140,11 +140,12 @@ function createFileAPI(sampleType) {
         /**
          * 자동 저장
          * @param {string} content - 저장할 내용
+         * @param {string} [path] - 확인을 마친 경로(SAMPL-1-227) — 그사이 연도가 바뀌어도 그 경로에 쓴다
          * @returns {Promise<boolean>} 성공 여부
          */
-        async autoSave(content) {
-            if (isElectron && this.autoSavePath && window.electronAPI) {
-                const result = await window.electronAPI.writeFile(this.autoSavePath, content);
+        async autoSave(content, path = this.autoSavePath) {
+            if (isElectron && path && window.electronAPI) {
+                const result = await window.electronAPI.writeFile(path, content);
                 return result.success;
             }
             return false;
