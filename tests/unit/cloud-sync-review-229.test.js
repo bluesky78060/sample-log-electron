@@ -523,3 +523,37 @@ describe('6라운드', () => {
         expect(t.field(A, '1', 'farmName')).toBe('농가1')
     })
 })
+
+describe('PR #88 리뷰', () => {
+    const t = useTwoPcCloud()
+
+    it('① 캐시 읽기의 같은 내용 사본으로 미업로드 수정의 시각·올릴 것 표시를 지우지 않는다 — 다음 서버 읽기에서 B 의 앞선 수정에 지지 않는다', async () => {
+        const A = t.makePC(), B = t.makePC()
+        t.cloud.put(rec('1', { isComplete: false }))                           // 앱으로 만든 접수처럼 isComplete 가 있다
+        await t.open(A); await t.open(B)
+        const stale = JSON.parse(JSON.stringify([...t.cloud.docs.values()]))   // A 가 읽은 X(t0)
+        await t.edit(B, '1', { farmName: 'Y' })                                 // t1
+        t.cloud.state.writesFail = true
+        await t.edit(A, '1', { farmName: 'Z' })
+        await t.edit(A, '1', { farmName: '농가1' })                             // t2 — X 로 되돌림, 업로드 실패
+        t.cloud.state.writesFail = false
+        t.cloud.state.cacheOnly = () => stale
+        await t.reload(A)
+        expect(SyncUtils.isPendingUpload(A.m.sampleLogs.find(l => l.id === '1'))).toBe(true)
+        t.cloud.state.cacheOnly = null
+        await t.reload(A)
+        expect(t.field(A, '1', 'farmName')).toBe('농가1')
+        expect(t.cloud.docs.get('1').farmName).toBe('농가1')
+    })
+
+    it('② 빈 클라우드에서 표시 없는 옛 기록(v1.21.1 이 올린 것)을 읽기만으로 올리지 않는다 — 다른 PC 가 지운 접수가 되살아나지 않는다', async () => {
+        const A = t.makePC()
+        A.storage.setItem(`testSampleLogs_${YEAR}`, JSON.stringify([rec('5', { updatedAt: new Date(Date.now() - 86400000).toISOString() })]))
+        t.cloud.docs.clear()                                                    // B 가 그해 마지막 접수까지 지웠다
+        await t.open(A)
+        expect(t.cloud.state.uploads).toEqual([])
+        expect(t.cloud.docs.size).toBe(0)
+        expect(t.localIds(A)).toEqual(['5'])                                    // main 처럼 지우지도 않는다
+    })
+})
+

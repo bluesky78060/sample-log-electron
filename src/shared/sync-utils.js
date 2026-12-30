@@ -138,10 +138,11 @@ function smartMerge(localData, cloudData, options = {}) {
                 merged.push(cloudItem);
                 updated++;
                 hasChanges = true;
-            } else if (isPendingUpload(localItem) && cloudItem.syncedAt && sameContent(localItem, cloudItem)) {
+            } else if (allowDeletions && isPendingUpload(localItem) && cloudItem.syncedAt && sameContent(localItem, cloudItem)) {
                 // 올릴 것으로 보이는 이 PC 사본이 클라우드와 내용이 같다(예전 판이 올렸지만 표시가 없다) — 클라우드 사본을 쓴다.
                 // 이 PC 사본을 두면 같은 내용을 또 올리거나, 다른 PC 가 지운 뒤 다시 올린다 (SAMPL-1-229)
                 // 서버 시각이 없는 사본(SDK 캐시의 대기 중 쓰기)은 올라간 것이 아니다 — 그것으로 바꾸면 이 PC 수정의 시각을 잃는다
+                // 믿을 수 있는 읽기에서만 — 캐시는 지금 클라우드가 아니다(그 뒤 다른 PC 가 고쳤으면 이 PC 의 나중 수정이 그것에 진다)
                 merged.push(cloudItem);
             } else {
                 // 로컬이 더 최신이거나 동일

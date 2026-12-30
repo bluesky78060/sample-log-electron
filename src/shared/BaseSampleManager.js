@@ -809,12 +809,10 @@ class BaseSampleManager {
                         this.log(` Firebase에 데이터 없음, localStorage 확인`);
                         // Firebase에 데이터가 없으면 localStorage 확인
                         this.sampleLogs = this.safeParseArray(yearStorageKey);
-                        // 정말 빈 클라우드면(읽기 실패·캐시 아님) 아직 올린 적 없는 기록을 올린다 — 올린 적 있는 기록은 다른 PC 가 지운 것이다.
-                        // ID 없는 옛 접수는 저장이 ID 를 붙인 뒤에 올라간다(여기서 올리면 클라우드가 다른 ID 를 붙인다)
-                        if (!cacheValid && !readError && !fromCache) {
-                            this.uploadAfterLoad(year, this.sampleLogs.filter(l => l && !l.syncedAt && window.YearBucketMerge.idKey(l.id)));
-                        } else if (!cacheValid && this.sampleLogs.some(l => window.SyncUtils?.isPendingUpload?.(l))) {
-                            this._handleCloudSyncFailure(); // 읽지 못해 못 올렸다 — 위와 같다
+                        // 빈 클라우드에서는 읽기만으로 올리지 않는다 — 표시(syncedAt) 없는 기록은 v1.21.1 이 올렸다가 다른 PC 가 지운 것일 수 있다.
+                        // 읽지 못했으면(오류·캐시) 다시 읽게 건다 — 클라우드에 무엇이 있으면 그 병합이 올릴 것을 올린다
+                        if (!cacheValid && (readError || fromCache) && this.sampleLogs.some(l => window.SyncUtils?.isPendingUpload?.(l))) {
+                            this._handleCloudSyncFailure();
                         }
                     }
                 } catch (error) {
