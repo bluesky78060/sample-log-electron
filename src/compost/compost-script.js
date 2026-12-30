@@ -1417,41 +1417,54 @@ class CompostSampleManager extends window.BaseSampleManager {
     // ========================================
 
     updateMaturity(id, value) {
+        this.updateResultField(id, 'maturity', value, 'updateMaturity');
+    }
+
+    updateMoisture(id, value) {
+        this.updateResultField(id, 'moisture', value, 'updateMoisture');
+    }
+
+    /**
+     * 목록 칸(부숙도·함수율) 수정 — 저장된 분석결과도 같은 값으로 쓴다 (SAMPL-1-230).
+     * 결과 창·검정결과 내보내기는 결과 쪽 값을 먼저 읽는다. 클라우드에는 바꾼 한 건만 올린다 —
+     * 연도 전체를 올리면 이 PC의 오래된 다른 접수 결과가 다른 PC의 최신 결과를 덮는다.
+     */
+    updateResultField(id, key, value, caller) {
         const logItem = this.findLog(id);
         if (!logItem) {
             // 인라인 입력이 반영되지 않는 조용한 실패 방지 (SAMPL-1-148)
-            this.notifyEditTargetMissing('updateMaturity', { requestedId: id });
+            this.notifyEditTargetMissing(caller, { requestedId: id });
             return;
         }
-        // 저장된 분석결과도 같은 값으로 — 결과 창·검정결과 내보내기는 결과의 부숙도를 먼저 읽는다 (SAMPL-1-230)
         const results = this.loadAllCompostTestResults();
         const prev = results[id];
-        const touch = () => { logItem.maturity = value; logItem.updatedAt = new Date().toISOString(); };
+        const next = prev && { ...prev, [key]: value, updatedAt: new Date().toISOString() };
+        // 저장된 판정이 새 값의 자동 판정과 어긋나면 미판정으로 비운다 — 「부숙중기·적합」이 남아 내보내졌다.
+        // 손으로 고른 판정인지 저장값으로는 알 수 없어, 맞는 판정은 두고 어긋날 때만 사람이 다시 보게 한다
+        const cleared = !!(next?.judgment && this.autoJudgeCompost(next, logItem.animalType || '', logItem) !== next.judgment);
+        if (cleared) next.judgment = '';
+        const touch = () => {
+            logItem[key] = value;
+            if (next) logItem.testResult = next.judgment || '';
+            logItem.updatedAt = new Date().toISOString();
+        };
         if (prev) {
-            results[id] = { ...prev, maturity: value, updatedAt: new Date().toISOString() };
+            results[id] = next;
             if (!this.commitResultWithLog(`compostTestResults_${this.selectedYear}`, results, id, prev, touch)) {
                 this.filterAndRenderLogs(); // 칸을 저장된 값으로 되돌린다
                 return;
             }
             this._cachedCompostResults = results;
-            this.syncCompostTestResultsToFirestore(results);
+            this.syncCompostTestResultsToFirestore({ [id]: results[id] });
+            if (cleared) {
+                this.filterAndRenderLogs();
+                this.showToast('바꾼 값과 판정이 맞지 않아 판정을 비웠습니다. 분석결과 창에서 다시 판정하세요.', 'warning');
+            }
         } else {
             touch();
             if (!this.saveLogs()) return; // 칸은 저장된 값으로 다시 그렸다
         }
-        this.log('부숙도 업데이트:', id, value);
-    }
-
-    updateMoisture(id, value) {
-        const logItem = this.findLog(id);
-        if (!logItem) {
-            this.notifyEditTargetMissing('updateMoisture', { requestedId: id });
-            return;
-        }
-        logItem.moisture = value;
-        logItem.updatedAt = new Date().toISOString();
-        if (!this.saveLogs()) return; // 칸은 저장된 값으로 다시 그렸다
-        this.log('함수율 업데이트:', id, value);
+        this.log(`${key} 업데이트:`, id, value);
     }
 
     // ========================================

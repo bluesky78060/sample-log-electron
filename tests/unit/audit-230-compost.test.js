@@ -95,6 +95,50 @@ describe('목록에서 부숙도를 고치면 분석결과도 같은 값 (리뷰
     })
 })
 
+describe('목록 수정 — 판정·업로드·함수율 (재리뷰)', () => {
+    let synced
+    const setup = (log, result) => {
+        localStorage.clear()
+        localStorage.setItem('compostTestResults_2027', JSON.stringify({ L1: result, L2: { id: 'L2', moisture: '10' } }))
+        synced = []
+        const x = m()
+        Object.assign(x, {
+            selectedYear: '2027', findLog: () => log, saveLogs: () => true, log: () => {}, showToast: () => {},
+            syncCompostTestResultsToFirestore: (r) => synced.push(Object.keys(r)), filterAndRenderLogs: () => {},
+            commitResultWithLog(key, results, k, prev, touch) {
+                localStorage.setItem(key, JSON.stringify(results)); touch?.(); return this.saveLogs()
+            }
+        })
+        return x
+    }
+    const stored = () => JSON.parse(localStorage.getItem('compostTestResults_2027')).L1
+    const big = () => ({ id: 'L1', farmArea: '2000', farmAreaUnit: 'm2', animalType: '기타', maturity: '부숙완료', testResult: 'pass' })
+
+    it('2,000㎡ 부숙완료·적합을 부숙중기로 바꾸면 판정을 비운다', () => {
+        const log = big()
+        setup(log, { id: 'L1', maturity: '부숙완료', judgment: 'pass' }).updateMaturity('L1', '부숙중기')
+        expect(stored()).toMatchObject({ maturity: '부숙중기', judgment: '' })
+        expect(log.testResult).toBe('')
+    })
+    it('판정과 맞는 변경(부숙완료→부숙후기)은 판정을 둔다', () => {
+        const log = big()
+        setup(log, { id: 'L1', maturity: '부숙완료', judgment: 'pass' }).updateMaturity('L1', '부숙후기')
+        expect(stored()).toMatchObject({ maturity: '부숙후기', judgment: 'pass' })
+        expect(log.testResult).toBe('pass')
+    })
+    it('바꾼 한 건만 올린다', () => {
+        setup(big(), { id: 'L1', maturity: '부숙완료', judgment: 'pass' }).updateMaturity('L1', '부숙후기')
+        expect(synced).toEqual([['L1']])
+    })
+    it('함수율도 결과에 쓰고 어긋난 판정을 비운다', () => {
+        const log = { ...big(), moisture: '50' }
+        setup(log, { id: 'L1', maturity: '부숙완료', moisture: '50', judgment: 'pass' }).updateMoisture('L1', '80')
+        expect(stored()).toMatchObject({ moisture: '80', judgment: '' })
+        expect(log).toMatchObject({ moisture: '80', testResult: '' })
+        expect(synced).toEqual([['L1']])
+    })
+})
+
 describe('평 환산은 반올림 전 값으로 판정 (재리뷰)', () => {
     it('453.6평(1,499.5㎡) 부숙중기는 1,500㎡ 미만 기준이라 적합', () => {
         expect(m().getAreaInSqm('453.6', 'pyeong')).toBeLessThan(1500)
