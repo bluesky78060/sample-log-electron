@@ -179,6 +179,11 @@
                 // 다른 PC 가 지운 기록을 되살린다 (SAMPL-1-229)
                 // updatedAt 없는 기록(엑셀 가져오기)은 표시가 있으면 올린 판이다
                 if (receipt && raw(m.updatedAt) === raw(s.updatedAt)) m.syncedAt = s.syncedAt;
+                // 이 창은 손대지 않았는데 저장소에 같은 내용의 더 나중 미업로드 판이 있다(다른 창이 값을 되돌렸다) — 이 창의 옛 표시로 덮으면 그 수정이 안 올라간다
+                else if (!mineChanged && ts && window.SyncUtils.isPendingUpload(s) && ts(s.updatedAt) > ts(m.updatedAt) && same(m, pm, ps)) {
+                    m.updatedAt = s.updatedAt;
+                    if (s.syncedAt) m.syncedAt = s.syncedAt; else delete m.syncedAt;
+                }
                 out.logs.push(m);
                 continue;
             }

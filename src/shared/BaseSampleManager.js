@@ -754,6 +754,8 @@ class BaseSampleManager {
                     this.log(cacheValid ? ` Firebase 캐시 사용 (${year}년)` : ` Firebase에서 데이터 로드 시작`);
                     // SAMPL-1-80: firebaseLogs와 함께 fromCache(읽기 신뢰도)도 확보
                     let firebaseLogs, fromCache, readError = null;
+                    // 읽기 전에 업로드 표시가 있던 기록 — 읽는 사이 표시가 붙은 새 접수는 그 전에 찍힌 응답에 없다(아래 mayMiss)
+                    const syncedBefore = new Set((this.readStoredBucket(year) || []).filter(l => l?.syncedAt).map(l => window.YearBucketMerge.idKey(l.id)));
                     if (cacheValid) {
                         firebaseLogs = cacheEntry.data;
                         fromCache = cacheEntry.fromCache === true;  // 캐시된 응답의 원래 신뢰도 보존
@@ -772,9 +774,12 @@ class BaseSampleManager {
                         // SAMPL-1-80: fromCache(불완전 가능) 읽기에서는 cross-device 삭제를 보류
                         // ID 없는 옛 접수는 병합 전에 ID 를 붙인다 — 병합은 ID 가 없으면 접수번호로 묶어 같은 번호끼리 합치고, 번호도 없으면 버린다
                         const localLogs = window.YearBucketMerge.assignLegacyIds(this.safeParseArray(yearStorageKey));
+                        // 30초 캐시이거나 읽는 사이 올린 기록이 있으면 「클라우드에 없다 = 다른 PC 가 지웠다」로 읽지 않는다 — 방금 올린 새 접수가 지워진다. 다음 읽기에서 지운다
+                        const mayMiss = fromCache || cacheValid
+                            || localLogs.some(l => l?.syncedAt && !syncedBefore.has(window.YearBucketMerge.idKey(l.id)));
                         const merged = window.SyncUtils?.mergeCloudData
-                            ? window.SyncUtils.mergeCloudData(localLogs, firebaseLogs, { fromCache })
-                            : { data: this.smartMerge(localLogs, firebaseLogs, { allowDeletions: !fromCache }), toUpload: [] };
+                            ? window.SyncUtils.mergeCloudData(localLogs, firebaseLogs, { fromCache: mayMiss })
+                            : { data: this.smartMerge(localLogs, firebaseLogs, { allowDeletions: !mayMiss }), toUpload: [] };
                         this.sampleLogs = merged.data;
                         // ⚠️ **이 경로가 담당자가 실제로 겪는 첫 화면 로드다** (SAMPL-1-166).
                         //    `mergeCloudData`는 충돌을 돌려주는데 `merged.data`만 쓰고 넘어가면

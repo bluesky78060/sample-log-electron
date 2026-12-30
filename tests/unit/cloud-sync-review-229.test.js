@@ -470,3 +470,56 @@ describe('4라운드', () => {
         expect(t.cloud.docs.has('3')).toBe(false)
     })
 })
+
+describe('6라운드', () => {
+    const t = useTwoPcCloud()
+    const stored = (pc) => JSON.parse(pc.storage.getItem(`testSampleLogs_${YEAR}`))
+
+    it('㉸ 클라우드를 읽는 사이 저장·업로드한 새 접수를, 그 전에 찍힌 읽기 응답이 「다른 PC 가 지웠다」로 지우지 않는다', async () => {
+        const A = t.makePC()
+        await t.open(A)
+        const real = t.cloud.db.getAllWithMeta
+        let release
+        const gate = new Promise(r => { release = r })
+        t.cloud.db.getAllWithMeta = async (...a) => { const snap = await real(...a); await gate; return snap } // 서버는 바로 읽고 응답만 늦다
+        t.tick()
+        await t.on(A, async m => {
+            const loading = m.loadYearData(YEAR)             // 온라인 복귀 재시도 같은 배경 읽기
+            await Promise.resolve()
+            m.sampleLogs.push(rec('3', { updatedAt: new Date().toISOString() }))
+            m.saveLogs()                                     // 읽는 사이 새 접수 — 업로드 성공·표시까지 끝난다
+            await new Promise(r => setTimeout(r, 0))
+            release()
+            await loading
+        })
+        t.cloud.db.getAllWithMeta = real
+        expect(t.cloud.docs.has('3')).toBe(true)
+        expect(t.localIds(A)).toContain('3')
+        expect(stored(A).map(l => l.id)).toContain('3')
+    })
+
+    it('㉸-b 30초 캐시로 다시 읽을 때, 캐시 뒤에 다른 창이 올린 새 접수를 지우지 않는다', async () => {
+        const A = t.makePC()
+        const A2 = t.sameWindow(A)
+        await t.open(A); await t.open(A2)
+        await t.on(A2, m => { m.sampleLogs.push(rec('3', { updatedAt: new Date().toISOString() })); return m.saveLogs() })
+        expect(stored(A).find(l => l.id === '3').syncedAt).toBeTruthy()
+        await t.on(A, m => m.loadYearData(YEAR))             // 연도를 갔다 온 것 — 30초 안이라 캐시로 병합한다
+        expect(stored(A).map(l => l.id)).toContain('3')
+    })
+
+    it('㉹ 다른 창의 옛 사본이, 내용이 같아진 이 PC 의 미업로드 수정(되돌린 값)의 「올릴 것」 표시를 지우지 않는다', async () => {
+        const A = t.makePC()
+        const A2 = t.sameWindow(A)
+        await t.open(A); await t.open(A2)
+        await t.edit(A, '1', { farmName: 'X' })             // 올라감
+        t.cloud.state.writesFail = true
+        await t.edit(A, '1', { farmName: '농가1' })          // 처음 값으로 되돌림 — 업로드 실패
+        t.cloud.state.writesFail = false
+        await t.edit(A2, '2', { farmName: '둘째 창' })       // 옛 사본(농가1, 올린 표시)을 든 창이 다른 접수를 저장
+        expect(SyncUtils.isPendingUpload(stored(A).find(l => l.id === '1'))).toBe(true)
+        await t.reload(A)
+        expect(t.cloud.docs.get('1').farmName).toBe('농가1')
+        expect(t.field(A, '1', 'farmName')).toBe('농가1')
+    })
+})
