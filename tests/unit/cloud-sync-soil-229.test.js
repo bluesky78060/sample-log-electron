@@ -65,6 +65,22 @@ describe('토양 — 오프라인 수정·다른 PC 삭제', () => {
         expect(t.cloud.docs.has('1')).toBe(false)
         expect(t.localIds(A)).toEqual(['2'])
     })
+
+    it('새로 올린 기록도 업로드 표시가 대장에 남아, B 가 지운 뒤 A 가 다시 열어도 되살리지 않는다', async () => {
+        const A = t.makePC(), B = t.makePC()
+        await t.open(A, Soil)
+        await t.on(A, m => {
+            const l = rec('3', { updatedAt: new Date().toISOString() })
+            m.sampleLogs.push(l)
+            return m.persistRecords([l])
+        })
+        expect(t.cloud.docs.has('3')).toBe(true)
+        await t.open(B, Soil)
+        await t.on(B, m => m.firebaseDeleteRecords(['3']))
+        t.tick()
+        await t.open(A, Soil)
+        expect(t.cloud.docs.has('3')).toBe(false)
+    })
 })
 
 describe('토양 — 가져오기(감사 10)', () => {

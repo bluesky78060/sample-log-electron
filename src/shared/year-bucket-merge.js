@@ -165,9 +165,8 @@
             const ps = raw(s);
             const otherChanged = !same(s, ps, sb) && !same(s, ps, mb);
             const receipt = s.syncedAt && (s.updatedAt == null || raw(s.syncedAt) === raw(s.updatedAt));
-            // 같은 내용을 저장소 쪽이 올렸다(또는 이 창이 읽은 그대로에 표시만 붙었다) — 그 시각·표시를 이어받는다.
-            // 서버 시각으로 다시 받은 사본은 updatedAt 표기가 달라 아래 이어받기가 안 된다
-            if (receipt && (same(m, pm, ps) || (!mineChanged && same(s, ps, sb)))) {
+            // 같은 내용을 저장소 쪽이 올렸다 — 그 시각·표시를 이어받는다. 서버 시각으로 다시 받은 사본은 updatedAt 표기가 달라 아래 이어받기가 안 된다
+            if (receipt && same(m, pm, ps)) {
                 m.updatedAt = s.updatedAt;
                 m.syncedAt = s.syncedAt;
                 out.logs.push(m);

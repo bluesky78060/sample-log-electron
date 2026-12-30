@@ -373,24 +373,12 @@ class BaseSampleManager {
             // 앞 판과 updatedAt 이 같으면 새로 둔다 — 앞 판의 업로드 성공 표시(markUploaded)가 이 판에 붙지 않게.
             // 시계는 앞으로 밀지 않는다(미래 시각은 다른 PC 의 나중 수정을 이긴다) — 같은 밀리초만 피한다
             if (!pending(l) || (prev !== undefined && ts(prevAt) === ts(l.updatedAt))) {
-                l.updatedAt = this.freshStamp(l, prevAt);
+                let t = Date.now();
+                while (t === ts(l.syncedAt) || t === ts(prevAt)) t += 1;
+                l.updatedAt = new Date(t).toISOString();
             }
             return true;
         });
-    }
-
-    /**
-     * 기록 l 에 줄 새 updatedAt(지금, ISO). l 의 syncedAt·앞 판 시각·이 창이 이미 준 시각과 같은 밀리초는 피한다 —
-     * 응답 전인 앞선 판의 성공 표시(markUploaded)가 나중 판에 붙지 않게. 시계를 앞으로 밀지는 않는다(밀리초만 더한다)
-     */
-    freshStamp(l, prevAt) {
-        const ts = window.SyncUtils?.getTimestamp || (() => NaN);
-        const used = this._usedStamps || (this._usedStamps = new Set());
-        const id = window.YearBucketMerge.idKey(l.id);
-        let t = Date.now();
-        while (t === ts(l.syncedAt) || t === ts(prevAt) || used.has(`${id}|${t}`)) t += 1;
-        used.add(`${id}|${t}`);
-        return new Date(t).toISOString();
     }
 
     /**
@@ -609,14 +597,20 @@ class BaseSampleManager {
      * batchSave 는 실패 시 throw 가 아닌 false 를 돌려준다. 빈 배열은 false 라 부르지 않는다.
      * @param {Array} records @param {string} [year] @returns {Promise<boolean>}
      */
+    /** 올린 판의 지문 — 시각과 내용. 보낼 때 찍는다(토양은 레코드를 제자리에서 고친다) */
+    uploadPrint(l) {
+        return JSON.stringify(l.updatedAt ?? null) + window.YearBucketMerge.content(l);
+    }
+
     uploadRecords(records, year = this.selectedYear) {
         const sent = records.map(l => ({ ...l }));
+        const prints = sent.map(l => ({ id: l.id, print: this.uploadPrint(l) }));
         if (!sent.length) return Promise.resolve(true);
         return window.firestoreDb.batchSave(this.moduleKey, parseInt(year, 10), sent)
             .then(ok => {
                 if (!ok) { this._handleCloudSyncFailure(); return false; }
                 this.log('Firebase 동기화 완료:', sent.length, '건');
-                this.markUploaded(year, sent);
+                this.markUploaded(year, prints);
                 return true;
             })
             .catch(err => {
@@ -630,22 +624,17 @@ class BaseSampleManager {
      * 올린 판에 syncedAt 을 붙인다(메모리와 그 연도 대장) — 다음 병합이 「올린 적 있다」로 보고, 클라우드에 없으면 다른 PC 가 지운 것으로 읽는다.
      * 그 사이 또 고친 기록(updatedAt 이 다르다)은 그대로 둔다 — 아직 올릴 것이다. 대장에는 표시만 더한다(다른 창의 저장분을 들이거나 덮지 않는다).
      * 성공해도 온라인 복귀 재시도는 남긴다 — 다른 기록(다른 연도)의 성공이 실패한 기록의 재시도를 지우지 않게. 다음 실패는 다시 알린다.
-     * @param {string} year @param {Array<{ id: any, updatedAt?: any }>} sent
+     * @param {string} year @param {Array<{ id: any, print: string }>} sent 보낼 때의 uploadPrint
      */
     markUploaded(year, sent) {
         this._cloudSyncFailed = false;
         const y = String(year);
-        const at = new Map(sent.map(s => [String(s.id), JSON.stringify(s.updatedAt ?? null)]));
+        // 시각만이 아니라 내용도 보낸 판과 같아야 붙인다 — 같은 밀리초에 다시 고친 판(시각이 겹친다)에 붙지 않게
+        const at = new Map(sent.map(s => [String(s.id), s.print]));
         const now = new Date().toISOString();
-        const ts = window.SyncUtils.getTimestamp;
-        const later = new Map();
         const stamp = (l) => {
-            if (!l || !at.has(String(l.id))) return false;
-            if (JSON.stringify(l.updatedAt ?? null) === at.get(String(l.id))) { l.syncedAt = l.updatedAt || now; return true; }
-            // 올린 뒤 또 고친 판 — 클라우드의 올린 판은 서버 시각(이 판보다 나중)을 받았다. 응답 시각으로 두어 다시 읽을 때 그 판에 지지 않게
-            if (!window.SyncUtils.isPendingUpload(l) || ts(l.updatedAt) >= Date.now()) return false;
-            if (!later.has(String(l.id))) later.set(String(l.id), this.freshStamp(l));
-            l.updatedAt = later.get(String(l.id));
+            if (!l || !at.has(String(l.id)) || at.get(String(l.id)) !== this.uploadPrint(l)) return false;
+            l.syncedAt = l.updatedAt || now;
             return true;
         };
         if (y === String(this.selectedYear)) this.sampleLogs.forEach(stamp);

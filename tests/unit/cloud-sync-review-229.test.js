@@ -346,9 +346,51 @@ describe('4라운드', () => {
         const local = A.m.sampleLogs.find(l => l.id === '1')
         expect(local.testResult).toBe('셋째')
         expect(SyncUtils.isPendingUpload(local)).toBe(true)
+    })
+
+    it('㉲-b 호출자가 같은 밀리초의 updatedAt 을 직접 넣어도 첫 판의 성공 표시가 셋째 판에 붙지 않는다', async () => {
+        const A = t.makePC()
+        await t.open(A)
+        const real = t.cloud.db.batchSave
+        let release, calls = 0
+        const gate = new Promise(r => { release = r })
+        t.cloud.db.batchSave = async (...a) => (++calls === 1 ? (await gate, real(...a)) : false)
+        globalThis.localStorage = A.storage
+        for (const v of ['첫째', '둘째', '셋째']) {
+            Object.assign(A.m.sampleLogs.find(l => l.id === '1'), { testResult: v, updatedAt: new Date().toISOString() })
+            A.m.saveLogs()
+        }
+        await t.on(A, () => { release() })
+        t.cloud.db.batchSave = real
+        expect(SyncUtils.isPendingUpload(A.m.sampleLogs.find(l => l.id === '1'))).toBe(true)
+        const stored = JSON.parse(A.storage.getItem(`testSampleLogs_${YEAR}`)).find(l => l.id === '1')
+        expect(stored.testResult).toBe('셋째')
+        expect(SyncUtils.isPendingUpload(stored)).toBe(true)
+    })
+
+    it('㉵ 응답이 늦게 와도(시계는 같다) 그 사이 다른 PC 의 나중 수정을 덮지 않는다', async () => {
+        const A = t.makePC(), B = t.makePC()
+        await t.open(A); await t.open(B)
+        const real = t.cloud.db.batchSave
+        let release
+        const gate = new Promise(r => { release = r })
+        t.cloud.db.batchSave = async (...a) => { const ok = await real(...a); await gate; return ok } // 커밋은 바로, 응답만 늦다
+        globalThis.localStorage = A.storage
+        for (const v of ['A1', 'A2']) {
+            vi.setSystemTime(Date.now() + 100)
+            Object.assign(A.m.sampleLogs.find(l => l.id === '1'), { farmName: v, updatedAt: new Date().toISOString() })
+            A.m.saveLogs()
+        }
+        t.cloud.db.batchSave = real
+        vi.setSystemTime(Date.now() + 100)
+        await t.on(B, m => {
+            Object.assign(m.sampleLogs.find(x => x.id === '1'), { farmName: 'B 나중', updatedAt: new Date().toISOString() })
+            return m.saveLogs()
+        })
+        await t.on(A, () => { vi.setSystemTime(Date.now() + 200); release() })
         await t.reload(A)
-        expect(t.field(A, '1', 'testResult')).toBe('셋째')
-        expect(t.cloud.docs.get('1').testResult).toBe('셋째')
+        expect(t.cloud.docs.get('1').farmName).toBe('B 나중')
+        expect(t.field(A, '1', 'farmName')).toBe('B 나중')
     })
 
     it('㉳ 업로드 표시를 쓰려는 사이 다른 창이 저장해도 표시가 대장에 남는다 — 다른 PC 가 지운 새 접수를 다시 열 때 되살리지 않는다', async () => {
@@ -381,7 +423,7 @@ describe('4라운드', () => {
         let release
         t.cloud.state.gate = new Promise(r => { release = r })
         globalThis.localStorage = A.storage
-        A.m.sampleLogs.push(rec('3', { updatedAt: new Date().toISOString() }))
+        A.m.sampleLogs.push(rec('3', { isComplete: false, updatedAt: new Date().toISOString() }))
         A.m.saveLogs()
         t.cloud.state.offline = true
         await t.open(A2)                                   // 둘째 창은 3 을 표시 없이 읽는다
