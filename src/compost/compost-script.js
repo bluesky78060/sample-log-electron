@@ -406,14 +406,8 @@ class CompostSampleManager extends window.BaseSampleManager {
         // 13. Farm area (평이면 m2로 환산해서 표시)
         const tdFarmArea = document.createElement('td');
         if (logItem.farmArea) {
-            const areaValue = Math.round(parseFloat(logItem.farmArea) || 0);
-            if (logItem.farmAreaUnit === 'pyeong') {
-                // 평 -> m2 환산 (1평 = 3.3058 m2)
-                const m2Value = Math.round(areaValue * 3.3058);
-                tdFarmArea.textContent = m2Value.toLocaleString('ko-KR') + ' m\u00B2';
-            } else {
-                tdFarmArea.textContent = areaValue.toLocaleString('ko-KR') + ' m\u00B2';
-            }
+            // 평은 환산 뒤에 반올림한다 — 먼저 정수로 만들면 분석 창과 다른 값이 보였다
+            tdFarmArea.textContent = this.formatAreaSqm(this.getAreaInSqm(logItem.farmArea, logItem.farmAreaUnit)) + ' m\u00B2';
         } else {
             tdFarmArea.textContent = '-';
         }
@@ -2655,7 +2649,7 @@ class CompostSampleManager extends window.BaseSampleManager {
         const fields = this.getFieldsForSample(sampleType, animalType);
         // 부숙도 기준을 면적에 따라 동적 변경
         const adjustedFields = fields.map(f => {
-            if (f.key === 'maturity') return { ...f, standard: `${maturityStandard} (${areaSqm > 0 ? areaSqm.toLocaleString() + '㎡' : '면적미입력'})` };
+            if (f.key === 'maturity') return { ...f, standard: `${maturityStandard} (${areaSqm > 0 ? this.formatAreaSqm(areaSqm) + '㎡' : '면적미입력'})` };
             return f;
         });
         this._caAreaSqm = areaSqm;
@@ -2784,7 +2778,12 @@ class CompostSampleManager extends window.BaseSampleManager {
     getAreaInSqm(area, unit) {
         const val = parseFloat(area);
         if (isNaN(val)) return 0;
-        return unit === 'pyeong' ? Math.round(val * 3.3058) : val;
+        return unit === 'pyeong' ? val * 3.3058 : val; // 반올림은 표시에서만 — 453.6평(1,499.5㎡)이 1,500㎡ 기준을 받았다
+    }
+
+    /** ㎡ 표시 — 소수 첫째 자리까지 (1,499.5㎡를 1,500㎡로 보이지 않게) */
+    formatAreaSqm(sqm) {
+        return (Math.floor(sqm * 10) / 10).toLocaleString('ko-KR', { maximumFractionDigits: 1 }); // 내림: 경계 아래가 1,500으로 보이지 않게
     }
 
     autoJudgeCompost(result, animalType, log) {

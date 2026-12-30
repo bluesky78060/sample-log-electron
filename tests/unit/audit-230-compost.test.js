@@ -94,3 +94,15 @@ describe('목록에서 부숙도를 고치면 분석결과도 같은 값 (리뷰
         expect(JSON.parse(localStorage.getItem('compostTestResults_2027')).L1).toMatchObject({ maturity: '부숙후기', salinity: '1' })
     })
 })
+
+describe('평 환산은 반올림 전 값으로 판정 (재리뷰)', () => {
+    it('453.6평(1,499.5㎡) 부숙중기는 1,500㎡ 미만 기준이라 적합', () => {
+        expect(m().getAreaInSqm('453.6', 'pyeong')).toBeLessThan(1500)
+        expect(m().autoJudgeCompost({ maturity: '부숙중기' }, '기타', { farmArea: '453.6', farmAreaUnit: 'pyeong' })).toBe('pass')
+    })
+    it('표시는 환산 뒤 소수 첫째 자리 내림 — 경계 아래가 1,500으로 보이지 않는다', () => {
+        expect(m().formatAreaSqm(m().getAreaInSqm('453.5', 'pyeong'))).toBe('1,499.1')
+        expect(m().formatAreaSqm(1499.96)).toBe('1,499.9')
+        expect(m().formatAreaSqm(2000)).toBe('2,000')
+    })
+})
