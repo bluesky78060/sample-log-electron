@@ -7,7 +7,7 @@
 // → 화면에 `[object Object]`가 보이고, 고른 선택이 다시 열 때 풀렸다.
 //
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 const EXPECTED_VERSION = require('../../package.json').version;
 

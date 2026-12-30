@@ -1,5 +1,5 @@
 // @ts-check
-const { test, expect } = require('@playwright/test')
+const { test, expect, thisYear } = require('./helpers/fixtures')
 
 /**
  * SAMPL-1-81 회귀 테스트: 수질 그룹 수정 시 빈 채취장소 멤버가 삭제되지 않아야 한다.
@@ -19,7 +19,7 @@ test.describe('수질 그룹 수정 — 빈 채취장소 멤버 보존 (SAMPL-1-
         await page.goto('/water/')
         await page.evaluate(() => localStorage.clear())
 
-        const year = new Date().getFullYear()
+        const year = thisYear()
         // 2개 멤버 그룹 — 멤버 B는 채취장소가 비어 있음(레거시/임포트 데이터 가정)
         await page.evaluate((y) => {
             localStorage.setItem(`waterSampleLogs_${y}`, JSON.stringify([

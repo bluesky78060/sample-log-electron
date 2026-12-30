@@ -1,9 +1,9 @@
 // @ts-check
 // SAMPL-1-207 D2·D3 (soil PR #15 리뷰 2·3): 상위 작물 창을 열고 확인만 눌러도 하위필지 작물이 바뀌는가.
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저. 합성 자료만 쓴다.
-const { test, expect } = require('@playwright/test');
+const { test, expect, thisYear } = require('./helpers/fixtures');
 
-const YEAR = new Date().getFullYear();
+const YEAR = thisYear();
 
 /** 상위 작물 없이 하위필지에만 작물이 있는 접수 */
 function rec(subCrops) {

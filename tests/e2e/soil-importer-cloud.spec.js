@@ -12,7 +12,7 @@
 //    ③ 클라우드를 확인하지 못해도 **가져오기는 된다**. 다만 못 했다고 말한다.
 //
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 const PASTE_HEADER = '성명\t연락처\t지번주소\t작물\t면적\t구분\t목적';
 

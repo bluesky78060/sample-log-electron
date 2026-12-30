@@ -140,8 +140,8 @@ class BaseSampleManager {
             // UI 초기화 (DOM 요소 캐싱)
             this.initUI();
 
-            // 데이터가 있는 연도 찾기
-            this.selectedYear = this.findYearWithData();
+            // 항상 올해로 연다 — 데이터가 있는 해를 고르면 새해 접수가 작년 대장에 들어간다 (SAMPL-1-225)
+            this.selectedYear = String(this.getCurrentYear());
             this.syncYearSelects(this.selectedYear);
             this.log('선택된 연도:', this.selectedYear);
 
@@ -193,10 +193,51 @@ class BaseSampleManager {
     // ========================================
 
     /**
+     * 이 기기 달력의 오늘 yyyy-mm-dd. toISOString·valueAsDate 는 UTC 라 KST 0~9시에 하루 전이 된다 (SAMPL-1-225)
+     * @param {Date} [now]
+     */
+    static today(now = new Date()) {
+        const p = (n) => String(n).padStart(2, '0');
+        return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+    }
+
+    /**
      * 현재 연도 반환
      */
     getCurrentYear() {
         return new Date().getFullYear();
+    }
+
+    /**
+     * 연도 없는 옛 저장 키({storageKey})의 자료를 선택 연도 저장소로 한 번만 옮긴다 (Base 공용 — 수질은 부르지 않는다). 옛 키는 지우지 않는다.
+     * 옮겼는지는 표식({storageKey}_migrated)으로 기억한다 — 접수 내용으로 추정하면 수정·삭제 뒤 옛 원본이 새해 대장에 되살아난다.
+     * 표식 없는 기존 설치는 내용 있는 연도 대장이 있으면 이미 옮긴 것이다(연도별 키를 들인 v1.3.0 부터 첫 실행에 이전이 돌았다).
+     * 선택 연도 키가 이미 있으면(비었거나 손상) 덮어쓰지 않고 표식도 안 남긴다. 복사가 실패하면 던지고 표식은 없다.
+     * 표식은 옛 키와 접두사가 같아 캐시 정리(cache-manager)가 둘을 함께 지운다 — 표식 이름을 바꾸면 이 짝이 깨진다
+     */
+    migrateYearlessData() {
+        const markKey = `${this.storageKey}_migrated`;
+        if (localStorage.getItem(markKey)) return;
+        const oldData = this.safeParseArray(this.storageKey);
+        if (oldData.length === 0) return;
+        if (!this.hasYearData()) {
+            const yearKey = this.getStorageKey(this.selectedYear);
+            if (localStorage.getItem(yearKey) !== null) return;
+            localStorage.setItem(yearKey, JSON.stringify(oldData));
+            this.log('기존 데이터를 년도별 저장소로 마이그레이션:', oldData.length, '건');
+        }
+        // 표식을 못 써도 초기화를 멈추지 않는다 — 다음 실행에 「내용 있는 대장」 갈래에서 표식만 남는다
+        try { localStorage.setItem(markKey, '1'); } catch (e) { this.log('옛 키 이전 표식 저장 실패:', e?.message); }
+    }
+
+    /** 내용이 있는 연도 대장({storageKey}_YYYY)이 하나라도 있는가 */
+    hasYearData() {
+        const prefix = `${this.storageKey}_`;
+        for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && k.startsWith(prefix) && /^\d{4}$/.test(k.slice(prefix.length)) && this.safeParseArray(k).length > 0) return true;
+        }
+        return false;
     }
 
     /**
@@ -205,29 +246,6 @@ class BaseSampleManager {
      */
     getStorageKey(year) {
         return `${this.storageKey}_${year}`;
-    }
-
-    /**
-     * 데이터가 있는 연도 자동 감지
-     */
-    findYearWithData() {
-        const currentYear = this.getCurrentYear();
-        // 현재 연도부터 2020년까지 검색
-        for (let year = currentYear; year >= 2020; year--) {
-            const key = this.getStorageKey(year);
-            const data = localStorage.getItem(key);
-            if (data) {
-                try {
-                    const parsed = JSON.parse(data);
-                    if (Array.isArray(parsed) && parsed.length > 0) {
-                        return year.toString();
-                    }
-                } catch (e) {
-                    this.log('JSON 파싱 오류 (무시됨):', key, e.message);
-                }
-            }
-        }
-        return currentYear.toString();
     }
 
     /**
@@ -2153,6 +2171,7 @@ class BaseSampleManager {
         }
         // 날짜칸의 잘못된 글자는 FormData 로 그대로 나간다 — 제출 버튼이 native 검증을 거치지 않는 타입(heavy-metal)도 여기서 막는다 (SAMPL-1-194)
         if (window.DateField && !window.DateField.reportInvalid(this.form)) return;
+        if (!this.confirmReceptionYear()) return; // 취소하면 저장도 입력 변경도 없다
         this._submitting = true;
         this.setSubmitBusy(true);
         try {
@@ -2165,6 +2184,47 @@ class BaseSampleManager {
                 this.navSubmitBtn?.focus?.();
             }
         }
+    }
+
+    /**
+     * 접수일자의 해가 저장될 대장의 해나 오늘의 해와 다르면 묻는다. 새 접수와, 접수일자를 바꾼 수정에만 건다 (SAMPL-1-225)
+     * 5개 화면의 접수·수정 저장이 모두 runGuardedSubmit 을 지나므로 여기 한 곳에서 처리한다.
+     * @returns {boolean} 계속 저장할지
+     */
+    confirmReceptionYear() {
+        const date = this.receptionDateToSave();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return true; // 잘못된 날짜는 각 화면의 검증이 안내한다
+        if (this.isEditUnchangedForYear(date)) return true;
+        const year = date.slice(0, 4);
+        const ledger = String(this.selectedYear);
+        const thisYear = String(this.getCurrentYear());
+        if (year === ledger && year === thisYear) return true;
+        const lines = [];
+        if (year !== ledger) lines.push(`접수일자 ${date}의 해(${year}년)가 지금 열린 ${ledger}년 대장과 다릅니다.`);
+        else lines.push(`접수일자 ${date}가 올해(${thisYear}년)가 아닙니다.`);
+        lines.push(`이대로 저장하면 ${ledger}년 대장에 ${ledger}년 접수번호로 들어갑니다.`);
+        lines.push('그대로 저장하시겠습니까? 취소하면 입력한 내용은 그대로 남습니다.');
+        return confirm(lines.join('\n'));
+    }
+
+    /** 이번 저장이 레코드에 실제로 적을 접수일자 — 빈 칸을 보정하는 화면(heavy-metal)은 보정한 값을 돌려준다 */
+    receptionDateToSave() {
+        return this.dateInput?.value ?? document.getElementById('date')?.value ?? '';
+    }
+
+    /** 이번 저장이 쓰게 될 레코드 수 — 수정에서 이보다 원래 건수가 적으면 새 레코드가 생긴다. 그룹을 늘리는 화면이 덮어쓴다 */
+    plannedRecordCount() {
+        return 1;
+    }
+
+    /**
+     * 수정 중이고, 저장될 모든 레코드의 날짜가 원래와 같고 새 레코드가 생기지 않을 때만 true.
+     * 한 건만 보면 그룹 일부가 다른 날짜로 바뀌거나 늘어난 행이 새로 생기는 것을 놓친다
+     */
+    isEditUnchangedForYear(date) {
+        const origin = this._editOrigin;
+        if (!this.isEditing() || !origin?.dates?.length) return false;
+        return origin.dates.every(d => d === date) && this.plannedRecordCount() <= origin.dates.length;
     }
 
     /** 후보 화면이 닫히며 돌려줄 포커스 — 가드 중엔 버튼이 disabled라 해제 뒤로 미룬다 */
@@ -2407,7 +2467,8 @@ class BaseSampleManager {
         const byId = new Map(this.sampleLogs.map(l => [String(l.id), l]));
         const prints = new Map();
         for (const id of ids) if (byId.has(id)) prints.set(id, window.YearBucketMerge.content(byId.get(id)));
-        this._editOrigin = { year: String(this.selectedYear), prints };
+        const dates = [...byId.entries()].filter(([id]) => prints.has(id)).map(([, l]) => l.date);
+        this._editOrigin = { year: String(this.selectedYear), prints, dates };
     }
 
     /**
@@ -2449,7 +2510,7 @@ class BaseSampleManager {
         // 날짜: 보존값이 있으면 복원, 없으면 오늘
         if (dateEl) {
             if (savedDate) dateEl.value = savedDate;
-            else dateEl.valueAsDate = new Date();
+            else dateEl.value = BaseSampleManager.today();
         }
 
         // 접수번호 재생성

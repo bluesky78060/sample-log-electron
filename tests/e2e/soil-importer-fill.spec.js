@@ -1,5 +1,5 @@
 // @ts-check
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 /**
  * 성토 행 엑셀 가져오기 접수번호 회귀 (SAMPL-1-153)

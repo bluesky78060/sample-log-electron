@@ -15,7 +15,7 @@
 //    담당자가 실제로 겪는 경로(`loadYearData`)에서는 침묵한다.
 //
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 async function openSoil(page) {
     page.on('dialog', (d) => d.dismiss().catch(() => {}));

@@ -1,5 +1,5 @@
 // @ts-check
-const { test, expect } = require('@playwright/test')
+const { test, expect, thisYear } = require('./helpers/fixtures')
 
 /**
  * SAMPL-1-119 회귀 테스트: 토양 그룹 수정 폼 복원.
@@ -18,7 +18,7 @@ test.describe('토양 그룹 수정 — 빈 parcels[0] 폼 복원 (SAMPL-1-119)'
         await page.goto('/soil/')
         await page.evaluate(() => localStorage.clear())
 
-        const year = new Date().getFullYear()
+        const year = thisYear()
         // parcels[0]가 stub(category/purpose/crops 비어있음)이고 요약은 최상위에만 있는 2필지 그룹
         await page.evaluate((y) => {
             const mk = (o) => Object.assign({

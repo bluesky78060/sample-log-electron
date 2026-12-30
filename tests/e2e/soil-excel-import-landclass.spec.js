@@ -6,7 +6,7 @@
 // 경지구분 범위로 보므로 같은 번호가 경로마다 다르게 판정됐다.
 //
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 const EXPECTED_VERSION = require('../../package.json').version;
 const HEADER = ['접수번호', '구분', '목적(용도)', '필지 주소', '작물', '면적(m2)', '비고'];

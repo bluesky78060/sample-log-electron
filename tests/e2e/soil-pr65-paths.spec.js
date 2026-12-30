@@ -1,8 +1,8 @@
 // @ts-check
-const { test, expect } = require('@playwright/test')
+const { test, expect, thisYear } = require('./helpers/fixtures')
 
 /** SAMPL-1-206 (PR #65 재리뷰 MAJOR): 그룹 삭제 확인 취소 / 복원 경로의 옛 subLotTarget 이관. 합성 자료만 쓴다. */
-const YEAR = new Date().getFullYear()
+const YEAR = thisYear()
 
 const mk = (o) => Object.assign({
     date: `${YEAR}-03-01`, name: '합성농가', phoneNumber: '010-0000-0000',

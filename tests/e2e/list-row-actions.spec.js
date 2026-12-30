@@ -9,7 +9,7 @@
 // 테스트는 통과시켜 **SAMPL-1-160 오진**을 낳았다.
 //
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 const EXPECTED_VERSION = require('../../package.json').version;
 

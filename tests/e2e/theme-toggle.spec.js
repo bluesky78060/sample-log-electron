@@ -1,5 +1,5 @@
 // @ts-check
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 test.describe('테마 토글 테스트', () => {
   test('메인 페이지에서 테마 토글이 작동하는지 확인', async ({ page }) => {

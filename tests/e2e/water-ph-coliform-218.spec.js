@@ -1,5 +1,5 @@
 // @ts-check
-const { test, expect } = require('@playwright/test')
+const { test, expect, thisYear } = require('./helpers/fixtures')
 
 /**
  * SAMPL-1-218: 수질 pH 단독 접수 + 총대장균군(대장균) 입력 대상 제한.
@@ -9,7 +9,7 @@ const { test, expect } = require('@playwright/test')
  * 합성 데이터만 쓴다 (localStorage 시드, 클라우드 설정 없음).
  */
 
-const YEAR = new Date().getFullYear()
+const YEAR = thisYear()
 const NOW = new Date().toISOString()
 
 /** @param {string} id @param {string} no @param {string} testItems @param {string} purpose */

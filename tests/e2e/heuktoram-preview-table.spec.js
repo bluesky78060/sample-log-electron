@@ -5,7 +5,7 @@
 // 6건째부터 "… (전체 N셀)"로 접혀 확인이 안 됐다. 이 스펙의 핵심은 그 지점이다.
 //
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 const EXPECTED_VERSION = require('../../package.json').version;
 

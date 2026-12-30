@@ -5,9 +5,9 @@
 // id·검정결과·우편발송일자·완료를 물려받았다(결과는 id 키라 id가 옮겨지면 결과도 옮겨진다).
 // 진짜 화면 경로: 목록 [수정] → 카드 [삭제]/작물 지우기/[필지 추가] → 저장 → 삭제 확인창.
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect, thisYear } = require('./helpers/fixtures');
 
-const YEAR = new Date().getFullYear();
+const YEAR = thisYear();
 const RESULTS_KEY = `soilTestResults_${YEAR}`;
 
 /** 접수 레코드 시드 (같은 접수 G-201) */

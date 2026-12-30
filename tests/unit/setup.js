@@ -1,5 +1,9 @@
 // jsdom 전역 목(mock) 설정 — 실제 모듈 import 전 실행됨
 
+// 해 넘김 흉내 (SAMPL-1-225): TEST_NOW=2027-01-02T10:00:00+09:00 npx vitest run — 타이머는 그대로 두고 Date 만 고정한다
+// useRealTimers 를 부르는 시험이 있어 시험마다 다시 건다
+if (process.env.TEST_NOW) beforeEach(() => vi.setSystemTime(new Date(process.env.TEST_NOW)))
+
 // DOMPurify mock (sanitize.js가 선택적으로 사용)
 global.DOMPurify = {
     sanitize: (html) => html

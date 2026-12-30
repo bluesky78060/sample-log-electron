@@ -7,7 +7,7 @@
 // ⚠️ 필터 결과만 page.evaluate로 확인하면 안 된다. 모달의 입력 배선(열기 시 값 복원,
 //    적용 버튼 클릭, 초기화)이 끊겨도 통과해 버린다 — soil SLS-1-197 MINOR-2의 교훈.
 //    그래서 화면에서 실제로 열고, 채우고, 누른다.
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 /** 농장주소가 서로 다른 3건 — 시군만 같고 읍면이 다르다 */
 const FIXTURES = [

@@ -16,7 +16,7 @@
 //    구조적으로 불가능하다.
 //
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 const HEADER = '성명\t연락처\t지번주소\t작물\t면적\t구분\t목적';
 

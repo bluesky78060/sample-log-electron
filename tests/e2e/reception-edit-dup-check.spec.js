@@ -11,7 +11,7 @@
 //       아무것도 바꾸지 않은 저장조차 막히고, 담당자에게는 앱이 고장난 것과 같다.
 //
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 async function openSoil(page) {
     page.on('dialog', (d) => d.dismiss().catch(() => {}));
