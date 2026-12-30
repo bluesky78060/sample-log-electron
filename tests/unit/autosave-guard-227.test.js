@@ -129,7 +129,6 @@ describe('자동 저장 — 확인 응답이 늦을 때', () => {
     const pathOf = (y) => `/fake/backup/auto-save-test-${y}.json`
     const P26 = pathOf('2026'), P27 = pathOf('2027')
     const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r }); return { promise, resolve } }
-    const tick = () => new Promise(r => setTimeout(r, 0))
 
     /** 파일은 files 에만 있다. gates[path] 가 있으면 그 읽기는 풀어 줄 때까지 기다린다 */
     function harness(year, files) {
@@ -197,10 +196,9 @@ describe('자동 저장 — 확인 응답이 늦을 때', () => {
         const files = { [P26]: [{ id: 'a', receptionNumber: '1', name: '가짜농가' }] }
         const { m, gates } = harness('2026', files)
         m.sampleLogs = []
+        gates.path = deferred() // 복원 직전 「보고 있는 연도의 파일인가」 응답이 늦다 — 확인을 시작하기 전에 건다
         const checking = m.canWriteAutoSave()
-        await vi.waitFor(() => expect(window.electronAPI.readFile).toHaveBeenCalledWith(P26))
-        gates.path = deferred() // 복원 직전 「보고 있는 연도의 파일인가」 응답이 늦다
-        await tick()
+        await vi.waitFor(() => expect(window.electronAPI.getAutoSavePath).toHaveBeenCalledWith('test', '2026'))
         switchYear(m, '2027')
         gates.path.resolve()
         expect(await checking).toBe(false)
@@ -285,10 +283,9 @@ describe('자동 저장 — 확인 응답이 늦을 때', () => {
         const { m, gates } = harness('2026', files)
         m.sampleLogs = []
         m.restoreFromAutoSave = vi.fn(async () => true)
-        const checking = m.canWriteAutoSave()
-        await vi.waitFor(() => expect(window.electronAPI.readFile).toHaveBeenCalledWith(P26))
         gates.path = deferred()
-        await tick()
+        const checking = m.canWriteAutoSave()
+        await vi.waitFor(() => expect(window.electronAPI.getAutoSavePath).toHaveBeenCalledWith('test', '2026'))
         m.sampleLogs = [{ id: 'b', receptionNumber: '2' }]
         localStorage.setItem(m.getStorageKey('2026'), JSON.stringify(m.sampleLogs))
         gates.path.resolve()
