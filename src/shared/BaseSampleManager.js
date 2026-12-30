@@ -1116,6 +1116,8 @@ class BaseSampleManager {
                 if (result) {
                     this.lastSavedDataHash = writtenHash;
                     this.log('✅ 자동 저장 완료');
+                } else {
+                    this.showToast?.('자동 저장에 실패했습니다. 자동 저장 폴더를 확인해 주세요.', 'error');
                 }
             }
         } catch (error) {

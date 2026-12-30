@@ -7,6 +7,7 @@ const { app, BrowserWindow, Menu, ipcMain, dialog, session, shell } = require('e
 const path = require('node:path');
 const fs = require('node:fs');
 const { autoUpdater } = require('electron-updater');
+const { isInsideDir } = require('./shared/path-allow');
 
 /**
  * 최소 .env 로더 (dotenv 의존성 없이 동작)
@@ -142,6 +143,9 @@ const ipcRateLimiter = (() => {
     };
 })();
 
+/** 저장 창에서 사용자가 고른 파일 경로 (SAMPL-1-231). 정확히 그 파일만 허용한다. */
+const userChosenSavePaths = new Set();
+
 /**
  * 허용된 경로인지 검증 (Path Traversal 방지)
  * realpath를 사용하여 심볼릭 링크 해석 후 실제 경로 확인
@@ -240,13 +244,17 @@ async function validateFilePath(filePath) {
                 } catch {
                     realAllowedDir = allowedDir;
                 }
-                return realPath.startsWith(realAllowedDir + path.sep) || realPath === realAllowedDir;
+                return isInsideDir(realAllowedDir, realPath);
             } catch {
                 return false;
             }
         }));
 
-        if (!allowedChecks.some(Boolean)) {
+        // 저장 창에서 사용자가 직접 고른 파일은 허용 폴더 밖(USB 등)이어도 그 파일만 허용한다.
+        // 렌더러가 보낸 임의 경로가 아니라 main 의 다이얼로그가 돌려준 경로만 기억한다.
+        const chosenByUser = [...userChosenSavePaths].some((p) => path.relative(p, absolutePath) === '');
+
+        if (!allowedChecks.some(Boolean) && !chosenByUser) {
             return { valid: false, error: '허용되지 않은 경로입니다.' };
         }
 
@@ -775,6 +783,7 @@ ipcMain.handle('save-file-dialog', async (event, options) => {
     });
 
     if (!result.canceled && result.filePath) {
+        userChosenSavePaths.add(path.resolve(result.filePath));
         return result.filePath;
     }
     return null;

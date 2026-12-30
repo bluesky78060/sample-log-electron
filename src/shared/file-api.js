@@ -57,6 +57,7 @@ function createFileAPI(sampleType) {
                 });
                 if (filePath) {
                     const result = await window.electronAPI.writeFile(filePath, content);
+                    if (!result.success) window.showToast?.(`파일을 저장하지 못했습니다. ${result.error || ''}`.trim(), 'error');
                     return result.success;
                 }
                 return false;
