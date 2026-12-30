@@ -1,13 +1,14 @@
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect, beforeAll, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 // SAMPL-1-230 감사 20(부숙후기, 환경부고시 제2025-165호) + 퇴비 엑셀 가져오기 면적
 let M
+const W = { BaseSampleManager: class {} }
 beforeAll(() => {
     const src = readFileSync(resolve(process.cwd(), 'src/compost/compost-script.js'), 'utf8')
         .replace(/document\.addEventListener\('DOMContentLoaded'[\s\S]*$/, '')
-    M = new Function('window', `${src}\nreturn CompostSampleManager;`)({ BaseSampleManager: class {} }) // eslint-disable-line no-new-func
+    M = new Function('window', `${src}\nreturn CompostSampleManager;`)(W) // eslint-disable-line no-new-func
 })
 const m = () => Object.create(M.prototype)
 const judge = (maturity, area) => m().autoJudgeCompost({ maturity }, '기타', { farmArea: String(area), farmAreaUnit: 'm2' })
@@ -104,7 +105,7 @@ describe('목록 수정 — 판정·업로드·함수율 (재리뷰)', () => {
         const x = m()
         Object.assign(x, {
             selectedYear: '2027', findLog: () => log, saveLogs: () => true, log: () => {}, showToast: () => {},
-            syncCompostTestResultsToFirestore: (r) => synced.push(Object.keys(r)), filterAndRenderLogs: () => {},
+            syncCompostResultFields: (id) => synced.push([id]), filterAndRenderLogs: () => {},
             commitResultWithLog(key, results, k, prev, touch) {
                 localStorage.setItem(key, JSON.stringify(results)); touch?.(); return this.saveLogs()
             }
@@ -148,5 +149,75 @@ describe('평 환산은 반올림 전 값으로 판정 (재리뷰)', () => {
         expect(m().formatAreaSqm(m().getAreaInSqm('453.5', 'pyeong'))).toBe('1,499.1')
         expect(m().formatAreaSqm(1499.96)).toBe('1,499.9')
         expect(m().formatAreaSqm(2000)).toBe('2,000')
+    })
+})
+
+describe('목록 수정 — 값이 그대로면 아무것도 안 함·바뀐 필드만 업로드·판정 버튼 (3차 리뷰)', () => {
+    let saves
+    const setup = (log, result, cloudHas = true) => {
+        localStorage.clear()
+        localStorage.setItem('compostTestResults_2027', JSON.stringify({ L1: result }))
+        saves = []
+        W.firestoreDb = {
+            isEnabled: () => true,
+            get: async () => (cloudHas ? { id: 'L1' } : null),
+            save: async (type, year, id, data) => { saves.push({ id, data }); return true },
+        }
+        const x = m()
+        Object.assign(x, {
+            selectedYear: '2027', findLog: () => log, saveLogs: vi.fn(() => true), log: () => {}, showToast: () => {},
+            filterAndRenderLogs: () => {},
+            commitResultWithLog(key, results, k, prev, touch) {
+                localStorage.setItem(key, JSON.stringify(results)); touch?.(); return this.saveLogs()
+            }
+        })
+        return x
+    }
+    const stored = () => JSON.parse(localStorage.getItem('compostTestResults_2027')).L1
+    const flush = () => new Promise((r) => setTimeout(r, 0))
+    const cattle = () => ({ id: 'L1', farmArea: '2000', farmAreaUnit: 'm2', animalType: '소', maturity: '부숙완료', moisture: '50', testResult: 'fail' })
+    const manualFail = () => ({ id: 'L1', maturity: '부숙완료', moisture: '50', salinity: '1', judgment: 'fail' })
+
+    it('함수율 칸을 그대로 두고 벗어나면 손으로 고른 부적합을 지우지 않는다', async () => {
+        const log = cattle()
+        const x = setup(log, manualFail())
+        x.updateMoisture('L1', '50')
+        await flush()
+        expect(stored().judgment).toBe('fail')
+        expect(log.testResult).toBe('fail')
+        expect(x.saveLogs).not.toHaveBeenCalled()
+        expect(saves).toEqual([])
+    })
+    it('클라우드에는 바뀐 필드만 — 다른 PC가 고친 염분·판정을 옛 값으로 되돌리지 않는다', async () => {
+        const x = setup({ ...cattle(), testResult: 'pass' }, { ...manualFail(), judgment: 'pass' })
+        x.updateMoisture('L1', '60')
+        await flush()
+        expect(saves).toHaveLength(1)
+        expect(Object.keys(saves[0].data).sort()).toEqual(['_resultKey', 'id', 'moisture', 'updatedAt'])
+        expect(saves[0].data.moisture).toBe('60')
+    })
+    it('판정을 비운 경우에는 판정도 함께 올린다', async () => {
+        const x = setup({ ...cattle(), testResult: 'pass' }, { ...manualFail(), judgment: 'pass' })
+        x.updateMoisture('L1', '80')
+        await flush()
+        expect(saves[0].data).toMatchObject({ moisture: '80', judgment: '' })
+        expect(saves[0].data.salinity).toBeUndefined()
+    })
+    it('클라우드에 그 문서가 없으면 반쪽 문서 대신 결과 전체를 올린다', async () => {
+        const x = setup({ ...cattle(), testResult: 'pass' }, { ...manualFail(), judgment: 'pass' }, false)
+        x.updateMoisture('L1', '60')
+        await flush()
+        expect(saves[0].data).toMatchObject({ moisture: '60', maturity: '부숙완료', salinity: '1', judgment: 'pass' })
+    })
+    it('목록 판정 버튼은 저장된 결과의 판정도 바꾸고 자동 판정으로 덮지 않는다', async () => {
+        const log = { ...cattle(), testResult: 'pass' }
+        const x = setup(log, { ...manualFail(), judgment: 'pass' })
+        x.toggleTestResult('L1')   // 적합 → 부적합 (값은 자동 판정이면 적합)
+        await flush()
+        expect(log.testResult).toBe('fail')
+        expect(stored().judgment).toBe('fail')
+        expect(saves).toHaveLength(1)
+        expect(saves[0].data).toMatchObject({ judgment: 'fail' })
+        expect(saves[0].data.moisture).toBeUndefined()
     })
 })

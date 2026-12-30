@@ -1395,15 +1395,15 @@ class CompostSampleManager extends window.BaseSampleManager {
             this.notifyEditTargetMissing('toggleTestResult', { requestedId: id });
             return;
         }
-        if (!log.testResult || log.testResult === '') {
-            log.testResult = 'pass';
-        } else if (log.testResult === 'pass') {
-            log.testResult = 'fail';
-        } else {
-            log.testResult = '';
+        const judgment = !log.testResult ? 'pass' : log.testResult === 'pass' ? 'fail' : '';
+        const touch = () => { log.testResult = judgment; log.updatedAt = new Date().toISOString(); };
+        // 직원이 누른 값이다 — 저장된 결과의 판정도 그대로 맞춘다(자동 판정으로 덮지 않는다)
+        const r = this.commitListResult(id, { judgment }, touch);
+        if (r === false) return;
+        if (r === null) {
+            touch();
+            if (!this.saveLogs()) return; // 목록은 되돌려 다시 그렸다
         }
-        log.updatedAt = new Date().toISOString();
-        if (!this.saveLogs()) return; // 목록은 되돌려 다시 그렸다
         this.filterAndRenderLogs();
     }
 
@@ -1426,8 +1426,7 @@ class CompostSampleManager extends window.BaseSampleManager {
 
     /**
      * 목록 칸(부숙도·함수율) 수정 — 저장된 분석결과도 같은 값으로 쓴다 (SAMPL-1-230).
-     * 결과 창·검정결과 내보내기는 결과 쪽 값을 먼저 읽는다. 클라우드에는 바꾼 한 건만 올린다 —
-     * 연도 전체를 올리면 이 PC의 오래된 다른 접수 결과가 다른 PC의 최신 결과를 덮는다.
+     * 결과 창·검정결과 내보내기는 결과 쪽 값을 먼저 읽는다.
      */
     updateResultField(id, key, value, caller) {
         const logItem = this.findLog(id);
@@ -1436,35 +1435,47 @@ class CompostSampleManager extends window.BaseSampleManager {
             this.notifyEditTargetMissing(caller, { requestedId: id });
             return;
         }
-        const results = this.loadAllCompostTestResults();
-        const prev = results[id];
-        const next = prev && { ...prev, [key]: value, updatedAt: new Date().toISOString() };
+        // 값이 그대로면 아무것도 하지 않는다 — 칸에서 벗어나기만 해도 불려 손으로 고른 판정을 지웠다
+        if (String(logItem[key] ?? '') === String(value ?? '')) return;
+        const prev = this.loadAllCompostTestResults()[id];
+        const patch = { [key]: value };
         // 저장된 판정이 새 값의 자동 판정과 어긋나면 미판정으로 비운다 — 「부숙중기·적합」이 남아 내보내졌다.
         // 손으로 고른 판정인지 저장값으로는 알 수 없어, 맞는 판정은 두고 어긋날 때만 사람이 다시 보게 한다
-        const cleared = !!(next?.judgment && this.autoJudgeCompost(next, logItem.animalType || '', logItem) !== next.judgment);
-        if (cleared) next.judgment = '';
+        const cleared = !!(prev?.judgment && this.autoJudgeCompost({ ...prev, ...patch }, logItem.animalType || '', logItem) !== prev.judgment);
+        if (cleared) patch.judgment = '';
         const touch = () => {
             logItem[key] = value;
-            if (next) logItem.testResult = next.judgment || '';
+            if (prev) logItem.testResult = cleared ? '' : (prev.judgment || '');
             logItem.updatedAt = new Date().toISOString();
         };
-        if (prev) {
-            results[id] = next;
-            if (!this.commitResultWithLog(`compostTestResults_${this.selectedYear}`, results, id, prev, touch)) {
-                this.filterAndRenderLogs(); // 칸을 저장된 값으로 되돌린다
-                return;
-            }
-            this._cachedCompostResults = results;
-            this.syncCompostTestResultsToFirestore({ [id]: results[id] });
-            if (cleared) {
-                this.filterAndRenderLogs();
-                this.showToast('바꾼 값과 판정이 맞지 않아 판정을 비웠습니다. 분석결과 창에서 다시 판정하세요.', 'warning');
-            }
-        } else {
+        const r = this.commitListResult(id, patch, touch);
+        if (r === false) return;
+        if (r === null) {
             touch();
             if (!this.saveLogs()) return; // 칸은 저장된 값으로 다시 그렸다
+        } else if (cleared) {
+            this.filterAndRenderLogs();
+            this.showToast('바꾼 값과 판정이 맞지 않아 판정을 비웠습니다. 분석결과 창에서 다시 판정하세요.', 'warning');
         }
         this.log(`${key} 업데이트:`, id, value);
+    }
+
+    /**
+     * 목록에서 바꾼 필드를 저장된 분석결과에 쓰고 접수와 함께 저장한다.
+     * @returns {null|boolean} null = 결과가 없다(호출자가 접수만 저장), false = 저장 실패(되돌려 다시 그렸다)
+     */
+    commitListResult(id, patch, touch) {
+        const results = this.loadAllCompostTestResults();
+        const prev = results[id];
+        if (!prev) return null;
+        results[id] = { ...prev, ...patch, updatedAt: new Date().toISOString() };
+        if (!this.commitResultWithLog(`compostTestResults_${this.selectedYear}`, results, id, prev, touch)) {
+            this.filterAndRenderLogs(); // 칸을 저장된 값으로 되돌린다
+            return false;
+        }
+        this._cachedCompostResults = results;
+        this.syncCompostResultFields(id, { ...patch, updatedAt: results[id].updatedAt }, results[id]);
+        return true;
     }
 
     // ========================================
@@ -2964,6 +2975,23 @@ class CompostSampleManager extends window.BaseSampleManager {
             if (entries.length === 0) return;
             const documents = entries.map(([docKey, data]) => ({ ...data, id: docKey, _resultKey: docKey }));
             await window.firestoreDb.batchSave('compostTestResults', year, documents);
+        } catch (e) {
+            (window.logger?.error || console.error)('퇴·액비 Firestore 동기화 실패:', e);
+        }
+    }
+
+    /**
+     * 결과 한 건의 바뀐 필드만 올린다 — 이 PC의 옛 값이 다른 PC가 고친 필드를 덮지 않게.
+     * 클라우드에 그 문서가 없으면 반쪽 문서가 생기지 않게 결과 전체를 올린다.
+     * 충돌 해결은 하지 않는다(동기화는 SAMPL-1-229).
+     */
+    async syncCompostResultFields(id, fields, full) {
+        if (!window.firestoreDb?.isEnabled()) return;
+        try {
+            const year = parseInt(this.selectedYear, 10);
+            const docId = String(id);
+            const exists = await window.firestoreDb.get('compostTestResults', year, docId);
+            await window.firestoreDb.save('compostTestResults', year, docId, { ...(exists ? fields : full), id: docId, _resultKey: docId });
         } catch (e) {
             (window.logger?.error || console.error)('퇴·액비 Firestore 동기화 실패:', e);
         }
