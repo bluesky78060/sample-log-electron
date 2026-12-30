@@ -247,13 +247,11 @@ class CompostSampleManager extends window.BaseSampleManager {
     // Override: 저장 후 hook (자동 저장)
     // ========================================
 
-    async onAfterSave(data) {
-        // 자동 저장 (Electron 환경) — 백업 파일을 덮기 전 확인은 다른 저장 경로와 같다 (SAMPL-1-227)
-        if (window.isElectron && this.FileAPI?.autoSavePath && document.getElementById('autoSaveToggle')?.checked
-            && await this.canWriteAutoSave()) {
-            const autoSaveContent = JSON.stringify(data, null, 2);
-            this.FileAPI.autoSave(autoSaveContent);
-        }
+    async onAfterSave() {
+        // 자동 저장 (Electron 환경) — 백업 파일을 덮기 전 확인과 쓸 경로·목록은 다른 저장 경로와 같다 (SAMPL-1-227)
+        if (!window.isElectron || !this.FileAPI?.autoSavePath || !document.getElementById('autoSaveToggle')?.checked) return;
+        const target = await this.prepareAutoSave();
+        if (target) this.FileAPI.autoSave(JSON.stringify(target.logs, null, 2), target.path);
     }
 
     // ========================================
@@ -2300,11 +2298,13 @@ class CompostSampleManager extends window.BaseSampleManager {
 
     setupAutoSaveHandlers() {
         const autoSaveToFile = async () => {
-            if (!(await this.canWriteAutoSave())) return false; // 빈 목록·남의 백업을 덮지 않게 (SAMPL-1-227)
+            const target = await this.prepareAutoSave(); // 확인을 마친 경로·목록 한 묶음 — 빈 목록·남의 백업을 덮지 않게 (SAMPL-1-227)
+            if (!target) return false;
             return await SampleUtils.performAutoSave({
                 FileAPI: this.FileAPI,
                 moduleKey: 'compost',
-                data: this.sampleLogs,
+                data: target.logs,
+                path: target.path,
                 webFileHandle: this.autoSaveFileHandle,
                 log: (...args) => this.log(...args)
             });

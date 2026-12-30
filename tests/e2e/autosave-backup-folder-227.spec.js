@@ -100,3 +100,57 @@ test('compost: 저장 직후 자동 저장도 지금 목록에 없는 백업 접
     expect(await page.evaluate(() => /** @type {any} */ (window).__writes)).toEqual([]);
     expect(dialogs.filter((m) => m.includes('더 나중에 고친 접수'))).toHaveLength(1);
 });
+
+// 파일 확인 응답이 늦은 사이 연도를 바꿀 때 (2라운드 PR 리뷰 MAJOR) — 2027-01 첫 실행, 2026 에만 접수가 있다
+for (const t of [{ page: 'soil', type: 'soil', mgr: 'soilManager', storage: 'soilSampleLogs' },
+    { page: 'water', type: 'water', mgr: 'waterManager', storage: 'waterSampleLogs' }]) {
+    test(`${t.page}: 새해 첫 실행에서 2026↔2027 을 오가며 늦은 확인 응답이 와도 각 해의 파일에 그 해 목록만 쓴다`, async ({ page }) => {
+        test.setTimeout(60000);
+        await page.clock.setFixedTime(new Date('2027-01-05T09:00:00'));
+        await page.addInitScript(({ type, storage }) => {
+            const files = /** @type {Record<string, string>} */ ({});
+            const a = [{ id: 'a2026', receptionNumber: '1', name: '가짜농가', date: '2026-12-20' }];
+            files[`/fake/backup/auto-save-${type}-2026.json`] = JSON.stringify({ version: '2.0', totalRecords: 1, data: a });
+            if (!sessionStorage.getItem('seeded')) {
+                sessionStorage.setItem('seeded', '1');
+                localStorage.setItem(`${type}AutoSaveFolderSelected`, 'true');
+                localStorage.setItem(`${type}AutoSaveEnabled`, 'true');
+                localStorage.setItem(`${storage}_2026`, JSON.stringify(a));
+            }
+            /** @type {any} */ (window).__writes = [];
+            /** @type {any} */ (window).electronAPI = {
+                isElectron: true,
+                getAppPath: async () => '/fake/app',
+                getAutoSaveFolder: async () => '/fake/backup',
+                getAutoSavePath: async (/** @type {string} */ ty, /** @type {string} */ y) => `/fake/backup/auto-save-${ty}-${y}.json`,
+                // 느린 백업 폴더 — 연도를 바꿀 틈이 생긴다
+                readFile: (/** @type {string} */ p) => new Promise((r) => setTimeout(() =>
+                    r(p in files ? { success: true, content: files[p] } : { success: false, notFound: true }), 1500)),
+                writeFile: async (/** @type {string} */ p, /** @type {string} */ c) => {
+                    const parsed = JSON.parse(c);
+                    /** @type {any} */ (window).__writes.push({ p, ids: (Array.isArray(parsed) ? parsed : parsed.data).map((/** @type {any} */ r) => r.id) });
+                    files[p] = c;
+                    return { success: true };
+                },
+            };
+        }, { type: t.type, storage: t.storage });
+        const dialogs = /** @type {string[]} */ ([]);
+        page.on('dialog', (d) => { dialogs.push(d.message()); d.dismiss(); });
+        await page.goto(`/${t.page}/`);
+        await page.waitForFunction((mgr) => !!(/** @type {any} */ (window))[mgr]?.selectedYear, t.mgr);
+
+        await page.selectOption('#yearSelect', '2026');
+        await page.waitForTimeout(3300); // 지연 저장이 2026 파일 확인을 시작한다
+        await page.selectOption('#yearSelect', '2027'); // 확인 응답(1.5초)이 오기 전에 바꾼다
+        await page.waitForTimeout(5500); // 2027 의 지연 저장까지
+        await page.selectOption('#yearSelect', '2026');
+        await page.waitForTimeout(5500);
+
+        const writes = await page.evaluate(() => /** @type {any} */ (window).__writes);
+        expect(dialogs).toEqual([]); // 다른 해 목록과 견줘 「파일에만 있는 접수」를 묻지 않는다
+        expect(writes.filter((/** @type {any} */ w) => w.p.endsWith('-2027.json'))).toEqual([]); // 빈 올해 대장은 파일을 만들지 않는다
+        for (const w of writes) expect(w.ids).toEqual(['a2026']);
+        expect(writes.length).toBeGreaterThan(0);
+        expect(await page.evaluate((s) => localStorage.getItem(`${s}_2027`) ?? '', t.storage)).not.toContain('a2026');
+    });
+}

@@ -1082,23 +1082,52 @@ class BaseSampleManager {
 
             // 데이터가 변경된 경우만 저장
             if (currentDataHash !== this.lastSavedDataHash) {
-                if (!(await this.canWriteAutoSave())) return;
+                const target = await this.prepareAutoSave();
+                if (!target) return;
+                // 해시는 실제로 쓰는 목록에서 — 확인을 기다리는 사이 목록이 바뀌었을 수 있다
+                const writtenHash = this.hashData(target.logs);
+                if (writtenHash === this.lastSavedDataHash) return;
                 const content = JSON.stringify({
                     version: '2.0',
                     exportDate: new Date().toISOString(),
-                    totalRecords: this.sampleLogs.length,
-                    data: this.sampleLogs
+                    totalRecords: target.logs.length,
+                    data: target.logs
                 }, null, 2);
-                const result = await this.FileAPI.autoSave(content);
+                const result = await this.FileAPI.autoSave(content, target.path);
 
                 if (result) {
-                    this.lastSavedDataHash = currentDataHash;
+                    this.lastSavedDataHash = writtenHash;
                     this.log('✅ 자동 저장 완료');
                 }
             }
         } catch (error) {
             this.log('자동 저장 실패:', error);
         }
+    }
+
+    /**
+     * 자동저장에 쓸 묶음 — 같은 연도의 경로와 목록 (SAMPL-1-227). 쓰는 쪽은 이 경로에 이 목록을 쓴다.
+     * 확인(canWriteAutoSave)을 기다리는 사이 연도가 바뀌면 바뀐 연도의 경로부터 다시 확인한다.
+     * @returns {Promise<{path: string | null, logs: Array} | null>} 쓰지 말아야 하면 null
+     */
+    async prepareAutoSave() {
+        if (localStorage.getItem(`${this.moduleKey}AutoSaveEnabled`) !== 'true') return null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+            const year = String(this.selectedYear);
+            // 메모리 목록이 아직 이 연도의 것이 아니다(연도를 바꾸고 읽는 중) — 읽기를 마치면 다시 저장된다
+            if (this._bucketBase?.year !== year) return null;
+            if (window.isElectron && this.FileAPI) {
+                // 폴더를 고른 흐름은 초기화 때의 연도로 경로를 잡는다 — 보고 있는 연도의 파일로 맞춘다
+                const yearPath = await window.electronAPI.getAutoSavePath(this.FileAPI.sampleType, year);
+                if (String(this.selectedYear) !== year) continue;
+                this.FileAPI.autoSavePath = yearPath;
+            }
+            if (!(await this.canWriteAutoSave())) return null;
+            const path = this.FileAPI?.autoSavePath ?? null;
+            if (window.isElectron && path !== this._autoSaveCheckedPath) continue; // 다른 경로를 확인했다 — 지금 경로부터 다시
+            return { path, logs: JSON.parse(JSON.stringify(this.sampleLogs)) };
+        }
+        return null;
     }
 
     /**
@@ -1124,7 +1153,11 @@ class BaseSampleManager {
 
     /** @param {string} filePath @param {boolean} unsavedEmpty @returns {Promise<boolean>} */
     async _checkAutoSaveFile(filePath, unsavedEmpty) {
+        // 응답을 기다리는 사이 연도·경로가 바뀌면 이 확인은 버린다 — 바뀐 쪽은 다음 저장이 따로 확인한다
+        const year = String(this.selectedYear);
+        const moved = () => String(this.selectedYear) !== year || this.FileAPI?.autoSavePath !== filePath;
         const res = await window.electronAPI.readFile(filePath).catch(() => null);
+        if (moved()) return false;
         let records = [];
         if (res?.success) {
             try {
@@ -1141,8 +1174,10 @@ class BaseSampleManager {
         }
         if (unsavedEmpty) {
             // 폴더를 고른 흐름은 초기화 때의 연도로 경로를 잡는다 — 보고 있는 연도의 파일일 때만 복원한다
-            const yearPath = await window.electronAPI.getAutoSavePath(this.FileAPI.sampleType, this.selectedYear);
-            if (!records.length || yearPath !== filePath) return false;
+            const yearPath = await window.electronAPI.getAutoSavePath(this.FileAPI.sampleType, year);
+            if (!records.length || yearPath !== filePath || moved()) return false;
+            // 기다리는 사이 이 연도에 접수했으면 복원하지 않는다 — 다음 저장이 그 목록으로 다시 확인한다
+            if (this.sampleLogs.length || localStorage.getItem(this.getStorageKey(year)) !== null) return false;
             const prepare = (d) => this.getAdditionalMigrations().reduce((out, m) => m(out) || out, d);
             if (await this.restoreFromAutoSave(records, prepare)) {
                 this._autoSaveCheckedPath = filePath;

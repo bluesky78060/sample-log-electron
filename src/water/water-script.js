@@ -1856,11 +1856,13 @@ class WaterSampleManager extends window.BaseSampleManager {
         let autoSaveFileHandle = null;
 
         const autoSaveToFile = async () => {
-            if (!(await this.canWriteAutoSave())) return false; // 빈 목록·남의 백업을 덮지 않게 (SAMPL-1-227)
+            const target = await this.prepareAutoSave(); // 확인을 마친 경로·목록 한 묶음 — 빈 목록·남의 백업을 덮지 않게 (SAMPL-1-227)
+            if (!target) return false;
             return await SampleUtils.performAutoSave({
                 FileAPI: this.FileAPI,
                 moduleKey: 'water',
-                data: this.sampleLogs,
+                data: target.logs,
+                path: target.path,
                 webFileHandle: autoSaveFileHandle,
                 log: (...args) => this.log(...args)
             });

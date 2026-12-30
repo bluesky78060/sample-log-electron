@@ -123,3 +123,208 @@ describe('canWriteAutoSave', () => {
         expect(m.restoreFromAutoSave).not.toHaveBeenCalled()
     })
 })
+
+// 리뷰가 지연 응답으로 재현한 두 결함 — 확인을 기다리는 사이 연도가 바뀌거나 목록이 바뀐다
+describe('자동 저장 — 확인 응답이 늦을 때', () => {
+    const pathOf = (y) => `/fake/backup/auto-save-test-${y}.json`
+    const P26 = pathOf('2026'), P27 = pathOf('2027')
+    const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r }); return { promise, resolve } }
+    const tick = () => new Promise(r => setTimeout(r, 0))
+
+    /** 파일은 files 에만 있다. gates[path] 가 있으면 그 읽기는 풀어 줄 때까지 기다린다 */
+    function harness(year, files) {
+        const gates = {}
+        const m = new window.BaseSampleManager({ moduleKey: 'test', moduleName: '테스트', storageKey: 'testSampleLogs', autoSaveFile: 'x.json' })
+        m.showToast = vi.fn()
+        m.filterAndRenderLogs = vi.fn()
+        m.updateRecordCount = vi.fn()
+        m.triggerAutoSave = vi.fn()
+        m.generateNextReceptionNumber = () => ''
+        m.FileAPI = {
+            sampleType: 'test',
+            autoSavePath: pathOf(year),
+            autoSave: vi.fn(async (content, path = m.FileAPI.autoSavePath) => {
+                const parsed = JSON.parse(content)
+                files[path] = Array.isArray(parsed) ? parsed : parsed.data
+                return true
+            }),
+        }
+        window.electronAPI = {
+            getAutoSavePath: vi.fn(async (t, y) => { if (gates.path) await gates.path.promise; return pathOf(y) }),
+            readFile: vi.fn(async (p) => {
+                if (gates[p]) await gates[p].promise
+                return p in files ? { success: true, content: JSON.stringify({ version: '2.0', data: files[p] }) } : { success: false, notFound: true }
+            }),
+        }
+        localStorage.setItem('testAutoSaveEnabled', 'true')
+        m.selectedYear = year
+        m._bucketBase = { year }
+        return { m, gates }
+    }
+    /** 연도를 바꾼다 — loadYearData 처럼 연도가 먼저 바뀌고 목록·경로는 그 뒤에 따라온다 */
+    function switchYear(m, year) {
+        m.selectedYear = year
+        m.sampleLogs = m.safeParseArray(m.getStorageKey(year))
+        m._bucketBase = { year }
+        m.FileAPI.autoSavePath = pathOf(year)
+    }
+
+    beforeEach(() => { localStorage.clear(); window.isElectron = true })
+    afterEach(() => { window.isElectron = undefined; vi.restoreAllMocks() })
+
+    it('2026 파일을 확인하는 사이 2027 로 바꾸면 확인하지 않은 2027 파일에 쓰지 않는다', async () => {
+        const files = { [P27]: [{ id: 'other-pc', receptionNumber: '1' }] } // 2026 파일은 없다 — 2026 확인은 그대로 통과한다
+        const { m, gates } = harness('2026', files)
+        localStorage.setItem(m.getStorageKey('2026'), JSON.stringify([{ id: 'a', receptionNumber: '1' }]))
+        localStorage.setItem(m.getStorageKey('2027'), JSON.stringify([{ id: 'c', receptionNumber: '1' }]))
+        m.sampleLogs = m.safeParseArray(m.getStorageKey('2026'))
+        const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+        gates[P26] = deferred()
+        const saving = m.performAutoSave()
+        await vi.waitFor(() => expect(window.electronAPI.readFile).toHaveBeenCalledWith(P26))
+        switchYear(m, '2027')
+        gates[P26].resolve()
+        await saving
+        expect(files[P27]).toEqual([{ id: 'other-pc', receptionNumber: '1' }]) // 2027 파일은 확인 없이 덮이지 않았다
+        expect(P26 in files).toBe(false) // 바뀐 뒤의 목록(2027)을 2026 파일에 쓰지도 않는다
+
+        await m.performAutoSave() // 다음 저장은 2027 파일을 따로 확인한다 — 다른 PC 의 접수가 있어 묻고, 취소했다
+        expect(confirm).toHaveBeenCalledOnce()
+        expect(files[P27]).toEqual([{ id: 'other-pc', receptionNumber: '1' }])
+    })
+
+    it('빈 목록 복원을 확인하는 사이 2027 로 바꾸면 2026 백업을 2027 대장에 넣지 않는다', async () => {
+        const files = { [P26]: [{ id: 'a', receptionNumber: '1', name: '가짜농가' }] }
+        const { m, gates } = harness('2026', files)
+        m.sampleLogs = []
+        const checking = m.canWriteAutoSave()
+        await vi.waitFor(() => expect(window.electronAPI.readFile).toHaveBeenCalledWith(P26))
+        gates.path = deferred() // 복원 직전 「보고 있는 연도의 파일인가」 응답이 늦다
+        await tick()
+        switchYear(m, '2027')
+        gates.path.resolve()
+        expect(await checking).toBe(false)
+        expect(localStorage.getItem(m.getStorageKey('2027'))).toBe(null)
+        expect(m.sampleLogs).toEqual([])
+    })
+
+    it('확인하는 사이 접수했다가 지워도 마지막 파일은 빈 목록이다 — 해시는 실제로 쓴 목록에서', async () => {
+        const files = {}
+        const { m, gates } = harness('2026', files)
+        localStorage.setItem(m.getStorageKey('2026'), '[]') // 저장된 빈 목록
+        m.sampleLogs = []
+        gates[P26] = deferred()
+        const saving = m.performAutoSave()
+        await vi.waitFor(() => expect(window.electronAPI.readFile).toHaveBeenCalledWith(P26))
+        m.sampleLogs = [{ id: 'b', receptionNumber: '1' }] // 확인을 기다리는 사이 접수 B
+        localStorage.setItem(m.getStorageKey('2026'), JSON.stringify(m.sampleLogs))
+        gates[P26].resolve()
+        await saving
+        expect(files[P26]).toEqual([{ id: 'b', receptionNumber: '1' }])
+
+        m.sampleLogs = [] // B 를 지웠다
+        localStorage.setItem(m.getStorageKey('2026'), '[]')
+        await m.performAutoSave()
+        expect(files[P26]).toEqual([])
+    })
+
+    it('모두 지우면 실제 파일이 빈 목록으로 바뀐다', async () => {
+        const files = { [P26]: [{ id: 'a', receptionNumber: '1' }] }
+        const { m } = harness('2026', files)
+        localStorage.setItem(m.getStorageKey('2026'), JSON.stringify([{ id: 'a', receptionNumber: '1' }]))
+        m.sampleLogs = m.safeParseArray(m.getStorageKey('2026'))
+        await m.performAutoSave()
+        m.sampleLogs = []
+        localStorage.setItem(m.getStorageKey('2026'), '[]')
+        await m.performAutoSave()
+        expect(files[P26]).toEqual([])
+    })
+
+    it('경로를 묻는 사이 2027 로 바꾸면 2027 목록을 2026 파일에 쓰지 않는다', async () => {
+        const files = {}
+        const { m, gates } = harness('2026', files)
+        localStorage.setItem(m.getStorageKey('2026'), JSON.stringify([{ id: 'a', receptionNumber: '1' }]))
+        localStorage.setItem(m.getStorageKey('2027'), JSON.stringify([{ id: 'c', receptionNumber: '1' }]))
+        m.sampleLogs = m.safeParseArray(m.getStorageKey('2026'))
+        gates.path = deferred()
+        const saving = m.performAutoSave()
+        await vi.waitFor(() => expect(window.electronAPI.getAutoSavePath).toHaveBeenCalledWith('test', '2026'))
+        switchYear(m, '2027')
+        gates.path.resolve()
+        await saving
+        expect(files[P26]).toBeUndefined()
+        expect(files[P27] ?? [{ id: 'c', receptionNumber: '1' }]).toEqual([{ id: 'c', receptionNumber: '1' }])
+    })
+
+    it('확인하는 사이 자동 저장을 끄면 쓰지 않는다', async () => {
+        const files = {}
+        const { m, gates } = harness('2026', files)
+        localStorage.setItem(m.getStorageKey('2026'), JSON.stringify([{ id: 'a', receptionNumber: '1' }]))
+        m.sampleLogs = m.safeParseArray(m.getStorageKey('2026'))
+        gates.path = deferred()
+        const saving = m.performAutoSave()
+        await vi.waitFor(() => expect(window.electronAPI.getAutoSavePath).toHaveBeenCalled())
+        localStorage.setItem('testAutoSaveEnabled', 'false')
+        gates.path.resolve()
+        await saving
+        expect(files).toEqual({})
+    })
+
+    it('연도를 바꾸고 아직 다 읽지 못했으면(메모리는 옛 해 목록) 새 해 파일에 쓰지 않는다', async () => {
+        const files = {}
+        const { m } = harness('2026', files)
+        localStorage.setItem(m.getStorageKey('2026'), JSON.stringify([{ id: 'a', receptionNumber: '1' }]))
+        m.sampleLogs = m.safeParseArray(m.getStorageKey('2026'))
+        m.selectedYear = '2027' // loadYearData 가 연도만 바꾸고 아직 읽는 중이다 — 목록·기준은 2026 그대로
+        await m.performAutoSave()
+        expect(files).toEqual({})
+    })
+
+    it('복원을 확인하는 사이 접수하면 복원하지 않고, 다음 저장이 그 목록으로 백업을 다시 확인한다', async () => {
+        const files = { [P26]: [{ id: 'a', receptionNumber: '1' }] }
+        const { m, gates } = harness('2026', files)
+        m.sampleLogs = []
+        m.restoreFromAutoSave = vi.fn(async () => true)
+        const checking = m.canWriteAutoSave()
+        await vi.waitFor(() => expect(window.electronAPI.readFile).toHaveBeenCalledWith(P26))
+        gates.path = deferred()
+        await tick()
+        m.sampleLogs = [{ id: 'b', receptionNumber: '2' }]
+        localStorage.setItem(m.getStorageKey('2026'), JSON.stringify(m.sampleLogs))
+        gates.path.resolve()
+        expect(await checking).toBe(false)
+        expect(m.restoreFromAutoSave).not.toHaveBeenCalled()
+
+        const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+        await m.performAutoSave()
+        expect(confirm).toHaveBeenCalledOnce() // 파일에만 있는 a 를 묻는다
+        expect(files[P26]).toEqual([{ id: 'a', receptionNumber: '1' }])
+    })
+
+    it('새해 첫 실행(빈 올해 대장)은 올해 파일을 만들지 않고, 2026↔2027 을 오가며 늦은 응답이 와도 각 해의 파일에 그 해 목록만 쓴다', async () => {
+        const files = { [P26]: [{ id: 'a', receptionNumber: '1' }] }
+        const { m, gates } = harness('2027', files) // 2027-01-01 첫 실행 — 올해 대장 키가 없다
+        localStorage.setItem(m.getStorageKey('2026'), JSON.stringify([{ id: 'a', receptionNumber: '1' }, { id: 'a2', receptionNumber: '2' }]))
+        m.sampleLogs = []
+        await m.performAutoSave()
+        expect(P27 in files).toBe(false)
+
+        // 2026 으로 갔다가 2026 확인 응답이 오기 전에 2027 로 돌아온다
+        switchYear(m, '2026')
+        gates[P26] = deferred()
+        const saving = m.performAutoSave()
+        await vi.waitFor(() => expect(window.electronAPI.readFile).toHaveBeenCalledWith(P26))
+        switchYear(m, '2027')
+        gates[P26].resolve()
+        await saving
+        expect(P27 in files).toBe(false)
+        expect(files[P26]).toEqual([{ id: 'a', receptionNumber: '1' }])
+
+        // 2026 에 머물면 2026 파일에 2026 목록이 쓰인다
+        switchYear(m, '2026')
+        await m.performAutoSave()
+        expect(files[P26]).toEqual([{ id: 'a', receptionNumber: '1' }, { id: 'a2', receptionNumber: '2' }])
+        expect(P27 in files).toBe(false)
+        expect(localStorage.getItem(m.getStorageKey('2027'))).toBe(null)
+    })
+})
