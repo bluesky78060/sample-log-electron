@@ -244,7 +244,9 @@ class CompostAnalysisViewer {
                     log.receptionNumber || '', log.date || '', log.name || '',
                     log.animalType || '', log.sampleType || log.subCategory || '', log.purpose || '',
                     r.testDate || '', r.moisture || log.moisture || '', r.maturity || log.maturity || '',
-                    r.salinity || '', r.copper || '', r.zinc || '',
+                    // 화면(createRow)과 같이 지금 축종의 항목만 — 축종을 고친 뒤 옛 축종 값이 나갔다 (SAMPL-1-230 감사 15)
+                    log.animalType === '소' ? r.salinity || '' : '',
+                    log.animalType === '돼지' ? r.copper || '' : '', log.animalType === '돼지' ? r.zinc || '' : '',
                     r.judgment === 'pass' ? '적합' : r.judgment === 'fail' ? '부적합' : ''
                 ]);
             }
