@@ -2427,10 +2427,6 @@ class SoilSampleManager extends window.BaseSampleManager {
         // 그룹 수정 모드인 경우
         if (this.editingGroupIds && this.editingGroupIds.length > 0) {
             const baseReceptionNumber = formData.get('receptionNumber');
-            const isFillNumber = baseReceptionNumber.startsWith('F');
-            const baseNumber = isFillNumber
-                ? parseInt(baseReceptionNumber.replace('F', ''), 10) || 1
-                : parseInt(baseReceptionNumber, 10) || 1;
 
             const commonData = {
                 ...this.collectCommonFormData(formData),
@@ -2460,10 +2456,11 @@ class SoilSampleManager extends window.BaseSampleManager {
             const groupMembers = groupId ? this.sampleLogs.filter(l => l.groupId === groupId) : oldGroupLogs;
             const snap = this.captureSaveSnapshot('group-edit', groupMembers, oldGroupLogs[0].id, groupId || null);
             snap.formSession = this._formSession || 0;
-            const editNumbersToCheck = validParcels.map((_, index) => {
-                const num = baseNumber + index;
-                return isFillNumber ? `F${num}` : String(num);
-            });
+            const baseOf = l => (l?.receptionNumber || '').split('-')[0];
+            const editNumbersToCheck = window.SoilLogRecord.groupEditBaseNumbers(
+                validParcels.map(p => baseOf((p.origLogIds || [])
+                    .map(id => oldGroupLogs.find(l => String(l.id) === String(id))).find(Boolean)) || undefined),
+                String(baseReceptionNumber).trim(), baseOf(oldGroupLogs[0]));
             const editingIdsNow = [...this.editingGroupIds];
 
             // 🚨 **수정 경로에는 중복 검사가 아예 없었다** (SAMPL-1-168).
@@ -2548,7 +2545,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                 return picked;
             };
             validParcels.forEach((parcel, index) => {
-                const num = baseNumber + index;
+                const num = editNumbersToCheck[index];
                 const validCrops = parcel.crops.filter(c => c.name?.trim());
                 // 🚨 하위필지가 있으면 **분할하지 않는다** (SAMPL-1-161).
                 //    분할모드는 `buildSoilLogRecord`에서 `subLots: isSplit ? []`로
@@ -2578,7 +2575,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                     // 하위필지(subLots)는 작물별로 복제하지 않음
                     const picked = matchCard(parcel, validCrops.map((c, i) => ({ cropNo: i + 1, tags: [c[tagKey]] })));
                     validCrops.forEach((crop, cropIndex) => {
-                        const baseNum = isFillNumber ? `F${num}` : String(num);
+                        const baseNum = num;
                         const receptionNumber = cropIndex === 0 ? baseNum : `${baseNum}-${cropIndex}`;
                         const existingLog = picked[cropIndex];
                         newLogs.push(window.SoilLogRecord.buildSoilLogRecord(parcel, {
@@ -2595,7 +2592,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                         }));
                     });
                 } else {
-                    const receptionNumber = isFillNumber ? `F${num}` : String(num);
+                    const receptionNumber = num;
                     const existingLog = matchCard(parcel, [{ cropNo: 0, tags: validCrops.map(c => c[tagKey]) }])[0];
                     newLogs.push(window.SoilLogRecord.buildSoilLogRecord(parcel, {
                         receptionNumber,
