@@ -53,11 +53,25 @@ describe('퇴비 엑셀 가져오기 면적', () => {
     it('면적 칸을 읽는다 (쉼표·평)', () => {
         expect(build({ farmArea: '2,000' })).toMatchObject({ farmArea: '2000', farmAreaUnit: 'm2' })
         expect(build({ farmArea: '600평' })).toMatchObject({ farmArea: '600', farmAreaUnit: 'pyeong' })
-        expect(build({ farmArea: '1499.5' }).farmArea).toBe('1499')
+        // 소수를 지킨다 — 453.8평(≈1,500.17㎡)을 453평으로 내리면 1,500㎡ 기준이 낮게 잡힌다
+        expect(build({ farmArea: '453.8평' })).toMatchObject({ farmArea: '453.8', farmAreaUnit: 'pyeong' })
+        expect(build({ farmArea: '1499.5' }).farmArea).toBe('1499.5')
         expect(cfg.autoMapRules['농장면적']).toBe('farmArea')
         expect(cfg.templateConfig.headers).toContain('농장면적')
     })
     it('면적이 없으면 0이 아니라 빈 값', () => {
         expect(build({}).farmArea).toBe('')
+    })
+})
+
+describe('면적 소수 (리뷰 MAJOR)', () => {
+    it('453.8평 부숙중기는 1,500㎡ 이상이라 부적합', () => {
+        expect(m().autoJudgeCompost({ maturity: '부숙중기' }, '기타', { farmArea: '453.8', farmAreaUnit: 'pyeong' })).toBe('fail')
+    })
+    it('수정 화면 면적 칸이 소수점을 지운다면 1499.5가 14995가 된다 — 지키는지', () => {
+        expect(m().formatNumberWithCommas('1499.5')).toBe('1,499.5')
+        expect(m().formatNumberWithCommas('1500.')).toBe('1,500.')
+        expect(m().formatNumberWithCommas('12,345')).toBe('12,345')
+        expect(m().formatNumberWithCommas('')).toBe('')
     })
 })

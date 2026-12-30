@@ -406,7 +406,7 @@ class CompostSampleManager extends window.BaseSampleManager {
         // 13. Farm area (평이면 m2로 환산해서 표시)
         const tdFarmArea = document.createElement('td');
         if (logItem.farmArea) {
-            const areaValue = parseInt(logItem.farmArea, 10);
+            const areaValue = Math.round(parseFloat(logItem.farmArea) || 0);
             if (logItem.farmAreaUnit === 'pyeong') {
                 // 평 -> m2 환산 (1평 = 3.3058 m2)
                 const m2Value = Math.round(areaValue * 3.3058);
@@ -2454,8 +2454,7 @@ class CompostSampleManager extends window.BaseSampleManager {
                 const farmAddress = getVal('farmAddress') || '';
                 // 면적이 0이면 1,500㎡ 기준이 낮게 잡힌다 (SAMPL-1-230). 「평」이 붙으면 평으로 둔다
                 const areaRaw = String(getVal('farmArea') ?? '');
-                // 정수로 — 수정 화면 입력칸이 소수점을 버려 1499.5가 14995로 저장된다. 내림이라 1,500㎡ 경계는 그대로다
-                const farmArea = String(Math.floor(parseFloat(areaRaw.replace(/,/g, ''))) || '');
+                const farmArea = String(parseFloat(areaRaw.replace(/,/g, '')) || '');
                 const sampleType = getVal('sampleType') || '가축분퇴비';
                 const animalType = getVal('animalType') || '';
                 const rawMaterials = getVal('rawMaterials') || '';
@@ -3033,10 +3032,11 @@ class CompostSampleManager extends window.BaseSampleManager {
     // 유틸리티 메서드
     // ========================================
 
+    /** 면적 칸 — 소수점을 지킨다 (지우면 1499.5가 14995로 저장됐다, SAMPL-1-230) */
     formatNumberWithCommas(value) {
-        const num = String(value).replace(/[^\d]/g, '');
-        if (!num) return '';
-        return parseInt(num, 10).toLocaleString('ko-KR');
+        const [int, ...dec] = String(value).replace(/[^\d.]/g, '').split('.');
+        const head = int ? parseInt(int, 10).toLocaleString('ko-KR') : (dec.length ? '0' : '');
+        return dec.length ? `${head}.${dec.join('')}` : head;
     }
 
     parseFormattedNumber(value) {
