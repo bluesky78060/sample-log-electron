@@ -12,7 +12,7 @@
 // 그 페이지에 한 줄만 추가하면 화면이 깨진다.
 //
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 const EXPECTED_VERSION = require('../../package.json').version;
 

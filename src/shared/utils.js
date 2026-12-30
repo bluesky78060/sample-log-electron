@@ -752,7 +752,7 @@ function formatDate(date) {
  */
 function setTodayDate(dateInput) {
     if (dateInput) {
-        dateInput.valueAsDate = new Date();
+        dateInput.value = formatDate(new Date());
     }
 }
 

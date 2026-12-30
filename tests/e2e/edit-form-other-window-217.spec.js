@@ -2,9 +2,9 @@
 // SAMPL-1-217 (PR #76 리뷰): 수정 폼을 연 사이 다른 창이 같은 접수를 고치면, 폼의 옛 값으로 그 수정을 되돌리지 않는다.
 // 합성 데이터만 쓴다. 클라우드로 나가는 길은 전부 abort 한다. 두 창은 같은 컨텍스트의 두 페이지다(localStorage 공유).
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test')
+const { test, expect, thisYear, today } = require('./helpers/fixtures')
 
-const YEAR = new Date().getFullYear()
+const YEAR = thisYear()
 const CLOUD = /firebaseio\.com|firestore\.googleapis|identitytoolkit|securetoken|juso\.go\.kr|foodsafetykorea|rda\.go\.kr|nongsaro|api\.ipify|vworld/
 
 const TYPES = [
@@ -28,7 +28,7 @@ const TYPES = [
         fill: async (page) => {
             await page.fill('#samplingLocation', '봉화군 내성리')
             await page.fill('#cropName', '벼')
-            await page.fill('#samplingDate', new Date().toISOString().split('T')[0])
+            await page.fill('#samplingDate', today())
             await page.locator('label.analysis-item').first().click()
             await page.locator('input[name="purpose"]').first().evaluate(el => /** @type {HTMLElement} */ (el).click())
             await page.click('.reception-method-btn[data-method="우편"]')

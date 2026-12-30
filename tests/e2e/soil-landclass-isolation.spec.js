@@ -3,7 +3,7 @@
 // 번호만 보고 묶으면 완료 상태·흙토람 검정결과가 남의 시료로 번진다.
 //
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 const EXPECTED_VERSION = require('../../package.json').version;
 const YEAR = '2026';

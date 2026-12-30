@@ -1,8 +1,8 @@
 // @ts-check
 // 접수대장 내보내기 → 가져오기 왕복에서 작물별 면적·평 단위가 어떻게 되는지 고정한다 (SAMPL-1-207).
 // 대장 형식은 바꾸지 않기로 했다(소유자 결정) — 이 테스트는 설명서에 적은 한계가 실제 동작과 같은지 본다.
-const { test, expect } = require('@playwright/test');
-const YEAR = new Date().getFullYear();
+const { test, expect, thisYear } = require('./helpers/fixtures');
+const YEAR = thisYear();
 
 const rec = {
     id: 'r', receptionNumber: '5', date: `${YEAR}-03-01`, name: '왕복', phoneNumber: '010-0000-2070',

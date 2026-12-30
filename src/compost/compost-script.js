@@ -167,18 +167,11 @@ class CompostSampleManager extends window.BaseSampleManager {
     initViews() {
         // 오늘 날짜 설정
         if (this.dateInput) {
-            this.dateInput.valueAsDate = new Date();
+            this.dateInput.value = window.BaseSampleManager.today();
         }
 
-        // 기존 데이터 마이그레이션 (년도 없는 기존 데이터를 현재 년도로 이동)
-        const oldData = SampleUtils.safeParseJSON(this.storageKey, []);
-        if (oldData.length > 0) {
-            const yearKey = this.getStorageKey(this.selectedYear);
-            if (!localStorage.getItem(yearKey)) {
-                localStorage.setItem(yearKey, JSON.stringify(oldData));
-                this.log('기존 데이터를 년도별 저장소로 마이그레이션:', oldData.length, '건');
-            }
-        }
+        // 년도 없는 옛 저장 키 → 년도별 저장소 (한 번만, Base)
+        this.migrateYearlessData();
 
         // 리스트 뷰 제목 업데이트
         this.updateListViewTitle();
@@ -1666,7 +1659,7 @@ class CompostSampleManager extends window.BaseSampleManager {
                 }
 
                 this.pendingMailDateIds = selectedIds;
-                const today = new Date().toISOString().split('T')[0];
+                const today = window.BaseSampleManager.today();
                 if (mailDateInput) mailDateInput.value = today;
                 if (mailDateInfo) mailDateInfo.textContent = `선택한 ${selectedIds.length}건의 우편발송일자를 입력하세요.`;
                 if (mailDateModal) mailDateModal.classList.remove('hidden');
@@ -1830,7 +1823,7 @@ class CompostSampleManager extends window.BaseSampleManager {
         this.renderQuarterlySummary('statsQuarterly', byQuarter);
 
         const monthRange = document.getElementById('statsMonthRange');
-        if (monthRange) monthRange.textContent = `${new Date().getFullYear()}년 1월 ~ 12월`;
+        if (monthRange) monthRange.textContent = `${this.selectedYear}년 1월 ~ 12월`;
 
         statsModal.classList.remove('hidden');
     }
@@ -2438,7 +2431,7 @@ class CompostSampleManager extends window.BaseSampleManager {
                 { key: 'note', label: '비고' }
             ],
             getCommonData: () => ({
-                date: document.getElementById('importDate').value || new Date().toISOString().slice(0, 10),
+                date: document.getElementById('importDate').value || window.BaseSampleManager.today(),
                 name: document.getElementById('importName').value.trim(),
                 phone: document.getElementById('importPhone').value.trim(),
                 address: document.getElementById('importAddress').value.trim(),

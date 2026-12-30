@@ -8,13 +8,13 @@
 //
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
 // ⚠️ 한계: 이미지 위 글자, ::before/::after 가 그리는 면은 재지 못한다(helpers/dark-audit.js 상단 참조).
-const { test, expect } = require('@playwright/test');
+const { test, expect, thisYear } = require('./helpers/fixtures');
 const { auditDark, formatFinding } = require('./helpers/dark-audit');
 
 // 중금속 목록은 완료 행에 `row-completed` 클래스를 달지 않는다(완료 버튼만 바뀐다)
 const NO_COMPLETED_ROW = '중금속 목록에는 완료 행 클래스가 없다';
 
-const YEAR = String(new Date().getFullYear());
+const YEAR = String(thisYear());
 
 const TYPES = [
     { id: 'soil', path: '/soil/', mgr: 'soilManager', key: 'soilSampleLogs', stats: '#btnStatistics', modal: '#statisticsModal', hoverLight: 'rgb(250, 248, 245)' },

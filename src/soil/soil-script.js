@@ -358,18 +358,11 @@ class SoilSampleManager extends window.BaseSampleManager {
     initViews() {
         // 오늘 날짜 설정
         if (this.dateInput) {
-            this.dateInput.valueAsDate = new Date();
+            this.dateInput.value = window.BaseSampleManager.today();
         }
 
-        // 기존 데이터 마이그레이션 (년도 없는 기존 데이터를 현재 년도로 이동)
-        const oldData = SampleUtils.safeParseJSON(this.storageKey, []);
-        if (oldData.length > 0) {
-            const yearKey = this.getStorageKey(this.selectedYear);
-            if (!localStorage.getItem(yearKey)) {
-                localStorage.setItem(yearKey, JSON.stringify(oldData));
-                this.log('기존 데이터를 년도별 저장소로 마이그레이션:', oldData.length, '건');
-            }
-        }
+        // 년도 없는 옛 저장 키 → 년도별 저장소 (한 번만, Base)
+        this.migrateYearlessData();
 
         // 리스트 뷰 제목 업데이트
         this.updateListViewTitle();
@@ -1084,7 +1077,7 @@ class SoilSampleManager extends window.BaseSampleManager {
         const newLog = {
             id: crypto.randomUUID(),
             receptionNumber,
-            date: src.date || new Date().toISOString().slice(0, 10),
+            date: src.date || window.BaseSampleManager.today(),
             name: src.name || '',
             phoneNumber: src.phoneNumber || '',
             address: src.address || '',
@@ -2382,6 +2375,15 @@ class SoilSampleManager extends window.BaseSampleManager {
     }
 
 
+    /** 저장 루프(_submitFormInner)가 만드는 레코드 수 — 수정에서 늘면 새 레코드다 (SAMPL-1-225) */
+    plannedRecordCount() {
+        if (this.editingId && !this.editingGroupIds?.length) return 1; // 단건 수정은 그 레코드 한 건만 갱신한다
+        return this.parcels.filter(p => p.lotAddress.trim()).reduce((n, parcel) => {
+            const crops = parcel.crops.filter(c => c.name?.trim());
+            return n + (crops.length > 1 && !window.SubLotIdentity.hasUsableSubLots(parcel) ? crops.length : 1);
+        }, 0);
+    }
+
     async submitForm() {
         // 이중 제출은 같은 번호 두 건을 만든다(SAMPL-1-167). 가드는 runGuardedSubmit 하나가 소유한다 (SAMPL-1-193)
         // 다시 연 화면의 저장이 이전 저장(멈추기를 기다리는 중)에 막히면 조용히 버리지 않고 알린다
@@ -2931,7 +2933,7 @@ class SoilSampleManager extends window.BaseSampleManager {
         this.form.reset();
         // yearSelect 복원: form.reset()이 yearSelect를 첫 옵션(2025)으로 되돌리므로 복원
         { const _yearSelect = document.getElementById('yearSelect'); if (_yearSelect && this.selectedYear) _yearSelect.value = this.selectedYear; }
-        if (this.dateInput) this.dateInput.valueAsDate = new Date();
+        if (this.dateInput) this.dateInput.value = window.BaseSampleManager.today();
         this.setHeuktoramConsent('N');
 
         // 주소 필드 초기화
@@ -3660,7 +3662,7 @@ class SoilSampleManager extends window.BaseSampleManager {
         this.renderQuarterlySummary('statsQuarterly', stats.byQuarter);
         this.renderMethodCards('statsByReceptionMethod', stats.byReceptionMethod);
         const monthRange = document.getElementById('statsMonthRange');
-        if (monthRange) monthRange.textContent = `${new Date().getFullYear()}년 1월 ~ 12월`;
+        if (monthRange) monthRange.textContent = `${this.selectedYear}년 1월 ~ 12월`;
         this.statisticsModal.classList.remove('hidden');
     }
 
@@ -5433,7 +5435,7 @@ class SoilSampleManager extends window.BaseSampleManager {
                 const selectedIds = this.getSelectedIds();
                 if (selectedIds.length === 0) { this.showToast('발송일자를 입력할 항목을 선택해주세요.', 'warning'); return; }
                 this.pendingMailDateIds = selectedIds;
-                const today = new Date().toISOString().split('T')[0];
+                const today = window.BaseSampleManager.today();
                 if (mailDateInput) mailDateInput.value = today;
                 if (mailDateInfo) mailDateInfo.textContent = `선택한 ${selectedIds.length}건의 우편발송일자를 입력하세요.`;
                 if (this.mailDateModal) this.mailDateModal.classList.remove('hidden');
@@ -5968,7 +5970,7 @@ class SoilSampleManager extends window.BaseSampleManager {
             getCommonData: () => {
                 const groupId = crypto.randomUUID();
                 return {
-                    date: document.getElementById('importDate').value || new Date().toISOString().slice(0, 10),
+                    date: document.getElementById('importDate').value || window.BaseSampleManager.today(),
                     name: document.getElementById('importName').value.trim(),
                     phone: document.getElementById('importPhone').value.trim(),
                     address: document.getElementById('importAddress').value.trim(),

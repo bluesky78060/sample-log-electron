@@ -11,7 +11,7 @@
 //    `left` 값만 비교하면 계산이 맞아도 실제로 겹치는 경우를 놓친다.
 //
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 /** 시료 타입별 진입점 — 5개 전부 같은 결함이 있었다 */
 const TYPES = [

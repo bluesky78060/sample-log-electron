@@ -4,7 +4,7 @@
 // 마지막 행이 이겼다. 가져온 분석값이 **저장 순서에 따라** 남의 시료에 들어갔고 경고도 없었다.
 //
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 const EXPECTED_VERSION = require('../../package.json').version;
 const YEAR = '2026';

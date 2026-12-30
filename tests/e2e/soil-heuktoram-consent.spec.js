@@ -1,12 +1,12 @@
 // @ts-check
-const { test, expect } = require('@playwright/test')
+const { test, expect, thisYear } = require('./helpers/fixtures')
 
 /**
  * SAMPL-1-198: 토양 접수 폼의 흙토람 선택 동의 라디오(동의/미동의).
  * 저장 → 수정 복원 → 재저장 왕복, 새 접수의 미동의 초기화, 그룹 전파를 본다.
  */
 
-const YEAR = new Date().getFullYear()
+const YEAR = thisYear()
 const KEY = `soilSampleLogs_${YEAR}`
 const readLogs = (page) => page.evaluate(k => JSON.parse(localStorage.getItem(k) || '[]'), KEY)
 const consentY = '#heuktoramConsentY'

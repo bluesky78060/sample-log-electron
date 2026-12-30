@@ -5,9 +5,9 @@
 //
 // 합성 데이터만 쓴다. 클라우드로 나가는 길은 전부 abort 한다. 두 창은 같은 브라우저 컨텍스트의 두 페이지다(localStorage 공유).
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect, thisYear } = require('./helpers/fixtures');
 
-const YEAR = String(new Date().getFullYear());
+const YEAR = String(thisYear());
 const CLOUD = /firebaseio\.com|firestore\.googleapis|identitytoolkit|securetoken|juso\.go\.kr|foodsafetykorea|rda\.go\.kr|nongsaro|api\.ipify|vworld/;
 
 const base = { date: `${YEAR}-03-02`, name: '합성농가', phoneNumber: '010-0000-0000', isComplete: false,

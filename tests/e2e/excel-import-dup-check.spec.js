@@ -9,7 +9,7 @@
 //    "화면에는 3·4, 저장은 1·2"를 통과시켰다. 같은 실수를 반복하지 않는다.
 //
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 /** @param mode 'ok' | 'error' | 'disabled' */
 async function stubCloud(page, managerName, cloudLogs, mode = 'ok') {

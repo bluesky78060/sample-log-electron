@@ -11,7 +11,7 @@
 //    덮는다(style.css:3945-3963). 초기화 회귀는 **닫은 뒤** 확인한다.
 //
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 const MODAL = '#cropModal';
 // ⚠️ `li`가 아니라 `li.crop-row`다. 결과 0건일 때 안내용 `li.crop-empty`가 들어가므로

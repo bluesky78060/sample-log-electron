@@ -300,6 +300,11 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
     // ========================================
     // 오버라이드: 폼 제출
     // ========================================
+    /** 빈 접수일자는 저장 때 오늘로 채워진다 — 확인창은 그 값으로 본다 (SAMPL-1-225) */
+    receptionDateToSave() {
+        return document.getElementById('date')?.value || window.BaseSampleManager.today();
+    }
+
     // 후보 선택을 기다리는 비동기 제출 — 가드는 runGuardedSubmit 하나가 소유한다 (SAMPL-1-193 §4.1)
     submitForm() {
         return this.runGuardedSubmit(() => this._submitFormInner());
@@ -325,7 +330,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
         if (selectedItems.length === 0) { showToast('분석의뢰 항목을 1개 이상 선택해주세요.', 'error'); return; }
         if (!selectedPurpose) { showToast('목적(용도)을 선택해주세요.', 'error'); return; }
 
-        const today = new Date().toISOString().split('T')[0];
+        const today = window.BaseSampleManager.today();
 
         // 공통 입력 필드는 Base collectCommonFormData로 수집 (L1 Phase 3 P3-A)
         // date/name/phoneNumber는 heavy-metal 고유 동작(기본값 today, trim)을 보존하기 위해 오버라이드
@@ -433,7 +438,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
     onAfterFormReset() {
         // 채취일자도 오늘로
         const samplingDateInput = document.getElementById('samplingDate');
-        if (samplingDateInput) samplingDateInput.value = new Date().toISOString().split('T')[0];
+        if (samplingDateInput) samplingDateInput.value = window.BaseSampleManager.today();
 
         // 수령 방법 선택 초기화
         document.querySelectorAll('.reception-method-btn').forEach(btn => btn.classList.remove('active', 'selected'));
@@ -692,7 +697,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
         if (completedRateEl) completedRateEl.textContent = `${completedRate}%`;
         if (pendingRateEl) pendingRateEl.textContent = `${pendingRate}%`;
         const monthRange = document.getElementById('statsMonthRange');
-        if (monthRange) monthRange.textContent = `${new Date().getFullYear()}년 1월 ~ 12월`;
+        if (monthRange) monthRange.textContent = `${this.selectedYear}년 1월 ~ 12월`;
 
         // 분석항목별 통계
         const byAnalysisItem = {};
@@ -973,7 +978,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
     // ========================================
     openMailDateModal(indices) {
         this.pendingMailDateIndices = indices;
-        const today = new Date().toISOString().split('T')[0];
+        const today = window.BaseSampleManager.today();
         const mailDateInput = document.getElementById('mailDateInput');
         const mailDateInfo = document.getElementById('mailDateInfo');
         const mailDateModal = document.getElementById('mailDateModal');
@@ -1013,21 +1018,14 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
         const showToast = window.showToast;
 
         // 오늘 날짜 설정
-        const today = new Date().toISOString().split('T')[0];
+        const today = window.BaseSampleManager.today();
         const dateInput = document.getElementById('date');
         const samplingDateInput = document.getElementById('samplingDate');
         if (dateInput && !dateInput.value) dateInput.value = today;
         if (samplingDateInput && !samplingDateInput.value) samplingDateInput.value = today;
 
-        // 기존 데이터 마이그레이션 (연도 없는 데이터 -> 현재 연도로)
-        const oldData = localStorage.getItem('heavyMetalSampleLogs');
-        if (oldData) {
-            const currentYearKey = this.getStorageKey(this.selectedYear);
-            if (!localStorage.getItem(currentYearKey)) {
-                localStorage.setItem(currentYearKey, oldData);
-                this.log('기존 중금속 데이터를 현재 연도로 마이그레이션 완료');
-            }
-        }
+        // 년도 없는 옛 저장 키 → 년도별 저장소 (한 번만, Base)
+        this.migrateYearlessData();
 
         // 빈 상태에서 폼으로 이동
         const btnGoForm = document.querySelector('.btn-go-form');
@@ -1729,7 +1727,7 @@ class HeavyMetalSampleManager extends window.BaseSampleManager {
                 return undefined;
             },
             getCommonData: () => ({
-                date: document.getElementById('importDate').value || new Date().toISOString().slice(0, 10),
+                date: document.getElementById('importDate').value || window.BaseSampleManager.today(),
                 name: document.getElementById('importName').value.trim(),
                 phone: document.getElementById('importPhone').value.trim(),
                 address: document.getElementById('importAddress').value.trim(),

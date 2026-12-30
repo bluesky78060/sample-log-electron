@@ -1,12 +1,12 @@
 // @ts-check
-const { test, expect } = require('@playwright/test')
+const { test, expect, thisYear, today } = require('./helpers/fixtures')
 
 /**
  * SAMPL-1-206: 수정 중 편집 내용이 어긋나는 경로 — 토양에서 고친 것(SAMPL-1-205)이
  * 수질·퇴비·중금속·잔류농약에도 있는지. 합성 자료만 쓴다.
  * 레코드 모양을 짐작하지 않으려고 화면으로 한 건을 등록해 그것을 복제한다.
  */
-const YEAR = new Date().getFullYear()
+const YEAR = thisYear()
 
 const TYPES = [
     {
@@ -29,7 +29,7 @@ const TYPES = [
         fill: async (page) => {
             await page.fill('#samplingLocation', '봉화군 내성리')
             await page.fill('#cropName', '벼')
-            await page.fill('#samplingDate', new Date().toISOString().split('T')[0])
+            await page.fill('#samplingDate', today())
             await page.locator('label.analysis-item').first().click()
             await page.locator('input[name="purpose"]').first().evaluate(el => /** @type {HTMLElement} */ (el).click())
             await page.click('.reception-method-btn[data-method="우편"]')

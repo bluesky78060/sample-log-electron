@@ -131,7 +131,7 @@
             get() { const raw = rawOf(el); return isValidISO(raw) ? raw : ''; },
             set(v) { setRaw(el, toISO(v) || ''); lastRaw.set(el, rawOf(el)); refresh(el); }
         });
-        // native date 와 같다: UTC 자정 기준. 「오늘」을 KST 0~9시에 넣으면 전날이 되는 것도 그대로다(기존 동작, 이 티켓 범위 밖)
+        // native date 와 같다: UTC 자정 기준. 「오늘」을 넣을 때 `valueAsDate = new Date()` 를 쓰면 KST 0~9시에 전날이 된다 — `BaseSampleManager.today()` 를 쓴다 (SAMPL-1-225)
         Object.defineProperty(el, 'valueAsDate', {
             configurable: true,
             get() {

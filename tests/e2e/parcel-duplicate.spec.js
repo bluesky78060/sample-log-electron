@@ -1,5 +1,5 @@
 // @ts-check
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 test.describe('필지 중복 허용 테스트', () => {
   test.beforeEach(async ({ page }) => {

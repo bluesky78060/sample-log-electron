@@ -10,7 +10,7 @@
 //    (SAMPL-1-158에서 img 개수만 세다 놓친 선례가 있다).
 //
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 const EXPECTED_VERSION = require('../../package.json').version;
 

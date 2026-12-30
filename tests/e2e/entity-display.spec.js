@@ -20,7 +20,7 @@
 //    `innerHTML` 셀을 추가하면 방어가 없으므로 반드시 `escapeHTML`을 붙여야 한다.
 //
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 const EXPECTED_VERSION = require('../../package.json').version;
 

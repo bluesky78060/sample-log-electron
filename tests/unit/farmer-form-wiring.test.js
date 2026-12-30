@@ -51,6 +51,7 @@ beforeEach(() => {
     vi.setSystemTime(NEW_AT)
     warnSpy = vi.spyOn(window.logger, 'warn')
     window.showToast = vi.fn()
+    window.confirm = vi.fn(() => true) // 접수일자 해 확인창(SAMPL-1-225)은 농가 연결과 무관하다 — 따로 시험한다
     // 후보 화면 기본 = Esc(직원 결정 없음). T3 시험은 바꿔 끼운다
     window.FarmerCandidatePicker = { pick: vi.fn(async () => ({ choice: 'auto', confirmed: false })) }
     for (const m of Object.values(managers)) prepare(m)

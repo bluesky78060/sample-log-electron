@@ -13,7 +13,7 @@
 //    규칙이 나중에 덮어써도 이 단언은 잡아낸다.
 //
 // ⚠️ docs/ 빌드 산출물 대상 — `npm run build` 먼저.
-const { test, expect } = require('@playwright/test');
+const { test, expect } = require('./helpers/fixtures');
 
 test.describe('토양 목록 경지구분 열 감춤', () => {
     test.beforeEach(async ({ page }) => {
