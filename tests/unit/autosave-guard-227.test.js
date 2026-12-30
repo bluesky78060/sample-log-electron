@@ -298,6 +298,22 @@ describe('자동 저장 — 확인 응답이 늦을 때', () => {
         expect(files[P26]).toEqual([{ id: 'a', receptionNumber: '1' }])
     })
 
+    it('빈 새 해의 백업 확인을 기다리는 사이 첫 접수를 저장하면 그 저장은 확인을 따로 해 파일에 쓴다', async () => {
+        const files = {}
+        const { m, gates } = harness('2026', files)
+        m.sampleLogs = []
+        gates[P26] = deferred()
+        const first = m.performAutoSave() // 빈 목록 — 복원할 것이 있는지 확인 중
+        await vi.waitFor(() => expect(window.electronAPI.readFile).toHaveBeenCalledWith(P26))
+        m.sampleLogs = [{ id: 'b', receptionNumber: '1' }]
+        localStorage.setItem(m.getStorageKey('2026'), JSON.stringify(m.sampleLogs))
+        const second = m.performAutoSave() // 첫 접수 뒤의 저장 — 위 확인의 「쓰지 마라」를 물려받으면 다음 변경까지 백업이 비어 있다
+        await new Promise(r => setTimeout(r, 0))
+        gates[P26].resolve()
+        await Promise.all([first, second])
+        expect(files[P26]).toEqual([{ id: 'b', receptionNumber: '1' }])
+    })
+
     it('경로를 묻는 사이 2027 로 갔다가 2026 으로 돌아왔는데 2026 을 아직 다 읽지 못했으면(메모리는 2027 목록) 2026 파일에 쓰지 않는다', async () => {
         const files = { [P26]: [{ id: 'a', receptionNumber: '1' }] }
         const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)

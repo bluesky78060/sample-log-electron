@@ -1143,11 +1143,12 @@ class BaseSampleManager {
         const filePath = this.FileAPI?.autoSavePath;
         if (!window.isElectron || !filePath) return !unsavedEmpty;
         if (this._autoSaveCheckedPath === filePath) return !unsavedEmpty;
-        // 겹친 저장(토글·지연 저장)이 같은 확인창을 두 번 띄우지 않게 진행 중인 확인을 함께 쓴다
-        if (this._autoSaveCheck?.path !== filePath) {
+        // 겹친 저장(토글·지연 저장)이 같은 확인창을 두 번 띄우지 않게 진행 중인 확인을 함께 쓴다.
+        // 빈 목록의 복원 확인은 쓰기를 허락하지 않으므로, 그 사이 접수한 뒤의 저장은 따로 확인한다
+        if (this._autoSaveCheck?.path !== filePath || this._autoSaveCheck.unsavedEmpty !== unsavedEmpty) {
             const promise = this._checkAutoSaveFile(filePath, unsavedEmpty)
                 .finally(() => { if (this._autoSaveCheck?.promise === promise) this._autoSaveCheck = null; });
-            this._autoSaveCheck = { path: filePath, promise };
+            this._autoSaveCheck = { path: filePath, unsavedEmpty, promise };
         }
         return this._autoSaveCheck.promise;
     }
