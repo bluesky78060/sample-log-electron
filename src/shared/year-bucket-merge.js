@@ -164,12 +164,20 @@
             }
             const ps = raw(s);
             const otherChanged = !same(s, ps, sb) && !same(s, ps, mb);
+            const receipt = s.syncedAt && (s.updatedAt == null || raw(s.syncedAt) === raw(s.updatedAt));
+            // 같은 내용을 저장소 쪽이 올렸다(또는 이 창이 읽은 그대로에 표시만 붙었다) — 그 시각·표시를 이어받는다.
+            // 서버 시각으로 다시 받은 사본은 updatedAt 표기가 달라 아래 이어받기가 안 된다
+            if (receipt && (same(m, pm, ps) || (!mineChanged && same(s, ps, sb)))) {
+                m.updatedAt = s.updatedAt;
+                m.syncedAt = s.syncedAt;
+                out.logs.push(m);
+                continue;
+            }
             if (!otherChanged || same(m, pm, ps)) {
                 // 다른 창이 이 판의 업로드 표시(syncedAt = updatedAt)를 붙였다 — 이어받는다. 옛 표시로 되돌리면 올린 판을 다시 올리거나
                 // 다른 PC 가 지운 기록을 되살린다 (SAMPL-1-229)
                 // updatedAt 없는 기록(엑셀 가져오기)은 표시가 있으면 올린 판이다
-                if (s.syncedAt && raw(m.updatedAt) === raw(s.updatedAt)
-                    && (s.updatedAt == null || raw(s.syncedAt) === raw(s.updatedAt))) m.syncedAt = s.syncedAt;
+                if (receipt && raw(m.updatedAt) === raw(s.updatedAt)) m.syncedAt = s.syncedAt;
                 out.logs.push(m);
                 continue;
             }

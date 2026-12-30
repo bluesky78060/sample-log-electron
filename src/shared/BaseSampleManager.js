@@ -373,12 +373,24 @@ class BaseSampleManager {
             // 앞 판과 updatedAt 이 같으면 새로 둔다 — 앞 판의 업로드 성공 표시(markUploaded)가 이 판에 붙지 않게.
             // 시계는 앞으로 밀지 않는다(미래 시각은 다른 PC 의 나중 수정을 이긴다) — 같은 밀리초만 피한다
             if (!pending(l) || (prev !== undefined && ts(prevAt) === ts(l.updatedAt))) {
-                let t = Date.now();
-                while (t === ts(l.syncedAt) || t === ts(prevAt)) t += 1;
-                l.updatedAt = new Date(t).toISOString();
+                l.updatedAt = this.freshStamp(l, prevAt);
             }
             return true;
         });
+    }
+
+    /**
+     * 기록 l 에 줄 새 updatedAt(지금, ISO). l 의 syncedAt·앞 판 시각·이 창이 이미 준 시각과 같은 밀리초는 피한다 —
+     * 응답 전인 앞선 판의 성공 표시(markUploaded)가 나중 판에 붙지 않게. 시계를 앞으로 밀지는 않는다(밀리초만 더한다)
+     */
+    freshStamp(l, prevAt) {
+        const ts = window.SyncUtils?.getTimestamp || (() => NaN);
+        const used = this._usedStamps || (this._usedStamps = new Set());
+        const id = window.YearBucketMerge.idKey(l.id);
+        let t = Date.now();
+        while (t === ts(l.syncedAt) || t === ts(prevAt) || used.has(`${id}|${t}`)) t += 1;
+        used.add(`${id}|${t}`);
+        return new Date(t).toISOString();
     }
 
     /**
@@ -625,22 +637,31 @@ class BaseSampleManager {
         const y = String(year);
         const at = new Map(sent.map(s => [String(s.id), JSON.stringify(s.updatedAt ?? null)]));
         const now = new Date().toISOString();
+        const ts = window.SyncUtils.getTimestamp;
+        const later = new Map();
         const stamp = (l) => {
-            if (!l || !at.has(String(l.id)) || JSON.stringify(l.updatedAt ?? null) !== at.get(String(l.id))) return false;
-            l.syncedAt = l.updatedAt || now;
+            if (!l || !at.has(String(l.id))) return false;
+            if (JSON.stringify(l.updatedAt ?? null) === at.get(String(l.id))) { l.syncedAt = l.updatedAt || now; return true; }
+            // 올린 뒤 또 고친 판 — 클라우드의 올린 판은 서버 시각(이 판보다 나중)을 받았다. 응답 시각으로 두어 다시 읽을 때 그 판에 지지 않게
+            if (!window.SyncUtils.isPendingUpload(l) || ts(l.updatedAt) >= Date.now()) return false;
+            if (!later.has(String(l.id))) later.set(String(l.id), this.freshStamp(l));
+            l.updatedAt = later.get(String(l.id));
             return true;
         };
         if (y === String(this.selectedYear)) this.sampleLogs.forEach(stamp);
         try {
             const key = this.getStorageKey(y);
-            const text = localStorage.getItem(key);
-            const list = window.YearBucketMerge.parseStored(text);
-            if (list && list.filter(stamp).length) {
+            // 읽은 뒤 다른 창이 썼으면 덮지 않고 다시 읽어 붙인다 — 건너뛰면 다시 열 때 올린 적 없는 기록으로 읽혀 다른 PC 가 지운 것을 되살린다
+            for (let i = 0; i < 3; i++) {
+                const text = localStorage.getItem(key);
+                const list = window.YearBucketMerge.parseStored(text);
+                if (!list || !list.filter(stamp).length) return;
                 const json = JSON.stringify(list);
-                if (localStorage.getItem(key) !== text) return; // 그 사이 다른 창이 썼다 — 덮지 않는다(표시는 다음 업로드·병합이 다시 붙인다)
+                if (localStorage.getItem(key) !== text) continue;
                 localStorage.setItem(key, json);
                 const b = this._bucketBase;
                 if (b && b.year === y && b.text === text) b.text = json; // 표시만 더했다 — 「그 사이 대장이 바뀌었다」로 보지 않게
+                return;
             }
         } catch (e) {
             (window.logger?.warn || console.warn)('업로드 표시 저장 실패', e);

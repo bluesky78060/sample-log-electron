@@ -325,3 +325,75 @@ describe('3라운드', () => {
         expect(t.cloud.docs.has('3')).toBe(false)
     })
 })
+
+describe('4라운드', () => {
+    const t = useTwoPcCloud()
+
+    it('㉲ 같은 밀리초의 세 번째 수정이 아직 응답 없는 첫 판의 시각을 다시 쓰지 않는다', async () => {
+        const A = t.makePC()
+        await t.open(A)
+        const real = t.cloud.db.batchSave
+        let release, calls = 0
+        const gate = new Promise(r => { release = r })
+        t.cloud.db.batchSave = async (...a) => (++calls === 1 ? (await gate, real(...a)) : false)
+        globalThis.localStorage = A.storage
+        for (const v of ['첫째', '둘째', '셋째']) {
+            A.m.sampleLogs.find(l => l.id === '1').testResult = v
+            A.m.saveLogs()
+        }
+        await t.on(A, () => { vi.setSystemTime(Date.now() + 100); release() })
+        t.cloud.db.batchSave = real
+        const local = A.m.sampleLogs.find(l => l.id === '1')
+        expect(local.testResult).toBe('셋째')
+        expect(SyncUtils.isPendingUpload(local)).toBe(true)
+        await t.reload(A)
+        expect(t.field(A, '1', 'testResult')).toBe('셋째')
+        expect(t.cloud.docs.get('1').testResult).toBe('셋째')
+    })
+
+    it('㉳ 업로드 표시를 쓰려는 사이 다른 창이 저장해도 표시가 대장에 남는다 — 다른 PC 가 지운 새 접수를 다시 열 때 되살리지 않는다', async () => {
+        const A = t.makePC(), B = t.makePC()
+        await t.open(A)
+        const key = `testSampleLogs_${YEAR}`
+        const real = A.storage.getItem
+        let armed = false
+        A.storage.getItem = (k) => {
+            const v = real(k)
+            if (k === key && armed) { armed = false; A.storage.setItem(key, JSON.stringify([...JSON.parse(v), rec('9')])) }
+            return v
+        }
+        await t.on(A, m => { m.sampleLogs.push(rec('3', { updatedAt: new Date().toISOString() })); m.saveLogs(); armed = true })
+        A.storage.getItem = real
+        const stored = JSON.parse(A.storage.getItem(key))
+        expect(stored.map(l => l.id)).toContain('9')
+        expect(stored.find(l => l.id === '3').syncedAt).toBeTruthy()
+        await t.open(B)
+        await t.on(B, m => m.deleteSample('3'))
+        t.tick()
+        await t.open(A)                                    // 창을 닫고 다시 연다
+        expect(t.cloud.docs.has('3')).toBe(false)
+    })
+
+    it('㉴ 서버 시각으로 다시 받은 업로드 완료 사본의 표시를, 옛 사본을 든 다른 창의 저장이 지우지 않는다', async () => {
+        const A = t.makePC(), B = t.makePC()
+        const A2 = t.sameWindow(A)
+        await t.open(A)
+        let release
+        t.cloud.state.gate = new Promise(r => { release = r })
+        globalThis.localStorage = A.storage
+        A.m.sampleLogs.push(rec('3', { updatedAt: new Date().toISOString() }))
+        A.m.saveLogs()
+        t.cloud.state.offline = true
+        await t.open(A2)                                   // 둘째 창은 3 을 표시 없이 읽는다
+        t.cloud.state.offline = false
+        await t.on(A, () => { vi.setSystemTime(Date.now() + 100); t.cloud.state.gate = null; release() })
+        await t.reload(A)                                  // 서버 시각 사본을 받는다
+        await t.edit(A2, '1', { farmName: '둘째 창' })
+        const s3 = JSON.parse(A.storage.getItem(`testSampleLogs_${YEAR}`)).find(l => l.id === '3')
+        expect(s3.syncedAt).toBeTruthy()
+        await t.open(B)
+        await t.on(B, m => m.deleteSample('3'))
+        await t.reload(A2)
+        expect(t.cloud.docs.has('3')).toBe(false)
+    })
+})
