@@ -164,7 +164,29 @@
             }
             const ps = raw(s);
             const otherChanged = !same(s, ps, sb) && !same(s, ps, mb);
-            if (!otherChanged || same(m, pm, ps)) { out.logs.push(m); continue; }
+            const receipt = s.syncedAt && (s.updatedAt == null || raw(s.syncedAt) === raw(s.updatedAt));
+            // 같은 내용을 저장소 쪽이 이 판 이후에 올렸다 — 그 시각·표시를 이어받는다. 서버 시각으로 다시 받은 사본은 updatedAt 표기가 달라
+            // 아래 이어받기가 안 된다. 이 판이 더 나중이면 이어받지 않는다(그 사이 다른 PC 의 수정에 지고 안 올라간다)
+            const ts = window.SyncUtils?.getTimestamp;
+            if (receipt && ts && same(m, pm, ps) && ts(s.updatedAt) >= ts(m.updatedAt)) {
+                m.updatedAt = s.updatedAt;
+                m.syncedAt = s.syncedAt;
+                out.logs.push(m);
+                continue;
+            }
+            if (!otherChanged || same(m, pm, ps)) {
+                // 다른 창이 이 판의 업로드 표시(syncedAt = updatedAt)를 붙였다 — 이어받는다. 옛 표시로 되돌리면 올린 판을 다시 올리거나
+                // 다른 PC 가 지운 기록을 되살린다 (SAMPL-1-229)
+                // updatedAt 없는 기록(엑셀 가져오기)은 표시가 있으면 올린 판이다
+                if (receipt && raw(m.updatedAt) === raw(s.updatedAt)) m.syncedAt = s.syncedAt;
+                // 이 창은 손대지 않았는데 저장소에 같은 내용의 더 나중 미업로드 판이 있다(다른 창이 값을 되돌렸다) — 이 창의 옛 표시로 덮으면 그 수정이 안 올라간다
+                else if (!mineChanged && ts && window.SyncUtils.isPendingUpload(s) && ts(s.updatedAt) > ts(m.updatedAt) && same(m, pm, ps)) {
+                    m.updatedAt = s.updatedAt;
+                    if (s.syncedAt) m.syncedAt = s.syncedAt; else delete m.syncedAt;
+                }
+                out.logs.push(m);
+                continue;
+            }
             if (!mineChanged) { out.updatedByOther.push(s); out.logs.push(s); continue; }
             out.conflicts.push({ id, kind: 'both-changed', mine: m, stored: s });
             out.logs.push(m);

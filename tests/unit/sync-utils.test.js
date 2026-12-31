@@ -12,7 +12,7 @@ beforeAll(async () => {
 })
 
 describe('mergeCloudData', () => {
-    it('미업로드 로컬 항목(syncedAt 없음)은 병합 후 보존되고 localOnly로 보고된다', () => {
+    it('미업로드 로컬 항목(syncedAt 없음)은 병합 후 보존되고 올릴 것(toUpload)으로 보고된다', () => {
         const local = [
             { id: 'a', receptionNumber: '1', syncedAt: '2026-06-01T00:00:00Z' },
             { id: 'b', receptionNumber: '2' }  // 오프라인 작성분 — syncedAt 없음
@@ -22,8 +22,8 @@ describe('mergeCloudData', () => {
         ]
         const result = SyncUtils.mergeCloudData(local, cloud)
         expect(result.data.length).toBe(2)
-        expect(result.localOnly.length).toBe(1)
-        expect(result.localOnly[0].id).toBe('b')
+        expect(result.toUpload.length).toBe(1)
+        expect(result.toUpload[0].id).toBe('b')
     })
 
     it('동기화된 적 있는 로컬 항목이 클라우드에 없으면 삭제된다 (기존 의도 회귀 확인)', () => {
@@ -35,7 +35,7 @@ describe('mergeCloudData', () => {
         const result = SyncUtils.mergeCloudData(local, cloud)
         expect(result.data.length).toBe(1)
         expect(result.deleted).toBe(1)
-        expect(result.localOnly.length).toBe(0)
+        expect(result.toUpload.length).toBe(0)
     })
 
     it('updatedAt이 더 최신인 쪽이 이긴다', () => {

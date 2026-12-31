@@ -588,8 +588,8 @@ describe('같은 ID·다른 내용 — 사본을 만들지 않고, 들이지 않
         const a = await openWindow()
         await importFile(a, [rec('5', { farmName: '고친농가' }), rec('6')], { dedup: false })
         const docs = batchSave.mock.calls.at(-1)[2]
-        expect(docs.map(d => d.id).sort()).toEqual(['5', '6'])
-        expect(docs.find(d => d.id === '5').farmName).toBe('같은농가')
+        expect(docs.map(d => d.id).sort()).toEqual(['6']) // 바뀌지 않은 5 는 올리지 않는다 (SAMPL-1-229)
+        expect(stored().find(l => l.id === '5').farmName).toBe('같은농가')
     })
 
     it('ID 0 은 ID 다 — 붙이지도 바꾸지도 않고, 저장해도 그대로', async () => {

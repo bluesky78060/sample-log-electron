@@ -344,9 +344,43 @@ class BaseSampleManager {
             ...item,
             id: window.YearBucketMerge.idKey(item.id) ? item.id : this.assignSavedId(item, renamed)
         }));
+        const changed = this.markChangedRecords();
         const ok = this.writeYearBucket(unnamed);
         if (ok) this.renameRowRefs(renamed);
+        this._changedOnSave = ok ? changed : [];
         return ok;
+    }
+
+    /**
+     * 이 창이 마지막으로 읽거나 쓴 뒤 내용이 바뀐 기록 — 저장 뒤 클라우드에 올릴 것이다(그해 전체가 아니다, SAMPL-1-229).
+     * 바뀌었는데 updatedAt 을 새로 두지 않은 기록(분석결과 판정 옮기기 등)은 지금 시각으로 둔다 — 업로드가 실패해도 다음 병합이 「올릴 것」으로 알아본다.
+     * 기준이 없으면(이 연도를 읽은 적 없음) 아직 올리지 않은 기록만 고른다.
+     * @returns {Array}
+     */
+    markChangedRecords() {
+        const b = this._bucketBase?.year === String(this.selectedYear) ? this._bucketBase : null;
+        const pending = window.SyncUtils?.isPendingUpload || (() => true);
+        const ts = window.SyncUtils?.getTimestamp || (() => NaN);
+        return this.sampleLogs.filter(l => {
+            if (!l || typeof l !== 'object') return false;
+            if (!b) return pending(l);
+            const prev = b.memPrints.get(window.YearBucketMerge.idKey(l.id));
+            if (prev !== undefined && window.YearBucketMerge.same(l, JSON.stringify(l), prev)) return false;
+            let prevAt;
+            try { prevAt = prev === undefined ? undefined : JSON.parse(prev).updatedAt; } catch { prevAt = undefined; }
+            // 이 창에 새로 들어온 기록(가져오기·복원)의 옛 업로드 표시는 뗀다 — 두면 업로드가 실패한 뒤 다시 읽을 때 「다른 PC 가 지웠다」로 읽혀 사라진다
+            if (prev === undefined) delete l.syncedAt;
+            // 앞 판보다 나중이 아니면 새로 둔다(같은 밀리초의 연속 저장·호출자가 넣은 같은 시각) — 판마다 시각이 달라야 업로드 표시(markUploaded)가 제 판에만 붙는다.
+            // 시계는 앞으로 밀지 않는다(미래 시각은 다른 PC 의 나중 수정을 이긴다) — 1초 안쪽일 때만 앞 판 바로 뒤로 둔다
+            const prevT = ts(prevAt);
+            if (!pending(l) || (prev !== undefined && !(ts(l.updatedAt) > prevT))) {
+                let t = Date.now();
+                if (prevT >= t && prevT - t < 1000) t = prevT + 1;
+                while (t === ts(l.syncedAt) || t === prevT) t += 1;
+                l.updatedAt = new Date(t).toISOString();
+            }
+            return true;
+        });
     }
 
     /**
@@ -546,21 +580,9 @@ class BaseSampleManager {
         // Firebase 백그라운드 동기화 (UI 비블로킹 — 실패 시 토스트 + online 재시도)
         // 주의: batchSave는 실패 시 throw가 아닌 false 반환 → 반환값 검사 필수
         // 빈 배열은 batchSave가 false를 반환하므로 호출 생략
-        if (window.firestoreDb?.isEnabled() && this.sampleLogs.length > 0) {
-            window.firestoreDb.batchSave(this.moduleKey, parseInt(this.selectedYear, 10), this.sampleLogs)
-                .then(ok => {
-                    if (ok) {
-                        this._clearCloudSyncFailure();
-                        this.log('Firebase 동기화 완료:', this.sampleLogs.length, '건');
-                    } else {
-                        this._handleCloudSyncFailure();
-                    }
-                })
-                .catch(err => {
-                    (window.logger?.error || console.error)('Firebase 동기화 실패:', err);
-                    this._handleCloudSyncFailure();
-                });
-        }
+        const changed = this._changedOnSave || [];
+        this._changedOnSave = null;
+        if (window.firestoreDb?.isEnabled() && changed.length > 0) this.uploadRecords(changed);
 
         // 자동 저장 트리거
         this.triggerAutoSave();
@@ -570,6 +592,64 @@ class BaseSampleManager {
 
         // 저장 후 hook
         this.onAfterSave(this.sampleLogs);
+    }
+
+    /**
+     * 기록을 클라우드에 올린다(백그라운드). 성공하면 올린 판에 syncedAt 을 붙이고, 실패하면 알린 뒤 온라인 복귀 때 다시 읽어 올린다.
+     * batchSave 는 실패 시 throw 가 아닌 false 를 돌려준다. 빈 배열은 false 라 부르지 않는다.
+     * @param {Array} records @param {string} [year] @returns {Promise<boolean>}
+     */
+    uploadRecords(records, year = this.selectedYear) {
+        const sent = records.map(l => ({ ...l }));
+        if (!sent.length) return Promise.resolve(true);
+        return window.firestoreDb.batchSave(this.moduleKey, parseInt(year, 10), sent)
+            .then(ok => {
+                if (!ok) { this._handleCloudSyncFailure(); return false; }
+                this.log('Firebase 동기화 완료:', sent.length, '건');
+                this.markUploaded(year, sent);
+                return true;
+            })
+            .catch(err => {
+                (window.logger?.error || console.error)('Firebase 동기화 실패:', err);
+                this._handleCloudSyncFailure();
+                return false;
+            });
+    }
+
+    /**
+     * 올린 판에 syncedAt 을 붙인다(메모리와 그 연도 대장) — 다음 병합이 「올린 적 있다」로 보고, 클라우드에 없으면 다른 PC 가 지운 것으로 읽는다.
+     * 그 사이 또 고친 기록(updatedAt 이 다르다)은 그대로 둔다 — 아직 올릴 것이다. 대장에는 표시만 더한다(다른 창의 저장분을 들이거나 덮지 않는다).
+     * 성공해도 온라인 복귀 재시도는 남긴다 — 다른 기록(다른 연도)의 성공이 실패한 기록의 재시도를 지우지 않게. 다음 실패는 다시 알린다.
+     * @param {string} year @param {Array<{ id: any, updatedAt?: any }>} sent
+     */
+    markUploaded(year, sent) {
+        this._cloudSyncFailed = false;
+        const y = String(year);
+        const at = new Map(sent.map(s => [String(s.id), JSON.stringify(s.updatedAt ?? null)]));
+        const now = new Date().toISOString();
+        const stamp = (l) => {
+            if (!l || !at.has(String(l.id)) || JSON.stringify(l.updatedAt ?? null) !== at.get(String(l.id))) return false;
+            l.syncedAt = l.updatedAt || now;
+            return true;
+        };
+        if (y === String(this.selectedYear)) this.sampleLogs.forEach(stamp);
+        try {
+            const key = this.getStorageKey(y);
+            // 읽은 뒤 다른 창이 썼으면 덮지 않고 다시 읽어 붙인다 — 건너뛰면 다시 열 때 올린 적 없는 기록으로 읽혀 다른 PC 가 지운 것을 되살린다
+            for (let i = 0; i < 3; i++) {
+                const text = localStorage.getItem(key);
+                const list = window.YearBucketMerge.parseStored(text);
+                if (!list || !list.filter(stamp).length) return;
+                const json = JSON.stringify(list);
+                if (localStorage.getItem(key) !== text) continue;
+                localStorage.setItem(key, json);
+                const b = this._bucketBase;
+                if (b && b.year === y && b.text === text) b.text = json; // 표시만 더했다 — 「그 사이 대장이 바뀌었다」로 보지 않게
+                return;
+            }
+        } catch (e) {
+            (window.logger?.warn || console.warn)('업로드 표시 저장 실패', e);
+        }
     }
 
     /**
@@ -629,12 +709,14 @@ class BaseSampleManager {
     }
 
     /**
-     * L2: online 복귀 시 실행할 재시도 동작 — 서브클래스 오버라이드 지점
-     * (기본: saveLogs가 전체 batchSave를 수행. soil처럼 saveLogs가 로컬 전용인
-     *  서브클래스는 클라우드 동기화 메서드로 오버라이드할 것)
+     * L2: online 복귀 시 실행할 재시도 동작 — 이 연도를 다시 읽는다. 병합 뒤 이 PC 의 미업로드 기록만 올린다(loadYearData).
+     * 그대로 다시 올리면 그 사이 다른 PC 가 고치거나 지운 기록을 이 PC 의 옛 사본으로 덮는다 (SAMPL-1-229)
      */
     _retryCloudSyncAction() {
-        this.saveLogs();
+        this._firebaseCache.delete(this.selectedYear); // 30초 캐시로 병합하면 올리지 않는다 — 새로 읽는다
+        Promise.resolve()
+            .then(() => this.loadYearData(this.selectedYear))
+            .catch(e => (window.logger?.warn || console.warn)('동기화 재시도 실패', e));
     }
 
     /**
@@ -671,7 +753,9 @@ class BaseSampleManager {
                     const cacheValid = cacheEntry && (Date.now() - cacheEntry.timestamp < this._firebaseCacheTTL);
                     this.log(cacheValid ? ` Firebase 캐시 사용 (${year}년)` : ` Firebase에서 데이터 로드 시작`);
                     // SAMPL-1-80: firebaseLogs와 함께 fromCache(읽기 신뢰도)도 확보
-                    let firebaseLogs, fromCache;
+                    let firebaseLogs, fromCache, readError = null;
+                    // 읽기 전에 업로드 표시가 있던 기록 — 읽는 사이 표시가 붙은 새 접수는 그 전에 찍힌 응답에 없다(아래 mayMiss)
+                    const syncedBefore = new Set((this.readStoredBucket(year) || []).filter(l => l?.syncedAt).map(l => window.YearBucketMerge.idKey(l.id)));
                     if (cacheValid) {
                         firebaseLogs = cacheEntry.data;
                         fromCache = cacheEntry.fromCache === true;  // 캐시된 응답의 원래 신뢰도 보존
@@ -679,6 +763,7 @@ class BaseSampleManager {
                         const res = await this.loadFromFirebase(year);
                         firebaseLogs = res.data;
                         fromCache = res.fromCache === true;
+                        readError = res.error || null;
                     }
                     if (superseded()) { this.log(` ${year}년 응답이 늦어 버립니다 (더 나중 로드가 있음)`); return; }
 
@@ -689,9 +774,12 @@ class BaseSampleManager {
                         // SAMPL-1-80: fromCache(불완전 가능) 읽기에서는 cross-device 삭제를 보류
                         // ID 없는 옛 접수는 병합 전에 ID 를 붙인다 — 병합은 ID 가 없으면 접수번호로 묶어 같은 번호끼리 합치고, 번호도 없으면 버린다
                         const localLogs = window.YearBucketMerge.assignLegacyIds(this.safeParseArray(yearStorageKey));
+                        // 30초 캐시이거나 읽는 사이 올린 기록이 있으면 「클라우드에 없다 = 다른 PC 가 지웠다」로 읽지 않는다 — 방금 올린 새 접수가 지워진다. 다음 읽기에서 지운다
+                        const mayMiss = fromCache || cacheValid
+                            || localLogs.some(l => l?.syncedAt && !syncedBefore.has(window.YearBucketMerge.idKey(l.id)));
                         const merged = window.SyncUtils?.mergeCloudData
-                            ? window.SyncUtils.mergeCloudData(localLogs, firebaseLogs, { fromCache })
-                            : { data: this.smartMerge(localLogs, firebaseLogs, { allowDeletions: !fromCache }), localOnly: [] };
+                            ? window.SyncUtils.mergeCloudData(localLogs, firebaseLogs, { fromCache: mayMiss })
+                            : { data: this.smartMerge(localLogs, firebaseLogs, { allowDeletions: !mayMiss }), toUpload: [] };
                         this.sampleLogs = merged.data;
                         // ⚠️ **이 경로가 담당자가 실제로 겪는 첫 화면 로드다** (SAMPL-1-166).
                         //    `mergeCloudData`는 충돌을 돌려주는데 `merged.data`만 쓰고 넘어가면
@@ -708,29 +796,24 @@ class BaseSampleManager {
                             this._firebaseCache.set(year, { data: JSON.parse(JSON.stringify(firebaseLogs)), fromCache, timestamp: Date.now() });
                         }
 
-                        // 병합 결과를 localStorage에 저장 — 위에서 붙인 ID 도 여기서 함께 쓰인다(올리기 전, localOnly 와 같은 객체)
+                        // 병합 결과를 localStorage에 저장 — 위에서 붙인 ID 도 여기서 함께 쓰인다(올리기 전, toUpload 와 같은 객체)
                         localStorage.setItem(yearStorageKey, JSON.stringify(merged.data));
-                        this.log(` Firebase 데이터를 localStorage에 캐싱 (로컬 전용 ${merged.localOnly.length}건 보존)`);
+                        this.log(` Firebase 데이터를 localStorage에 캐싱 (올릴 기록 ${(merged.toUpload || []).length}건)`);
 
-                        // 보존된 로컬 전용 항목을 클라우드로 재업로드 (전체가 아닌 localOnly만 —
-                        // 전체 재업로드 시 모든 문서의 updatedAt이 갱신되어 타 기기 병합을 교란함)
-                        if (merged.localOnly.length > 0 && window.firestoreDb?.isEnabled()) {
-                            window.firestoreDb.batchSave(this.moduleKey, parseInt(year, 10), merged.localOnly)
-                                .then(ok => {
-                                    if (ok) {
-                                        this.log(`☁️ 로컬 전용 ${merged.localOnly.length}건 클라우드 업로드 완료`);
-                                        // M-1: 캐시 무효화 — TTL 창 내 stale 캐시로 인한 반복 재업로드 방지
-                                        this._firebaseCache.delete(year);
-                                    } else {
-                                        this._handleCloudSyncFailure();
-                                    }
-                                })
-                                .catch(() => this._handleCloudSyncFailure());
-                        }
+                        // 병합이 이 PC 사본을 고른 미업로드 기록만 올린다(전체가 아니다 — 전체를 올리면 다른 PC 의 수정을 옛 사본으로 덮는다).
+                        // 30초 캐시·SDK 캐시(fromCache)로 병합했으면 올리지 않는다 — 그 사이 다른 PC 가 고친 것을 못 봤을 수 있다. 다음 읽기에서 올린다
+                        if (!cacheValid && !fromCache) this.uploadAfterLoad(year, merged.toUpload || []);
+                        // SDK 캐시로 읽어 못 올렸다 — 온라인 복귀 때 다시 읽게 건다(안 걸면 이 연도를 다시 열 때까지 안 올라간다)
+                        else if (!cacheValid && (merged.toUpload || []).length) this._handleCloudSyncFailure();
                     } else {
                         this.log(` Firebase에 데이터 없음, localStorage 확인`);
                         // Firebase에 데이터가 없으면 localStorage 확인
                         this.sampleLogs = this.safeParseArray(yearStorageKey);
+                        // 빈 클라우드에서는 읽기만으로 올리지 않는다 — 표시(syncedAt) 없는 기록은 v1.21.1 이 올렸다가 다른 PC 가 지운 것일 수 있다.
+                        // 읽지 못했으면(오류·캐시) 다시 읽게 건다 — 클라우드에 무엇이 있으면 그 병합이 올릴 것을 올린다
+                        if (!cacheValid && (readError || fromCache) && this.sampleLogs.some(l => window.SyncUtils?.isPendingUpload?.(l))) {
+                            this._handleCloudSyncFailure();
+                        }
                     }
                 } catch (error) {
                     (window.logger?.error || console.error)('Firebase 로드 실패:', error);
@@ -790,6 +873,12 @@ class BaseSampleManager {
             (window.logger?.error || console.error)('데이터 로드 실패:', error);
             this.showToast('데이터 로드 실패', 'error');
         }
+    }
+
+    /** 다시 읽은 뒤 이 PC 의 미업로드 기록을 올린다. 올렸으면 30초 캐시를 버린다 — 옛 응답으로 같은 기록을 또 올리지 않게 */
+    uploadAfterLoad(year, records) {
+        if (!records.length || !window.firestoreDb?.isEnabled()) return;
+        this.uploadRecords(records, year).then(ok => { if (ok) this._firebaseCache.delete(year); });
     }
 
     /**
@@ -929,9 +1018,9 @@ class BaseSampleManager {
             });
 
             // SAMPL-1-80: fromCache 메타 포함 조회 (있으면) — 불완전 캐시 읽기 시 삭제 보류 판단용
-            let data, fromCache = false;
+            let data, fromCache = false, res = null;
             if (typeof window.firestoreDb?.getAllWithMeta === 'function') {
-                const res = await window.firestoreDb.getAllWithMeta(this.moduleKey, parseInt(year, 10));
+                res = await window.firestoreDb.getAllWithMeta(this.moduleKey, parseInt(year, 10));
                 data = res.documents;
                 fromCache = res.fromCache === true;
             } else {
@@ -939,11 +1028,11 @@ class BaseSampleManager {
             }
             this.log(` Firebase 응답:`, data ? `${data.length}건 (fromCache=${fromCache})` : 'null/undefined');
             this.log(` Firebase 데이터 샘플:`, data && data.length > 0 ? data[0] : 'No data');
-            return { data: data || [], fromCache };
+            return { data: data || [], fromCache, error: res?.error };
         } catch (error) {
             console.error(`[${this.moduleName}] Firebase 로드 오류 상세:`, error);
             (window.logger?.error || console.error)('Firebase 로드 실패:', error);
-            return { data: [], fromCache: false };
+            return { data: [], fromCache: false, error };
         }
     }
 
