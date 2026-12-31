@@ -150,9 +150,9 @@ const AUTO_SAVE_FILE = 'soil-autosave.json';
 | `file-api.js`              | Electron/Web 파일 시스템 추상화                |
 | `constants.js`             | 전역 상수 (`APP_VERSION` 포함)                 |
 | `sanitize.js`              | XSS 방지, HTML/JSON 새니타이징                 |
-| `path-security.js`         | 경로 검증, traversal 공격 방지                 |
+| `path-allow.js`            | main 프로세스 경로 비교(드라이브 루트·USB 대응) |
 
-기타: `toast`, `tooltip`, `theme`, `logger`, `pagination`, `cache-manager`, `utils`, `search-filter`, `form-validator`, `sync-utils`, `auth-file`, `address(-parser)`, `autocomplete-manager`(주소 자동완성), `juso-service`(JUSO API), `mrl-api`(농약 MRL 조회), `pesticide-data`/`pesticide-name-map`(농약 데이터), `network-config/access`, `main-init`, `firebase-config`.
+기타: `toast`, `tooltip`, `theme`, `logger`, `pagination`, `cache-manager`, `utils`, `search-filter`, `sync-utils`, `address(-parser)`, `autocomplete-manager`(주소 자동완성), `juso-service`(JUSO API), `mrl-api`(농약 MRL 조회), `pesticide-data`/`pesticide-name-map`(농약 데이터), `network-config/access`, `main-init`, `firebase-config`.
 
 ### Data Storage Strategy
 

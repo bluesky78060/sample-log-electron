@@ -323,7 +323,7 @@ class CompostSampleManager extends window.BaseSampleManager {
         const selectMaturity = document.createElement('select');
         selectMaturity.className = 'maturity-select';
         selectMaturity.dataset.id = this.rowRef(logItem);
-        const maturityOptions = ['', '미부숙', '부숙초기', '부숙중기', '부숙완료', '완전부숙'];
+        const maturityOptions = ['', '미부숙', '부숙초기', '부숙중기', '부숙후기', '부숙완료', '완전부숙'];
         maturityOptions.forEach(opt => {
             const option = document.createElement('option');
             option.value = opt;
@@ -406,14 +406,8 @@ class CompostSampleManager extends window.BaseSampleManager {
         // 13. Farm area (평이면 m2로 환산해서 표시)
         const tdFarmArea = document.createElement('td');
         if (logItem.farmArea) {
-            const areaValue = parseInt(logItem.farmArea, 10);
-            if (logItem.farmAreaUnit === 'pyeong') {
-                // 평 -> m2 환산 (1평 = 3.3058 m2)
-                const m2Value = Math.round(areaValue * 3.3058);
-                tdFarmArea.textContent = m2Value.toLocaleString('ko-KR') + ' m\u00B2';
-            } else {
-                tdFarmArea.textContent = areaValue.toLocaleString('ko-KR') + ' m\u00B2';
-            }
+            // 평은 환산 뒤에 반올림한다 — 먼저 정수로 만들면 분석 창과 다른 값이 보였다
+            tdFarmArea.textContent = this.formatAreaSqm(this.getAreaInSqm(logItem.farmArea, logItem.farmAreaUnit)) + ' m\u00B2';
         } else {
             tdFarmArea.textContent = '-';
         }
@@ -1401,15 +1395,15 @@ class CompostSampleManager extends window.BaseSampleManager {
             this.notifyEditTargetMissing('toggleTestResult', { requestedId: id });
             return;
         }
-        if (!log.testResult || log.testResult === '') {
-            log.testResult = 'pass';
-        } else if (log.testResult === 'pass') {
-            log.testResult = 'fail';
-        } else {
-            log.testResult = '';
+        const judgment = !log.testResult ? 'pass' : log.testResult === 'pass' ? 'fail' : '';
+        const touch = () => { log.testResult = judgment; log.updatedAt = new Date().toISOString(); };
+        // 직원이 누른 값이다 — 저장된 결과의 판정도 그대로 맞춘다(자동 판정으로 덮지 않는다)
+        const r = this.commitListResult(id, { judgment }, touch);
+        if (r === false) return;
+        if (r === null) {
+            touch();
+            if (!this.saveLogs()) return; // 목록은 되돌려 다시 그렸다
         }
-        log.updatedAt = new Date().toISOString();
-        if (!this.saveLogs()) return; // 목록은 되돌려 다시 그렸다
         this.filterAndRenderLogs();
     }
 
@@ -1423,28 +1417,65 @@ class CompostSampleManager extends window.BaseSampleManager {
     // ========================================
 
     updateMaturity(id, value) {
-        const logItem = this.findLog(id);
-        if (!logItem) {
-            // 인라인 입력이 반영되지 않는 조용한 실패 방지 (SAMPL-1-148)
-            this.notifyEditTargetMissing('updateMaturity', { requestedId: id });
-            return;
-        }
-        logItem.maturity = value;
-        logItem.updatedAt = new Date().toISOString();
-        if (!this.saveLogs()) return; // 칸은 저장된 값으로 다시 그렸다
-        this.log('부숙도 업데이트:', id, value);
+        this.updateResultField(id, 'maturity', value, 'updateMaturity');
     }
 
     updateMoisture(id, value) {
+        this.updateResultField(id, 'moisture', value, 'updateMoisture');
+    }
+
+    /**
+     * 목록 칸(부숙도·함수율) 수정 — 저장된 분석결과도 같은 값으로 쓴다 (SAMPL-1-230).
+     * 결과 창·검정결과 내보내기는 결과 쪽 값을 먼저 읽는다.
+     */
+    updateResultField(id, key, value, caller) {
         const logItem = this.findLog(id);
         if (!logItem) {
-            this.notifyEditTargetMissing('updateMoisture', { requestedId: id });
+            // 인라인 입력이 반영되지 않는 조용한 실패 방지 (SAMPL-1-148)
+            this.notifyEditTargetMissing(caller, { requestedId: id });
             return;
         }
-        logItem.moisture = value;
-        logItem.updatedAt = new Date().toISOString();
-        if (!this.saveLogs()) return; // 칸은 저장된 값으로 다시 그렸다
-        this.log('함수율 업데이트:', id, value);
+        // 값이 그대로면 아무것도 하지 않는다 — 칸에서 벗어나기만 해도 불려 손으로 고른 판정을 지웠다
+        if (String(logItem[key] ?? '') === String(value ?? '')) return;
+        const prev = this.loadAllCompostTestResults()[id];
+        const patch = { [key]: value };
+        // 저장된 판정이 새 값의 자동 판정과 어긋나면 미판정으로 비운다 — 「부숙중기·적합」이 남아 내보내졌다.
+        // 손으로 고른 판정인지 저장값으로는 알 수 없어, 맞는 판정은 두고 어긋날 때만 사람이 다시 보게 한다
+        const cleared = !!(prev?.judgment && this.autoJudgeCompost({ ...prev, ...patch }, logItem.animalType || '', logItem) !== prev.judgment);
+        if (cleared) patch.judgment = '';
+        const touch = () => {
+            logItem[key] = value;
+            if (prev) logItem.testResult = cleared ? '' : (prev.judgment || '');
+            logItem.updatedAt = new Date().toISOString();
+        };
+        const r = this.commitListResult(id, patch, touch);
+        if (r === false) return;
+        if (r === null) {
+            touch();
+            if (!this.saveLogs()) return; // 칸은 저장된 값으로 다시 그렸다
+        } else if (cleared) {
+            this.filterAndRenderLogs();
+            this.showToast('바꾼 값과 판정이 맞지 않아 판정을 비웠습니다. 분석결과 창에서 다시 판정하세요.', 'warning');
+        }
+        this.log(`${key} 업데이트:`, id, value);
+    }
+
+    /**
+     * 목록에서 바꾼 필드를 저장된 분석결과에 쓰고 접수와 함께 저장한다.
+     * @returns {null|boolean} null = 결과가 없다(호출자가 접수만 저장), false = 저장 실패(되돌려 다시 그렸다)
+     */
+    commitListResult(id, patch, touch) {
+        const results = this.loadAllCompostTestResults();
+        const prev = results[id];
+        if (!prev) return null;
+        results[id] = { ...prev, ...patch, updatedAt: new Date().toISOString() };
+        if (!this.commitResultWithLog(`compostTestResults_${this.selectedYear}`, results, id, prev, touch)) {
+            this.filterAndRenderLogs(); // 칸을 저장된 값으로 되돌린다
+            return false;
+        }
+        this._cachedCompostResults = results;
+        this.syncCompostResultFields(id, { ...patch, updatedAt: results[id].updatedAt }, results[id]);
+        return true;
     }
 
     // ========================================
@@ -2388,6 +2419,7 @@ class CompostSampleManager extends window.BaseSampleManager {
                 { key: 'phoneNumber', label: '전화번호' },
                 { key: 'address', label: '주소' },
                 { key: 'farmAddress', label: '농장주소' },
+                { key: 'farmArea', label: '농장면적' },
                 { key: 'sampleType', label: '시료종류' },
                 { key: 'animalType', label: '축종' },
                 { key: 'rawMaterials', label: '원료(부재료)' },
@@ -2404,6 +2436,7 @@ class CompostSampleManager extends window.BaseSampleManager {
                 '전화번호': 'phoneNumber', '연락처': 'phoneNumber', '전화': 'phoneNumber',
                 '주소': 'address', '의뢰인주소': 'address',
                 '농장주소': 'farmAddress', '농장소재지': 'farmAddress',
+                '농장면적': 'farmArea', '면적': 'farmArea', '살포면적': 'farmArea',
                 '시료종류': 'sampleType', '시료': 'sampleType', '퇴비종류': 'sampleType',
                 '축종': 'animalType', '가축': 'animalType',
                 '원료': 'rawMaterials', '부재료': 'rawMaterials', '원료(부재료)': 'rawMaterials',
@@ -2413,10 +2446,10 @@ class CompostSampleManager extends window.BaseSampleManager {
                 '비고': 'note', '메모': 'note'
             },
             templateConfig: {
-                headers: ['접수번호', '농장명', '대표자', '시료종류', '축종', '원료(부재료)', '생산일', '검사목적', '비고'],
-                sampleRow: ['1', '봉화농장', '홍길동', '가축분퇴비', '소', '톱밥, 왕겨', '2026-01-15', '비료공정규격', ''],
+                headers: ['접수번호', '농장명', '대표자', '농장면적', '시료종류', '축종', '원료(부재료)', '생산일', '검사목적', '비고'],
+                sampleRow: ['1', '봉화농장', '홍길동', '2000', '가축분퇴비', '소', '톱밥, 왕겨', '2026-01-15', '비료공정규격', ''],
                 colWidths: [
-                    { wch: 10 }, { wch: 15 }, { wch: 10 }, { wch: 14 },
+                    { wch: 10 }, { wch: 15 }, { wch: 10 }, { wch: 10 }, { wch: 14 },
                     { wch: 10 }, { wch: 20 }, { wch: 12 }, { wch: 14 }, { wch: 20 }
                 ],
                 sheetName: '퇴액비시료',
@@ -2450,6 +2483,9 @@ class CompostSampleManager extends window.BaseSampleManager {
                 const phoneNumber = getVal('phoneNumber') || common.phone;
                 const address = getVal('address') || common.address;
                 const farmAddress = getVal('farmAddress') || '';
+                // 면적이 0이면 1,500㎡ 기준이 낮게 잡힌다 (SAMPL-1-230). 「평」이 붙으면 평으로 둔다
+                const areaRaw = String(getVal('farmArea') ?? '');
+                const farmArea = String(parseFloat(areaRaw.replace(/,/g, '')) || '');
                 const sampleType = getVal('sampleType') || '가축분퇴비';
                 const animalType = getVal('animalType') || '';
                 const rawMaterials = getVal('rawMaterials') || '';
@@ -2474,8 +2510,8 @@ class CompostSampleManager extends window.BaseSampleManager {
                     addressRoad: address,
                     addressDetail: '',
                     farmAddress,
-                    farmArea: 0,
-                    farmAreaUnit: 'm2',
+                    farmArea,
+                    farmAreaUnit: /평/.test(areaRaw) ? 'pyeong' : 'm2',
                     sampleType,
                     animalType,
                     productionDate,
@@ -2549,7 +2585,7 @@ class CompostSampleManager extends window.BaseSampleManager {
         // === 퇴비 (가축분퇴비) ===
         compost_common: [
             { key: 'moisture', label: '함수율', unit: '%', standard: '70 이하' },
-            { key: 'maturity', label: '부숙도', unit: '', type: 'select', options: ['', '미부숙', '부숙초기', '부숙중기', '부숙완료', '완전부숙'], standard: '부숙중기 이상' },
+            { key: 'maturity', label: '부숙도', unit: '', type: 'select', options: ['', '미부숙', '부숙초기', '부숙중기', '부숙후기', '부숙완료', '완전부숙'], standard: '부숙중기 이상' },
         ],
         compost_cattle: [
             { key: 'salinity', label: '염분', unit: '%', standard: '2.5 이하' },
@@ -2561,7 +2597,7 @@ class CompostSampleManager extends window.BaseSampleManager {
         // === 액비 (가축분뇨발효액) ===
         liquid_common: [
             { key: 'moisture', label: '함수율', unit: '%', standard: '95 이하' },
-            { key: 'maturity', label: '부숙도', unit: '', type: 'select', options: ['', '미부숙', '부숙초기', '부숙중기', '부숙완료', '완전부숙'], standard: '부숙중기 이상' },
+            { key: 'maturity', label: '부숙도', unit: '', type: 'select', options: ['', '미부숙', '부숙초기', '부숙중기', '부숙후기', '부숙완료', '완전부숙'], standard: '부숙중기 이상' },
         ],
         liquid_pig: [
             { key: 'copper', label: '구리(Cu)', unit: 'mg/kg', standard: '70 이하' },
@@ -2631,13 +2667,13 @@ class CompostSampleManager extends window.BaseSampleManager {
         // 면적 기반 부숙도 기준 동적 설정
         const sampleType = log.sampleType || '가축분퇴비';
         const areaSqm = this.getAreaInSqm(log.farmArea, log.farmAreaUnit);
-        const maturityStandard = areaSqm >= 1500 ? '부숙완료 이상' : '부숙중기 이상';
+        const maturityStandard = areaSqm >= 1500 ? '부숙후기 이상' : '부숙중기 이상';
 
         // 시료종류+축종별 분석 항목 렌더
         const fields = this.getFieldsForSample(sampleType, animalType);
         // 부숙도 기준을 면적에 따라 동적 변경
         const adjustedFields = fields.map(f => {
-            if (f.key === 'maturity') return { ...f, standard: `${maturityStandard} (${areaSqm > 0 ? areaSqm.toLocaleString() + '㎡' : '면적미입력'})` };
+            if (f.key === 'maturity') return { ...f, standard: `${maturityStandard} (${areaSqm > 0 ? this.formatAreaSqm(areaSqm) + '㎡' : '면적미입력'})` };
             return f;
         });
         this._caAreaSqm = areaSqm;
@@ -2754,8 +2790,8 @@ class CompostSampleManager extends window.BaseSampleManager {
         });
     }
 
-    /** 부숙도 순서 (높을수록 잘 부숙됨) */
-    static MATURITY_ORDER = { '미부숙': 0, '부숙초기': 1, '부숙중기': 2, '부숙완료': 3, '완전부숙': 4 };
+    /** 부숙도 순서 (높을수록 잘 부숙됨). 1,500㎡ 이상은 3(부숙후기) 이상 — 환경부고시 제2025-165호 「부숙후기 또는 부숙완료」 (SAMPL-1-230 감사 20) */
+    static MATURITY_ORDER = { '미부숙': 0, '부숙초기': 1, '부숙중기': 2, '부숙후기': 3, '부숙완료': 4, '완전부숙': 5 };
 
     /**
      * 면적을 ㎡로 환산
@@ -2766,7 +2802,12 @@ class CompostSampleManager extends window.BaseSampleManager {
     getAreaInSqm(area, unit) {
         const val = parseFloat(area);
         if (isNaN(val)) return 0;
-        return unit === 'pyeong' ? Math.round(val * 3.3058) : val;
+        return unit === 'pyeong' ? val * 3.3058 : val; // 반올림은 표시에서만 — 453.6평(1,499.5㎡)이 1,500㎡ 기준을 받았다
+    }
+
+    /** ㎡ 표시 — 소수 첫째 자리까지 (1,499.5㎡를 1,500㎡로 보이지 않게) */
+    formatAreaSqm(sqm) {
+        return (Math.floor(sqm * 10) / 10).toLocaleString('ko-KR', { maximumFractionDigits: 1 }); // 내림: 경계 아래가 1,500으로 보이지 않게
     }
 
     autoJudgeCompost(result, animalType, log) {
@@ -2834,7 +2875,7 @@ class CompostSampleManager extends window.BaseSampleManager {
         let isOk = true;
 
         if (field.key === 'maturity') {
-            // 면적 기준: 1500㎡ 이상 → 부숙완료(3) 이상, 미만 → 부숙중기(2) 이상
+            // 면적 기준: 1500㎡ 이상 → 부숙후기(3) 이상, 미만 → 부숙중기(2) 이상
             const order = CompostSampleManager.MATURITY_ORDER[value];
             const requiredLevel = (this._caAreaSqm && this._caAreaSqm >= 1500) ? 3 : 2;
             isOk = order !== undefined && order >= requiredLevel;
@@ -2939,6 +2980,27 @@ class CompostSampleManager extends window.BaseSampleManager {
         }
     }
 
+    /**
+     * 결과 한 건의 바뀐 필드만 올린다 — 이 PC의 옛 값이 다른 PC가 고친 필드를 덮지 않게.
+     * update 는 문서가 없으면 not-found 로 실패하므로 그때만 결과 전체를 올린다.
+     * 그 밖의 실패는 재전송하지 않고 화면에 알린다(동기화·충돌 해결은 SAMPL-1-229).
+     * 오프라인이면 SDK 가 쓰기를 대기열에 두고 이 await 는 다시 연결될 때까지 끝나지 않는다.
+     */
+    async syncCompostResultFields(id, fields, full) {
+        if (!window.firestoreDb?.isEnabled()) return;
+        const year = parseInt(this.selectedYear, 10);
+        const docId = String(id);
+        const keys = { id: docId, _resultKey: docId };
+        try {
+            await window.firestoreDb.update('compostTestResults', year, docId, { ...fields, ...keys });
+            return;
+        } catch (e) {
+            if (e?.code === 'not-found' && await window.firestoreDb.save('compostTestResults', year, docId, { ...full, ...keys })) return;
+            (window.logger?.error || console.error)('퇴·액비 Firestore 동기화 실패:', e);
+        }
+        this.showToast('클라우드에 반영되지 않았습니다. 분석결과 창에서 다시 저장하세요.', 'warning');
+    }
+
     async syncCompostTestResultsFromFirestore() {
         if (!window.firestoreDb?.isEnabled()) return;
         try {
@@ -3027,10 +3089,11 @@ class CompostSampleManager extends window.BaseSampleManager {
     // 유틸리티 메서드
     // ========================================
 
+    /** 면적 칸 — 소수점을 지킨다 (지우면 1499.5가 14995로 저장됐다, SAMPL-1-230) */
     formatNumberWithCommas(value) {
-        const num = String(value).replace(/[^\d]/g, '');
-        if (!num) return '';
-        return parseInt(num, 10).toLocaleString('ko-KR');
+        const [int, ...dec] = String(value).replace(/[^\d.]/g, '').split('.');
+        const head = int ? parseInt(int, 10).toLocaleString('ko-KR') : (dec.length ? '0' : '');
+        return dec.length ? `${head}.${dec.join('')}` : head;
     }
 
     parseFormattedNumber(value) {

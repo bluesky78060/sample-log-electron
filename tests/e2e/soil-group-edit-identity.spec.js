@@ -109,13 +109,13 @@ test.describe('그룹 수정 — 카드가 원래 레코드를 잇는다 (SAMPL-
         const s = await saved(page);
         const dump = JSON.stringify(s);
         expect(s.rows, dump).toEqual([
-            { key: '내성리 901/고추', id: 'b', rn: '1', mail: `${YEAR}-04-02`, done: false, b: '', pH: '2.2' },
-            { key: '내성리 902/고추', id: 'c', rn: '2', mail: `${YEAR}-04-03`, done: true, b: '', pH: '3.3' },
+            { key: '내성리 901/고추', id: 'b', rn: '2', mail: `${YEAR}-04-02`, done: false, b: '', pH: '2.2' },
+            { key: '내성리 902/고추', id: 'c', rn: '3', mail: `${YEAR}-04-03`, done: true, b: '', pH: '3.3' },
         ]);
         expect(s.deleted, '삭제 대상은 지운 지번의 id뿐').toEqual(['a']);
         expect(s.savedIds).toEqual(['b', 'c']);
-        // 번호가 1·2로 다시 매겨져도 결과는 지번을 따라간다
-        expect(await heuktoramPH(page)).toEqual({ '1:내성리 901': '2.2', '2:내성리 902': '3.3' });
+        // 남은 지번은 원래 번호를 지킨다 (SAMPL-1-230 감사 4) — 결과도 지번을 따라간다
+        expect(await heuktoramPH(page)).toEqual({ '2:내성리 901': '2.2', '3:내성리 902': '3.3' });
     });
 
     test('가운데 지번을 지워도 뒤 지번이 앞 지번의 신원을 받지 않는다', async ({ page }) => {
@@ -127,7 +127,7 @@ test.describe('그룹 수정 — 카드가 원래 레코드를 잇는다 (SAMPL-
         const s = await saved(page);
         expect(s.rows.map((r) => `${r.key}=${r.id}:${r.rn}:${r.pH}:${r.mail}:${r.done}`), JSON.stringify(s)).toEqual([
             `내성리 900/고추=a:1:1.1:${YEAR}-04-01:true`,
-            `내성리 902/고추=c:2:3.3:${YEAR}-04-03:true`,
+            `내성리 902/고추=c:3:3.3:${YEAR}-04-03:true`,
         ]);
         expect(s.deleted).toEqual(['b']);
     });
@@ -170,9 +170,9 @@ test.describe('그룹 수정 — 카드가 원래 레코드를 잇는다 (SAMPL-
         await save(page);
         const s = await saved(page);
         expect(s.rows.map((r) => `${r.key}=${r.id}:${r.rn}:${r.pH}:${r.mail}:${r.done}`), JSON.stringify(s)).toEqual([
-            `내성리 901/고추=b1:1:2.1:${YEAR}-05-01:false`,
-            '내성리 901/배추=b2:1-1:2.2::true',
-            '내성리 902/고추=c:2:3.3::false',
+            `내성리 901/고추=b1:2:2.1:${YEAR}-05-01:false`,
+            '내성리 901/배추=b2:2-1:2.2::true',
+            '내성리 902/고추=c:3:3.3::false',
         ]);
         expect(s.deleted).toEqual(['a']);
     });
@@ -212,13 +212,13 @@ test.describe('그룹 수정 — 카드가 원래 레코드를 잇는다 (SAMPL-
         await save(page);
         const s = await saved(page);
         expect(s.rows.map((r) => `${r.key}=${r.id}:${r.rn}:${r.b}:${r.pH}`), JSON.stringify(s)).toEqual([
-            '내성리 901/고추=b:1::2.2',
-            '내성리 902/고추=c:2:BB:',
-            '내성리 903/고추=d:3:BB:',
+            '내성리 901/고추=b:2::2.2',
+            '내성리 902/고추=c:3:BB:',
+            '내성리 903/고추=d:4:BB:',
         ]);
         expect(s.deleted).toEqual(['a']);
         const ph = await heuktoramPH(page);
-        expect(ph, JSON.stringify(ph)).toEqual({ '1:내성리 901': '2.2', '2:내성리 902': '', '3:내성리 903': '' });
+        expect(ph, JSON.stringify(ph)).toEqual({ '2:내성리 901': '2.2', '3:내성리 902': '', '4:내성리 903': '' });
         await page.waitForTimeout(1000); // 흙토람이 여는 순간 묶음 채우기를 저장하는 경로가 있다
         const res = await page.evaluate((rk) => JSON.parse(localStorage.getItem(rk) || '{}'), RESULTS_KEY);
         expect(Object.keys(res).filter((k) => k.startsWith('c_') || k.startsWith('d_')), JSON.stringify(res)).toEqual([]);
