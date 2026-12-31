@@ -237,8 +237,26 @@
         return out;
     }
 
+    /**
+     * 그룹 수정에서 필지마다 쓸 기준 접수번호 (SAMPL-1-230 감사 4).
+     * 담당자가 기준번호를 그대로 뒀으면 기존 필지는 원래 번호를 지킨다 — 묶음에서 한 건을 지운 뒤
+     * 다른 칸만 고쳐도 5·7이 5·6으로 당겨져 외부 서류의 번호와 어긋났다. 새로 더한 필지만 가장 큰 번호 다음을 받는다.
+     * 기준번호를 바꿨으면 예전처럼 그 번호부터 차례로 매긴다.
+     * @param {Array<string|undefined>} keptBases 필지마다 원래 기준번호(새 필지는 undefined)
+     * @param {string} editedBase 폼의 기준번호 @param {string} oldBase 수정 화면을 열 때의 기준번호
+     * @returns {Array<string>}
+     */
+    function groupEditBaseNumbers(keptBases, editedBase, oldBase) {
+        const fill = String(editedBase).startsWith('F') ? 'F' : '';
+        const n = s => parseInt(String(s).replace(/^F/, ''), 10);
+        const start = n(editedBase) || 1;
+        if (String(editedBase) !== String(oldBase)) return keptBases.map((_, i) => fill + (start + i));
+        let next = Math.max(start - 1, ...keptBases.filter(Boolean).map(n).filter(Number.isFinite));
+        return keptBases.map(b => (b ? String(b) : fill + (++next)));
+    }
+
     const api = {
-        buildSoilLogRecord, resolveParcelCategory, resolveParcelPurpose, cropsFromDisplay, matchCardRecords, ORIG_LOG_KEY,
+        buildSoilLogRecord, resolveParcelCategory, resolveParcelPurpose, cropsFromDisplay, matchCardRecords, ORIG_LOG_KEY, groupEditBaseNumbers,
         PYEONG_TO_SQM, cropAreaM2, totalAreaM2, splitMountainSuffix, parseImportArea, cropsFromImport, registrationParcelView
     };
     if (typeof window !== 'undefined') window.SoilLogRecord = api;
