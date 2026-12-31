@@ -1668,8 +1668,10 @@ class HeuktoramManager {
         if (window.REGION_NAMES) {
             Object.values(window.REGION_NAMES).forEach(sg => { sigunguToSido[sg] = '경상북도'; });
         }
-        if (idx < parts.length && sidoList.includes(parts[idx])) {
-            result.sido = parts[idx];
+        // 「경북」 같은 약칭도 시도다 (SAMPL-1-230 감사 15) — 못 알아보면 뒤 칸이 전부 비고 본번에 「경북」이 들어갔다
+        const sido = window.expandSido ? window.expandSido(parts[idx] || '') : parts[idx];
+        if (idx < parts.length && sidoList.includes(sido)) {
+            result.sido = sido;
             idx++;
         }
 
@@ -1700,15 +1702,18 @@ class HeuktoramManager {
             idx++;
         }
 
-        // 산 여부
+        // 산 여부 — 「산 12-3」과 붙여 쓴 「산12-3」 둘 다
         if (idx < parts.length && parts[idx] === '산') {
             result.isMountain = true;
             idx++;
+        } else if (idx < parts.length && /^산\d/.test(parts[idx])) {
+            result.isMountain = true;
+            parts[idx] = parts[idx].slice(1);
         }
 
-        // 지번 (예: 699-2, 699)
+        // 지번 (예: 699-2, 699, 699-2번지)
         if (idx < parts.length) {
-            const jibunStr = parts[idx];
+            const jibunStr = parts[idx].replace(/번지$/, '');
             const jibunParts = jibunStr.split('-');
             result.jibun1 = jibunParts[0] || '';
             result.jibun2 = jibunParts[1] || '';
