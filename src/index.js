@@ -7,6 +7,7 @@ const { app, BrowserWindow, Menu, ipcMain, dialog, session, shell } = require('e
 const path = require('node:path');
 const fs = require('node:fs');
 const { autoUpdater } = require('electron-updater');
+const { createFileGuard } = require('./shared/file-guard');
 
 /**
  * 최소 .env 로더 (dotenv 의존성 없이 동작)
@@ -142,119 +143,29 @@ const ipcRateLimiter = (() => {
     };
 })();
 
-/**
- * 허용된 경로인지 검증 (Path Traversal 방지)
- * realpath를 사용하여 심볼릭 링크 해석 후 실제 경로 확인
- * @param {string} filePath - 검증할 파일 경로
- * @returns {{valid: boolean, resolvedPath?: string, error?: string}} 검증 결과
- */
-async function validateFilePath(filePath) {
-    if (!filePath || typeof filePath !== 'string') {
-        return { valid: false, error: '유효하지 않은 파일 경로입니다.' };
-    }
-
-    // 추가 보안 검사
-    // 1. Null 바이트 검사
-    if (filePath.includes('\0')) {
-        return { valid: false, error: '잘못된 파일 경로입니다. (null byte detected)' };
-    }
-
-    // 2. 상대 경로 요소 검사 (정규화 전) - 더 엄격한 검사
-    const dangerousPatterns = [
-        '../', '..\\', // 기본 상대 경로
-        '..%2F', '..%5C', // URL 인코딩된 상대 경로
-        '%2e%2e%2f', '%2e%2e%5c', // URL 인코딩된 점
-        '..%252f', '..%255c', // 이중 인코딩
-        '/../', '/..\\', // 절대 경로 내 상대 경로
-        '\\..\\'  // Windows UNC 경로
-    ];
-
-    for (const pattern of dangerousPatterns) {
-        if (filePath.toLowerCase().includes(pattern.toLowerCase())) {
-            return { valid: false, error: '상대 경로 패턴이 감지되었습니다.' };
-        }
-    }
-
-    // 3. URL 인코딩 감지 및 차단
-    if (/%[0-9a-fA-F]{2}/.test(filePath)) {
-        return { valid: false, error: 'URL 인코딩된 경로는 허용되지 않습니다.' };
-    }
-
-    // 4. 파일명 유효성 검사 - 위험한 문자만 차단
-    const basename = path.basename(filePath);
-    const invalidFilenameChars = /[<>:"|?*\x00-\x1f\\]/;
-    if (basename && invalidFilenameChars.test(basename)) {
-        return { valid: false, error: '파일명에 허용되지 않은 문자가 포함되어 있습니다.' };
-    }
-
-    // 허용된 디렉토리 목록
-    const allowedDirs = [
-        app.getPath('userData'),      // 앱 데이터 폴더
-        app.getPath('documents'),     // 문서 폴더
-        app.getPath('downloads'),     // 다운로드 폴더
-        app.getPath('desktop'),       // 바탕화면
-
-        // 특정 하위 폴더만 허용
-        path.join(app.getPath('documents'), 'SampleLog'),
-        path.join(app.getPath('downloads'), 'SampleLog')
-    ];
-
-    // 사용자가 설정한 자동저장 폴더도 허용 경로에 추가
-    try {
-        const settings = loadSettings();
-        if (settings.autoSaveFolder) {
-            allowedDirs.push(settings.autoSaveFolder);
-        }
-    } catch (e) {
-        // 설정 로드 실패 시 무시
-    }
-
-    try {
-        // 경로를 절대 경로로 변환
-        const absolutePath = path.resolve(filePath);
-
-        // PER-10: 비동기 I/O로 전환 (메인 스레드 블로킹 방지)
-        let realPath;
+/** 허용 폴더 = 앱 폴더들 + 사용자가 고른 자동저장 폴더. 검증 로직은 shared/file-guard.js (SAMPL-1-231) */
+const { validateFilePath, grantSaveTarget, consumeSaveGrant } = createFileGuard({
+    fs,
+    path,
+    getSettingsPath: () => path.join(app.getPath('userData'), 'settings.json'),
+    getAllowedDirs: () => {
+        const dirs = [
+            app.getPath('userData'),
+            app.getPath('documents'),
+            app.getPath('downloads'),
+            app.getPath('desktop'),
+            path.join(app.getPath('documents'), 'SampleLog'),
+            path.join(app.getPath('downloads'), 'SampleLog')
+        ];
         try {
-            await fs.promises.access(absolutePath);
-            realPath = await fs.promises.realpath(absolutePath);
-        } catch {
-            // 파일이 없으면 부모 디렉토리 확인
-            const parentDir = path.dirname(absolutePath);
-            try {
-                await fs.promises.access(parentDir);
-                const realParent = await fs.promises.realpath(parentDir);
-                realPath = path.join(realParent, path.basename(absolutePath));
-            } catch {
-                realPath = absolutePath;
-            }
+            const settings = loadSettings();
+            if (settings.autoSaveFolder) dirs.push(settings.autoSaveFolder);
+        } catch (e) {
+            // 설정 로드 실패 시 무시
         }
-
-        // 정규화된 실제 경로가 허용된 디렉토리 내부인지 확인
-        const allowedChecks = await Promise.all(allowedDirs.map(async (allowedDir) => {
-            try {
-                let realAllowedDir;
-                try {
-                    await fs.promises.access(allowedDir);
-                    realAllowedDir = await fs.promises.realpath(allowedDir);
-                } catch {
-                    realAllowedDir = allowedDir;
-                }
-                return realPath.startsWith(realAllowedDir + path.sep) || realPath === realAllowedDir;
-            } catch {
-                return false;
-            }
-        }));
-
-        if (!allowedChecks.some(Boolean)) {
-            return { valid: false, error: '허용되지 않은 경로입니다.' };
-        }
-
-        return { valid: true, resolvedPath: realPath };
-    } catch (error) {
-        return { valid: false, error: '경로 검증 중 오류가 발생했습니다.' };
+        return dirs;
     }
-}
+});
 
 /**
  * 한글 메뉴 템플릿 생성
@@ -775,6 +686,7 @@ ipcMain.handle('save-file-dialog', async (event, options) => {
     });
 
     if (!result.canceled && result.filePath) {
+        await grantSaveTarget(event.sender.id, result.filePath);
         return result.filePath;
     }
     return null;
@@ -804,7 +716,8 @@ ipcMain.handle('write-file', async (event, filePath, content) => {
             return { success: false, error: '요청이 너무 빈번합니다. 잠시 후 다시 시도하세요.' };
         }
         // 경로 검증
-        const validation = await validateFilePath(filePath);
+        const validation = await validateFilePath(filePath, { forWrite: true, senderId: event.sender.id });
+        consumeSaveGrant(event.sender.id, filePath); // 저장 창 선택은 1회용
         if (!validation.valid) {
             console.warn(`[보안] 파일 쓰기 거부: ${filePath} - ${validation.error}`);
             return { success: false, error: validation.error };

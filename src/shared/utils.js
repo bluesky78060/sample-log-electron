@@ -133,34 +133,6 @@ function formatAreaWithUnit(area, unit) {
 }
 
 /**
- * 뷰 전환 함수 생성기
- * @param {Object} options - 옵션
- * @param {NodeList} options.views - 뷰 요소들
- * @param {NodeList} options.navItems - 네비게이션 버튼들
- * @param {Function} [options.onListView] - 목록 뷰 전환 시 콜백
- * @returns {Function} switchView 함수
- */
-function createViewSwitcher(options) {
-    const { views, navItems, onListView } = options;
-
-    return function switchView(viewName) {
-        views.forEach(view => view.classList.remove('active'));
-        navItems.forEach(nav => nav.classList.remove('active'));
-
-        const targetView = document.getElementById(`${viewName}View`);
-        const targetNav = document.querySelector(`.nav-btn[data-view="${viewName}"]`);
-
-        if (targetView) targetView.classList.add('active');
-        if (targetNav) targetNav.classList.add('active');
-
-        // 목록 뷰로 전환 시 콜백 실행
-        if (viewName === 'list' && typeof onListView === 'function') {
-            onListView();
-        }
-    };
-}
-
-/**
  * 네비게이션 이벤트 핸들러 설정
  * @param {NodeList} navItems - 네비게이션 버튼들
  * @param {Function} switchView - 뷰 전환 함수
@@ -174,53 +146,6 @@ function setupNavigation(navItems, switchView) {
             }
         });
     });
-}
-
-/**
- * 연도 선택 핸들러 생성기
- * @param {Object} options - 옵션
- * @param {string} storageKeyPrefix - 스토리지 키 접두사
- * @param {Function} loadYearData - 연도 데이터 로드 함수
- * @param {Object} FileAPI - 파일 API 인스턴스
- * @param {Function} showToast - 토스트 메시지 함수
- * @returns {Object} { getStorageKey, setupYearSelect }
- */
-function createYearHandler(options) {
-    const { storageKeyPrefix, loadYearData, FileAPI, showToast } = options;
-
-    /**
-     * 년도별 스토리지 키 생성
-     * @param {string} year - 연도
-     * @returns {string} 스토리지 키
-     */
-    function getStorageKey(year) {
-        return `${storageKeyPrefix}_${year}`;
-    }
-
-    /**
-     * 연도 선택 이벤트 설정
-     * @param {HTMLSelectElement} yearSelect - 연도 선택 요소
-     * @param {Object} state - 상태 객체 (selectedYear 포함)
-     */
-    function setupYearSelect(yearSelect, state) {
-        if (!yearSelect) return;
-
-        yearSelect.addEventListener('change', async (e) => {
-            state.selectedYear = e.target.value;
-            loadYearData(state.selectedYear);
-
-            // 자동 저장 경로도 연도별로 업데이트
-            if (window.isElectron && FileAPI) {
-                await FileAPI.updateAutoSavePath(state.selectedYear);
-            }
-
-            if (showToast) {
-                showToast(`${state.selectedYear}년 데이터를 불러왔습니다.`, 'success');
-            }
-        });
-    }
-
-    return { getStorageKey, setupYearSelect };
 }
 
 /**
@@ -259,72 +184,6 @@ function getLocalStorageUsage() {
         usedMB: (used / (1024 * 1024)).toFixed(2),
         totalMB: (total / (1024 * 1024)).toFixed(0)
     };
-}
-
-/**
- * localStorage에 안전하게 JSON 저장 (용량 초과 방지)
- * @param {string} key - localStorage 키
- * @param {*} data - 저장할 데이터
- * @param {Object} [options] - 옵션
- * @param {Function} [options.onQuotaExceeded] - 용량 초과 시 콜백
- * @param {Function} [options.showToast] - 토스트 메시지 함수
- * @returns {boolean} 저장 성공 여부
- */
-function safeSetJSON(key, data, options = {}) {
-    const { onQuotaExceeded, showToast } = options;
-
-    try {
-        const jsonString = JSON.stringify(data);
-        localStorage.setItem(key, jsonString);
-        return true;
-    } catch (error) {
-        if (error.name === 'QuotaExceededError' ||
-            error.code === 22 || // Chrome
-            error.code === 1014 || // Firefox
-            error.message.includes('quota')) {
-
-            (window.logger?.error || console.error)('localStorage 용량 초과:', error);
-
-            const usage = getLocalStorageUsage();
-            const message = `저장 공간이 부족합니다.\n현재 사용량: ${usage.usedMB}MB / ${usage.totalMB}MB (${usage.percent}%)\n\n오래된 데이터를 삭제하거나 JSON 파일로 백업 후 정리해주세요.`;
-
-            if (showToast) {
-                showToast('저장 공간이 부족합니다. 오래된 데이터를 정리해주세요.', 'error');
-            } else {
-                alert(message);
-            }
-
-            if (onQuotaExceeded) {
-                onQuotaExceeded(usage);
-            }
-
-            return false;
-        }
-
-        (window.logger?.error || console.error)('localStorage 저장 오류:', error);
-        return false;
-    }
-}
-
-/**
- * 데이터 마이그레이션 (년도 없는 기존 데이터를 현재 년도로 이동)
- * @param {string} oldKey - 기존 스토리지 키
- * @param {string} newKey - 새 스토리지 키
- * @param {Function} log - 로그 함수
- * @returns {Array} 마이그레이션된 데이터
- */
-function migrateOldData(oldKey, newKey, log = console.log) {
-    const newData = safeParseJSON(newKey, []);
-    if (newData.length > 0) return newData;
-
-    const oldData = safeParseJSON(oldKey, []);
-    if (oldData.length > 0) {
-        localStorage.setItem(newKey, JSON.stringify(oldData));
-        log('📂 기존 데이터를 년도별 저장소로 마이그레이션:', oldData.length, '건');
-        return oldData;
-    }
-
-    return [];
 }
 
 /**
@@ -724,15 +583,6 @@ function setupAutoSaveFolderButton(options) {
 }
 
 /**
- * 디버그 로그 함수 생성기
- * @param {boolean} debug - 디버그 모드 여부
- * @returns {Function} 로그 함수
- */
-function createLogger(debug) {
-    return (...args) => debug && (window.logger?.info || console.log)(...args);
-}
-
-/**
  * 날짜 포맷팅 (YYYY-MM-DD)
  * @param {Date|string} date - 날짜
  * @returns {string} 포맷된 날짜
@@ -746,16 +596,6 @@ function formatDate(date) {
     const month = String(d.getMonth() + 1).padStart(2, '0');
     const day = String(d.getDate()).padStart(2, '0');
     return `${year}-${month}-${day}`;
-}
-
-/**
- * 오늘 날짜를 입력 요소에 설정
- * @param {HTMLInputElement} dateInput - 날짜 입력 요소
- */
-function setTodayDate(dateInput) {
-    if (dateInput) {
-        dateInput.value = formatDate(new Date());
-    }
 }
 
 /**
@@ -1023,15 +863,11 @@ window.SampleUtils = {
     formatDate,
 
     // 뷰 & 네비게이션
-    createViewSwitcher,
     setupNavigation,
 
     // 연도 & 데이터
-    createYearHandler,
     safeParseJSON,
-    safeSetJSON,
     getLocalStorageUsage,
-    migrateOldData,
 
     // 자동 저장
     updateAutoSaveStatus,
@@ -1049,8 +885,6 @@ window.SampleUtils = {
     setupJSONSaveHandler,
 
     // 유틸리티
-    createLogger,
-    setTodayDate,
     splitLegacyAddress,
     generateUUID
 };
